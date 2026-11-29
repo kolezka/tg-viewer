@@ -87,6 +87,9 @@ USAGE:
 
 COMMANDS:
     backup [DIR]        Create backup of Telegram data to directory
+    verify SNAPSHOT     Check snapshot contents against its SHA-256 manifest
+    timestamp-request SNAPSHOT  Write an offline RFC 3161 query to stdout
+    verify-timestamp SNAPSHOT RESPONSE CA  Check contents and timestamp offline
     decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
@@ -618,6 +621,9 @@ main() {
     case "$command" in
         setup)
             setup_dependencies
+            ;;
+        verify|timestamp-request|verify-timestamp)
+            exec python3 "$SCRIPT_DIR/apps/tool/snapshot_manifest.py" "$@"
             ;;
         backup)
             check_dependencies
