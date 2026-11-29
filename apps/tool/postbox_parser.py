@@ -20,10 +20,12 @@ import mimetypes
 import re
 import sys
 import os
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Tuple
 
+from .snapshot_copy import database_copy
 from . import redact
 from . import log_parser
 
@@ -1322,12 +1324,13 @@ def main():
         print(f"{'='*60}")
 
         try:
-            conn = open_database(str(db_path), db_key, db_salt)
-            result = export_account(
-                conn, account_id, output_dir, backup_dir, log_events=log_events
-            )
-            results[account_id] = result
-            conn.close()
+            with database_copy(db_path) as working_db, closing(
+                open_database(str(working_db), db_key, db_salt)
+            ) as conn:
+                result = export_account(
+                    conn, account_id, output_dir, backup_dir, log_events=log_events
+                )
+                results[account_id] = result
         except Exception as e:
             print(f"  ERROR: {e}")
             results[account_id] = {'error': str(e)}

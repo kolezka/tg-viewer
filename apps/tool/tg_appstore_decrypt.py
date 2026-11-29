@@ -19,10 +19,12 @@ import json
 import struct
 import hashlib
 import argparse
+from contextlib import closing
 from pathlib import Path
 from typing import Optional, Tuple, Dict, List, Any
 from datetime import datetime, timezone
 
+from .snapshot_copy import database_copy
 from . import redact
 
 # AES-CBC decryption
@@ -393,26 +395,25 @@ def main():
         print(f"  Database: {redact.path(db_path)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
 
         try:
-            conn = open_database(str(db_path), db_key, db_salt)
+            with database_copy(db_path) as working_db, closing(
+                open_database(str(working_db), db_key, db_salt)
+            ) as conn:
+                print("\n  Schema:")
+                schema = analyze_schema(conn)
 
-            print("\n  Schema:")
-            schema = analyze_schema(conn)
+                print("\n  Extracting data:")
+                row_count, summary = extract_all_data(conn, schema, output_dir, account_id)
 
-            print("\n  Extracting data:")
-            row_count, summary = extract_all_data(conn, schema, output_dir, account_id)
+                print("\n  Decoding messages:")
+                messages = try_decode_postbox_messages(conn, output_dir, account_id)
 
-            print("\n  Decoding messages:")
-            messages = try_decode_postbox_messages(conn, output_dir, account_id)
-
-            total_messages += row_count
-            results[account_id] = {
-                'status': 'success',
-                'tables': summary,
-                'total_rows': row_count,
-                'message_fragments': len(messages)
-            }
-
-            conn.close()
+                total_messages += row_count
+                results[account_id] = {
+                    'status': 'success',
+                    'tables': summary,
+                    'total_rows': row_count,
+                    'message_fragments': len(messages)
+                }
 
         except Exception as e:
             print(f"  FAILED: {e}")
