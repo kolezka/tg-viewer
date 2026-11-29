@@ -9,6 +9,8 @@
 
 # Telegram Data Viewer
 
+[![Project checks](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml/badge.svg)](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml)
+
 macOS toolkit for extracting, decrypting, and browsing Telegram messages — including deleted messages and secret chats.
 
 > All processing is local and offline. No network connections, no API calls.
