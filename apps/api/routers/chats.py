@@ -1,4 +1,5 @@
 """GET /api/chats — searchable/filterable chat list."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request

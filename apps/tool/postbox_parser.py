@@ -25,6 +25,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Tuple
 
+from tg_core.models import MediaItem, Message
+
 from .snapshot_copy import database_copy
 from . import redact
 from . import log_parser
@@ -650,19 +652,16 @@ def build_media_catalog(
         if filepath.name.startswith('telegram-peer-photo-size-'):
             media_type = 'avatar'
 
-        entry = {
-            'filename': filepath.name,
-            'mime_type': mime,
-            # Key must stay 'size': api.models.MediaItem reads `size`, and
-            # Pydantic silently drops anything else — which is how every item
-            # ended up rendering its size as "—".
-            'size': stat.st_size,
-            'width': None,
-            'height': None,
-            'media_type': media_type,
-            'thumbnail': doc_previews.get(filepath.name) or photo_thumbs.get(filepath.name),
-            'linked_message': None,
-        }
+        entry = MediaItem(
+            filename=filepath.name,
+            mime_type=mime,
+            size=stat.st_size,
+            width=None,
+            height=None,
+            media_type=media_type,
+            thumbnail=doc_previews.get(filepath.name) or photo_thumbs.get(filepath.name),
+            linked_message=None,
+        )
 
         # Link to message if available. A message may have resolved to a size
         # variant that folding just superseded, so fall back to any sibling's
@@ -674,38 +673,39 @@ def build_media_catalog(
                 if msg_info:
                     break
         if msg_info:
-            entry['width'] = msg_info.get('width')
-            entry['height'] = msg_info.get('height')
-            entry['linked_message'] = {
+            entry.width = msg_info.get('width')
+            entry.height = msg_info.get('height')
+            entry.linked_message = {
                 'peer_id': msg_info['peer_id'],
                 'peer_name': msg_info.get('peer_name'),
                 'timestamp': msg_info.get('timestamp'),
                 'date': msg_info.get('date'),
             }
 
-        catalog.append(entry)
+        catalog.append(entry.model_dump(exclude_unset=True))
 
     for name, target in sorted(tombstones):
         # The message referenced the target (the real cache name), not the
         # extension-bearing alias, so linkage is looked up under the target.
         msg_info = filename_to_msg.get(target)
-        catalog.append({
-            'filename': name,
-            'mime_type': mimetypes.guess_type(name)[0] or 'application/octet-stream',
+        entry = MediaItem(
+            filename=name,
+            mime_type=mimetypes.guess_type(name)[0] or 'application/octet-stream',
             # No bytes survive. 0 would read as a legitimately empty file.
-            'size': None,
-            'width': None,
-            'height': None,
-            'media_type': 'deleted',
-            'thumbnail': None,
-            'deleted_target': target,
-            'linked_message': {
+            size=None,
+            width=None,
+            height=None,
+            media_type='deleted',
+            thumbnail=None,
+            deleted_target=target,
+            linked_message={
                 'peer_id': msg_info['peer_id'],
                 'peer_name': msg_info.get('peer_name'),
                 'timestamp': msg_info.get('timestamp'),
                 'date': msg_info.get('date'),
             } if msg_info else None,
-        })
+        )
+        catalog.append(entry.model_dump(exclude_unset=True))
 
     print(f"    Media catalog: {len(catalog)} files "
           f"({file_count} scanned, {len(tombstones)} deleted-media tombstones)")
@@ -899,7 +899,7 @@ def parse_messages_from_t7(
                                 msg['peer_username'] = remote_peer['username']
                             msg['secret_chat'] = True
 
-                messages.append(msg)
+                messages.append(Message.model_validate(msg).model_dump(exclude_unset=True))
             except Exception as e:
                 parse_errors += 1
                 if parse_errors <= 5:

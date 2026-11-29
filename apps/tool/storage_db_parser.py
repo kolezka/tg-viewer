@@ -36,6 +36,8 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from tg_core.models import StorageEntry
+
 
 def decode_t15_value(blob: bytes) -> tuple[str, int] | None:
     """Decode a single t15 `value` blob into (name, size_bytes).
@@ -103,13 +105,13 @@ def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
             if not decoded:
                 continue
             name, size = decoded
-            entry: dict[str, Any] = {
-                "filename": name,
-                "size_bytes": size,
-                "source": source,
-                "absolute_path": name if name.startswith("/") else None,
-            }
-            entries.append(entry)
+            entry = StorageEntry(
+                filename=name,
+                size_bytes=size,
+                source=source,
+                absolute_path=name if name.startswith("/") else None,
+            )
+            entries.append(entry.model_dump(exclude_unset=True))
     finally:
         conn.close()
 
