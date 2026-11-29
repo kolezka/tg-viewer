@@ -9,11 +9,89 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from api.models import GhostEntry
 from api.state import AppState
+from tg_core.export_json import ExportReadError, Missing, read_export_json
+from tg_core.models import LogEvent, MediaItem, Message, StorageEntry
 from tg_core import build_forensic_index
 
 
-def load_parsed_data(data_dir: Path, account: str | None = None) -> dict[str, Any]:
+class _Peer(BaseModel):
+    id: int | str | None = None
+    first_name: str = ''
+    last_name: str = ''
+    username: str = ''
+    phone: str = ''
+
+
+class _Conversation(BaseModel):
+    peer_id: int | str | None = None
+    all_peer_ids: list[int | str] = []
+    peer_name: str | None = None
+    peer_username: str | None = None
+    message_count: int = 0
+    last_message: int | float | str | None = None
+
+
+class _FullText(BaseModel):
+    text: str = ''
+
+
+class _Message(Message):
+    media: list[dict[str, Any]] | None = None
+    peer_name: str | None = None
+    peer_username: str | None = None
+
+
+class _LinkedMessage(BaseModel):
+    peer_name: str | None = None
+    timestamp: int | float | None = None
+
+
+class _CatalogMedia(MediaItem):
+    linked_message: _LinkedMessage | None = None
+
+
+class _Modified(BaseModel):
+    old: GhostEntry
+    new: GhostEntry
+
+
+class _History(BaseModel):
+    removed: list[GhostEntry] = []
+    added: list[GhostEntry] = []
+    modified: list[_Modified] = []
+    previous_snapshot: str | None = None
+
+
+_ROWS = TypeAdapter(list[dict[str, Any]])
+_OBJECT = TypeAdapter(dict[str, Any])
+_RECORDS = {name: TypeAdapter(list[model]) for name, model in (
+    ('messages.json', _Message), ('log_events.json', LogEvent),
+    ('media_catalog.json', _CatalogMedia), ('storage_catalog.json', StorageEntry),
+    ('peers.json', _Peer), ('conversations_index.json', _Conversation), ('messages_fts.json', _FullText),
+)}
+
+
+def _read(account_dir: Path, name: str) -> Any:
+    path = account_dir / name
+    history = name == 'ghosts_history.json'
+    if path.is_symlink():
+        raise ExportReadError(name, 'io', 'unexpected metadata link')
+    value = read_export_json(path, _OBJECT if history else _ROWS, optional=True)
+    if isinstance(value, Missing):
+        return {} if history else []
+    # Validate known fields but keep the original sparse dictionaries and extra fields.
+    if history:
+        _History.model_validate(value, strict=True)
+    elif name in _RECORDS:
+        _RECORDS[name].validate_python(value, strict=True)
+    return value
+
+
+def load_parsed_data(data_dir: Path, account: str | None = None, *, invalid_accounts: set[str] | None = None) -> dict[str, Any]:
     databases: dict[str, Any] = {}
 
     all_dirs = sorted(data_dir.glob("account-*"))
@@ -21,37 +99,28 @@ def load_parsed_data(data_dir: Path, account: str | None = None) -> dict[str, An
         wanted = account if account.startswith("account-") else f"account-{account}"
         all_dirs = [d for d in all_dirs if d.name == wanted]
         if not all_dirs:
-            raise SystemExit(
-                f"ERROR: --account {account!r} matched no directory in {data_dir}.\n"
-                f"  Available: {', '.join(d.name for d in sorted(data_dir.glob('account-*'))) or '(none)'}"
-            )
+            raise SystemExit('ERROR: requested account was not found in the export.')
 
     for account_dir in all_dirs:
         account_id = account_dir.name
 
-        def _read(name: str) -> Any:
-            f = account_dir / name
-            if f.exists():
-                with open(f) as fh:
-                    return json.load(fh)
-            return []
-
-        messages = _read("messages.json")
-        peers = _read("peers.json")
-        conversations = _read("conversations_index.json")
-        messages_fts = _read("messages_fts.json")
-        media_catalog = _read("media_catalog.json")
-        storage_catalog = _read("storage_catalog.json")
-        log_events = _read("log_events.json")
-        ghosts_history = _read("ghosts_history.json")
-        # ghosts_history.json is a single dict {removed, added, modified, previous_snapshot}
-        # while everything else is a list — coerce missing to {} so attribute access works.
-        if isinstance(ghosts_history, list):
-            ghosts_history = {}
-
-        forensic_index = build_forensic_index(
-            storage_catalog, log_events, messages, account_id=account_id
-        )
+        try:
+            if account_dir.is_symlink() or not account_dir.is_dir():
+                raise ExportReadError('account', 'io', 'not an account directory')
+            messages = _read(account_dir, 'messages.json')
+            peers = _read(account_dir, 'peers.json')
+            conversations = _read(account_dir, 'conversations_index.json')
+            messages_fts = _read(account_dir, 'messages_fts.json')
+            media_catalog = _read(account_dir, 'media_catalog.json')
+            storage_catalog = _read(account_dir, 'storage_catalog.json')
+            log_events = _read(account_dir, 'log_events.json')
+            ghosts_history = _read(account_dir, 'ghosts_history.json')
+            forensic_index = build_forensic_index(storage_catalog, log_events, messages, account_id=account_id)
+        except (ExportReadError, ValidationError, OSError, ValueError, TypeError, AttributeError, KeyError):
+            if invalid_accounts is None:
+                raise ValueError('Invalid or unreadable account export') from None
+            invalid_accounts.add(account_id)
+            continue
 
         databases[account_id] = {
             "decrypted": True,
@@ -70,7 +139,7 @@ def load_parsed_data(data_dir: Path, account: str | None = None) -> dict[str, An
         tombstones = sum(1 for e in storage_catalog if not e.get("on_disk"))
         removed_count = len(ghosts_history.get("removed", []))
         print(
-            f"  {account_id}: {len(messages)} messages, {len(peers)} peers, "
+            f"  Account: {len(messages)} messages, {len(peers)} peers, "
             f"{len(conversations)} conversations, {len(messages_fts)} fts, "
             f"{len(media_catalog)} media, "
             f"{len(storage_catalog)} storage ({tombstones} tombstones), "
@@ -90,7 +159,7 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
         (nested / "summary.json").exists()
         or any(nested.glob("account-*/messages.json"))
     ):
-        print(f"Auto-detected parsed_data subdirectory: {nested}")
+        print("Auto-detected parsed_data subdirectory")
         state.export_dir = nested
 
     state.backup_dir = state.export_dir.parent
@@ -116,7 +185,7 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
 
     if summary_file.exists() or has_account_dirs:
         print("Detected parsed_data format (postbox_parser.py)")
-        state.telegram_data = load_parsed_data(state.export_dir, account=account)
+        state.telegram_data = load_parsed_data(state.export_dir, account=account, invalid_accounts=state.invalid_accounts)
     else:
         master_file = state.export_dir / "telegram_export.json"
         if master_file.exists():
@@ -132,10 +201,4 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
     db_count = len(state.databases)
     msg_count = sum(len(db.get("messages", [])) for db in state.databases.values())
     print(f"Loaded {db_count} databases with {msg_count} total messages")
-    if db_count > 0 and msg_count == 0:
-        print()
-        print("WARNING: account-* directories were found but contain no messages.json.")
-        print(f"  This usually means '{state.export_dir}' is a raw backup root, not parsed_data.")
-        print(f"  Try: python3 postbox_parser.py '{state.export_dir}'  (then re-run this command)")
-
     return state

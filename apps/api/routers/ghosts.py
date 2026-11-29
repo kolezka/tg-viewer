@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import GhostPage
 from api.services import ghosts
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["ghosts"])
 
 
@@ -20,7 +22,7 @@ def list_ghosts(
     per_page: int = Query(60, ge=1, le=1000),
 ) -> GhostPage:
     return ghosts.list_ghosts(
-        request.app.state.app_state,
+        checked_state(request, account),
         account=account,
         kind=kind,
         search=search,

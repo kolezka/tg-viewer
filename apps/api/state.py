@@ -15,6 +15,7 @@ class AppState:
     telegram_data: dict[str, Any] = field(default_factory=dict)
     export_dir: Path | None = None
     backup_dir: Path | None = None
+    invalid_accounts: set[str] = field(default_factory=set)
 
     # Memoized chat count for /api/stats, which otherwise rebuilds the full
     # chat list (O(N) over every message) just to take its len() on each
