@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from api.state import AppState
+from tg_core import build_forensic_index
 
 
 def load_parsed_data(data_dir: Path, account: str | None = None) -> dict[str, Any]:
@@ -48,8 +49,7 @@ def load_parsed_data(data_dir: Path, account: str | None = None) -> dict[str, An
         if isinstance(ghosts_history, list):
             ghosts_history = {}
 
-        from tool import forensics
-        forensic_index = forensics.build_forensic_index(
+        forensic_index = build_forensic_index(
             storage_catalog, log_events, messages, account_id=account_id
         )
 

@@ -341,7 +341,7 @@ run_webui() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" python3 -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_dev() {

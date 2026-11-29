@@ -10,7 +10,8 @@ const css = Bun.spawn(["bunx", "tailwindcss", "-i", "./src/styles.css", "-o", ".
   stdout: "inherit",
   stderr: "inherit",
 });
-await css.exited;
+const cssStatus = await css.exited;
+if (cssStatus !== 0) process.exit(cssStatus);
 
 console.log("Building JS bundle...");
 const result = await Bun.build({
@@ -19,6 +20,7 @@ const result = await Bun.build({
   minify: true,
   splitting: true,
   target: "browser",
+  define: { TG_VIEWER_API_BASE: JSON.stringify(process.env.TG_VIEWER_API_BASE ?? "") },
 });
 
 if (!result.success) {

@@ -1,5 +1,8 @@
 import type { components } from "./types";
 
+declare const TG_VIEWER_API_BASE: string;
+const base = typeof TG_VIEWER_API_BASE === "undefined" ? "" : TG_VIEWER_API_BASE.replace(/\/+$/, "");
+
 export type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -9,7 +12,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await fetch(base + path, init);
   if (!res.ok) {
     throw new ApiError(res.status, await res.text());
   }
@@ -40,7 +43,7 @@ export const api = {
     per_page?: number;
   } = {}) => request<Schemas["MediaPage"]>(`/api/media?${qs(params)}`),
   mediaUrl: (account: string, filename: string) =>
-    `/api/media/${encodeURIComponent(account)}/${encodeURIComponent(filename)}`,
+    `${base}/api/media/${encodeURIComponent(account)}/${encodeURIComponent(filename)}`,
   storage: (params: {
     tombstone_only?: boolean;
     source?: string;
