@@ -3,7 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from api.services.messages import MessageIndex
 
 
 @dataclass
@@ -30,6 +34,9 @@ class AppState:
     invalid_media_location: bool = False
     invalid_legacy_master: bool = False
     invalid_legacy_databases: set[str] = field(default_factory=set)
+
+    _message_index: MessageIndex | None = field(default=None, init=False, repr=False, compare=False)
+    _message_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     @property
     def databases(self) -> dict[str, Any]:
