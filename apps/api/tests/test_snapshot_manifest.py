@@ -26,6 +26,25 @@ def snapshot(tmp_path):
     return next(dest.iterdir())
 
 
+def test_media_alias_round_trip(tmp_path):
+    root = tmp_path / 'snapshot'
+    media = root / 'account-1/postbox/media'
+    media.mkdir(parents=True)
+    (media / 'photo').write_bytes(b'photo bytes')
+    alias = media / 'photo.jpg'
+    alias.symlink_to('photo')
+    subprocess.run(['python3', ROOT / 'apps/tool/snapshot_manifest.py', 'create', root], check=True)
+    manifest = json.loads((root / MANIFEST).read_bytes())
+    assert manifest['files']['account-1/postbox/media/photo.jpg'] == {'symlink': 'photo'}
+    assert manifest['files']['account-1/postbox/media/photo'] == hashlib.sha256(b'photo bytes').hexdigest()
+    subprocess.run([CLI, 'verify', root], check=True)
+    alias.unlink()
+    alias.symlink_to('./photo')  # Same file, different link text.
+    result = subprocess.run([CLI, 'verify', root], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "changed: 'account-1/postbox/media/photo.jpg'" in result.stderr
+
+
 def test_offline_timestamp(snapshot, tmp_path):
     def openssl(*args):
         subprocess.run(['openssl', *args], cwd=tmp_path, check=True, capture_output=True)
