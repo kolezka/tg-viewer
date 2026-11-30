@@ -5,7 +5,6 @@ AppState instead of mutating module-level globals.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -150,6 +149,54 @@ def load_parsed_data(data_dir: Path, account: str | None = None, *, invalid_acco
     return {"databases": databases}
 
 
+def _validate_legacy_database(value: Any) -> None:
+    db = _OBJECT.validate_python(value, strict=True)
+    for filename, adapter in _RECORDS.items():
+        key = 'conversations' if filename == 'conversations_index.json' else filename.removesuffix('.json')
+        if key in db:
+            adapter.validate_python(db[key], strict=True)
+    if 'schema' in db:
+        schema = _OBJECT.validate_python(db['schema'], strict=True)
+        TypeAdapter(list[str]).validate_python(schema.get('tables', []), strict=True)
+    if 'ghosts_history' in db:
+        _History.model_validate(db['ghosts_history'], strict=True)
+    if 'forensic_index' in db:
+        _ROWS.validate_python(db['forensic_index'], strict=True)
+
+
+def _load_legacy(root: Path, state: AppState) -> None:
+    master = root / 'telegram_export.json'
+    try:
+        master.lstat()  # Only a genuinely absent master permits split-file loading.
+    except FileNotFoundError:
+        pass
+    except OSError:
+        state.invalid_legacy_master = True
+        return
+    else:
+        try:
+            payload = read_export_json(master, _OBJECT)
+            databases = _OBJECT.validate_python(payload.get('databases', {}), strict=True)
+            for db in databases.values():
+                _validate_legacy_database(db)
+        except (ExportReadError, ValidationError):
+            state.invalid_legacy_master = True
+        else:
+            state.telegram_data = payload
+        return
+
+    state.telegram_data = {'databases': {}}
+    for path in root.glob('*_export.json'):
+        name = path.stem.replace('_export', '')
+        try:
+            db = read_export_json(path, _OBJECT)
+            _validate_legacy_database(db)
+        except (ExportReadError, ValidationError):
+            state.invalid_legacy_databases.add(name)
+        else:
+            state.databases[name] = db
+
+
 def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppState:
     state = AppState()
     state.export_dir = Path(data_dir)
@@ -188,16 +235,7 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
         print("Detected parsed_data format (postbox_parser.py)")
         state.telegram_data = load_parsed_data(state.export_dir, account=account, invalid_accounts=state.invalid_accounts)
     else:
-        master_file = state.export_dir / "telegram_export.json"
-        if master_file.exists():
-            with open(master_file) as f:
-                state.telegram_data = json.load(f)
-        else:
-            state.telegram_data = {"databases": {}}
-            for export_file in state.export_dir.glob("*_export.json"):
-                db_name = export_file.stem.replace("_export", "")
-                with open(export_file) as f:
-                    state.telegram_data["databases"][db_name] = json.load(f)
+        _load_legacy(state.export_dir, state)
 
     db_count = len(state.databases)
     msg_count = sum(len(db.get("messages", [])) for db in state.databases.values())
