@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import StoragePage
 from api.services import storage
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["storage"])
 
 
@@ -20,7 +22,7 @@ def list_storage(
     per_page: int = Query(100, ge=1, le=2000),
 ) -> StoragePage:
     return storage.list_storage(
-        request.app.state.app_state,
+        checked_state(request),
         tombstone_only=tombstone_only,
         source=source,
         search=search,

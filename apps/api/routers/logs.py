@@ -14,6 +14,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import LogEventPage
 from api.services import logs
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["logs"])
 
 
@@ -38,7 +40,7 @@ def list_log_events(
     per_page: int = Query(100, ge=1, le=1000),
 ) -> LogEventPage:
     return logs.list_log_events(
-        request.app.state.app_state,
+        checked_state(request, account),
         event_type=event_type,
         ghost_only=ghost_only,
         peer_id=peer_id,
