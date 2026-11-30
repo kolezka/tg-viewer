@@ -32,6 +32,17 @@ All three preserve input order and display `peer_id`, `peer_name`, `timestamp`, 
 
 The command reads the array into memory, does not discover accounts, and will not replace an existing file. It has no parser, backup, server or O5 dependency. A future O5 producer or adapter must supply the documented message-array shape before its output can use this presentation path.
 
+## Export one message's archive observations
+
+```sh
+PYTHONPATH=apps python3 -m tg_core.observation_export synthetic.sqlite \
+  --account demo --peer sample --message-id 7 --output observations.json
+```
+
+This offline command opens an existing supported archive read-only. It writes a private, create-only JSON object tagged `archive_observations`, with `account`, `peer_id`, `message_id` and an `observations` array. Each entry contains `text`, `source`, `observed_at` and `current`. Prior entries follow the archive's recorded sequence, not timestamp order. The last entry is the current local value. Empty text is a valid observation; a missing message fails without creating a report.
+
+These are locally observed changes in text, **not server edit history**. Repeated identical text is not recorded again, and unobserved changes are unknown. An unfinished import can yield observations already committed at the time of export. The command does not resume imports, read client sessions or contact a server.
+
 ## Example message JSON
 
 ```json
