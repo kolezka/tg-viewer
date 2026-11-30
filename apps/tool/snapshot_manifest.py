@@ -39,7 +39,12 @@ def inventory(root):
         for d in dirs:
             if not stat.S_ISDIR(os.stat(d, dir_fd=fd, follow_symlinks=False).st_mode):
                 raise ValueError(f'linked directory: {str(relative / d)!r}')
+        in_media = (len(relative.parts) >= 3 and relative.parts[0].startswith('account-')
+                    and relative.parts[1:3] == ('postbox', 'media'))
         for name in names:
+            if in_media and stat.S_ISLNK(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                files[str(relative / name)] = {'symlink': os.readlink(name, dir_fd=fd)}
+                continue
             digest = hashlib.sha256()
             with regular_file(name, fd) as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b''):
