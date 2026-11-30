@@ -17,8 +17,11 @@ def project(archive: Path, account: str, peer: str, output: Path) -> None:
         if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
                 db.execute('PRAGMA user_version').fetchone()[0] != _VERSION):
             raise ValueError('unsupported archive database')
-        if not db.execute('SELECT 1 FROM history WHERE account=? AND peer=?', (account, peer)).fetchone():
+        history = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
+        if history is None:
             raise ValueError('conversation not imported')
+        if history[0] is not None:
+            raise ValueError('history import incomplete')
         db.row_factory = sqlite3.Row
         rows = db.execute('SELECT account, peer AS peer_id, message_id, text, source, observed_at '
                           'FROM messages WHERE account=? AND peer=? ORDER BY message_id', (account, peer))

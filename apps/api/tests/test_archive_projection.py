@@ -37,3 +37,19 @@ def test_selected_scope_projects_to_existing_offline_tools(tmp_path):
     with pytest.raises(FileExistsError):
         project(archive, 'b', 'p', output)
     assert output.read_bytes() == before
+
+
+def test_projection_requires_finished_backfill_of_selected_peer(tmp_path):
+    from tg_core.archive_projection import project
+
+    archive = tmp_path / 'archive.sqlite'
+    output = tmp_path / 'report.json'
+    with closing(create_archive(archive)) as db:
+        apply_page(db, 'a', 'other', None, None, [], source='synthetic', observed_at=10)
+        apply_page(db, 'a', 'p', None, 'older', [(2, 'newer')], source='synthetic', observed_at=10)
+        with pytest.raises(ValueError, match='history import incomplete'):
+            project(archive, 'a', 'p', output)
+        assert not output.exists()
+        apply_page(db, 'a', 'p', 'older', None, [(1, 'older')], source='synthetic', observed_at=11)
+    project(archive, 'a', 'p', output)
+    assert [r['message_id'] for r in json.loads(output.read_text())] == [1, 2]
