@@ -34,6 +34,35 @@ flowchart LR
 
 `./tg-viewer full` runs the entire pipeline in one command.
 
+## Snapshot integrity
+
+Every new backup records a `snapshot-manifest.json` before decrypt or parse. Pass the **inner snapshot directory** containing that file, not the destination enclosing it:
+
+```bash
+./tg-viewer verify "$snapshot"
+```
+
+Exit 0 means the recorded paths and SHA-256 digests match. Verification fails on missing, added or changed evidence, unreadable files, symlinks in the evidence tree, special files, or an absent manifest (including old backups). It ignores the manifest itself and the top-level `decrypted_data/` and `parsed_data/` output directories. It does not check empty directories, ownership, permissions, timestamps or hardlink identity. Keep the snapshot stationary during hashing. Every scan reads every evidence file, including hardlinked files in successive captures.
+
+This checks the bytes **copied**, not whether Telegram's live database was consistent, whether rsync missed a file, or who captured it. Someone able to replace both files and manifest can pass an unanchored check. Keep a protected copy of the original manifest outside the snapshot; its paths may be sensitive.
+
+### Optional RFC 3161 timestamp
+
+With `openssl ts` on PATH, create a binary request outside the snapshot. Nothing contacts a timestamp authority automatically:
+
+```bash
+./tg-viewer timestamp-request "$snapshot" > capture.tsq
+```
+
+Have a trusted TSA sign the query locally, or explicitly send **only the query** to your chosen TSA (HTTP content type `application/timestamp-query`). The query includes the manifest digest and a nonce, not file names or contents. An external TSA sees that digest and your connection details. Retain its DER timestamp response, the request and an independently trusted CA bundle outside the snapshot.
+
+```bash
+./tg-viewer verify-timestamp "$snapshot" capture.tsr trusted-tsa-ca.pem
+openssl ts -verify -queryfile capture.tsq -in capture.tsr -CAfile trusted-tsa-ca.pem
+```
+
+The first command checks the snapshot and binds the signed time to the exact manifest bytes; the second also checks the original request nonce. The TSA must include any required intermediate certificates in its response. A valid timestamp establishes that the digest existed by the TSA's stated time, not when acquisition happened. Offline verification does not fetch revocation information or establish a full chain of custody.
+
 ## Quick start
 
 ```bash

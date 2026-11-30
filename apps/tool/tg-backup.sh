@@ -206,7 +206,8 @@ done
 echo ""
 
 # ── Create backup ─────────────────────────────────────────────────────────────
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$DEST"
+mkdir "$BACKUP_DIR" || die "Snapshot directory already exists or cannot be created"
 
 # 1. Copy accounts-shared-data (account metadata / mapping)
 log "Copying account metadata..."
@@ -313,6 +314,9 @@ for d in "${ACCOUNT_DIRS[@]}"; do
     fi
   done
 done
+
+# Seal the copied files before any downstream decrypt/parse or archive step.
+python3 "$(dirname "${BASH_SOURCE[0]}")/snapshot_manifest.py" create "$BACKUP_DIR"
 
 # ── Summary ──────────────────────────────────────────────────────────────────
 echo ""
