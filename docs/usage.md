@@ -22,6 +22,21 @@ Or call the scripts directly:
 
 ## Common scenarios
 
+### Compare one conversation in a v2 SQLite archive
+
+From `apps/`, create a baseline on separate trusted storage, then compare it later using the same account and peer:
+
+```bash
+python3 -m tg_core.archive_receipt create /path/archive.sqlite --account ACCOUNT --peer PEER /trusted/chat.receipt
+python3 -m tg_core.archive_receipt compare /path/archive.sqlite --account ACCOUNT --peer PEER /trusted/chat.receipt
+```
+
+Creation never replaces an existing file. Comparison returns 0 for an exact match, 1 for different receipt bytes, and 2 for a usage, archive or I/O error. A conversation with no import record is an error. An unfinished import produces a `partial` receipt; advancing its cursor or finishing the import changes the receipt. `complete` means only that the stored cursor is NULL.
+
+The receipt contains a format label, import state and SHA-256 digest, not message text, sources, cursor or identifiers. In one read-only transaction, version 1 hashes compact UTF-8 JSON arrays, each followed by LF (no ASCII escaping or Unicode normalization). First comes `["tg-archive-v2-receipt-v1",account,peer]`, then `["history",cursor]`, then `[table,message_id,text,source,observed_at]` for current `messages` in ID order and `prior_observations` in sequence order. Global sequence numbers, SQLite layout, media and other conversations are outside the comparison.
+
+This unkeyed comparison detects change relative to the receipt you kept. Someone who replaces both can generate a match. It does not authenticate authors, attest to anything on Telegram, or establish that the archive captured every message or edit.
+
 ### Browse a previously-extracted backup
 
 If you've already run the pipeline and just want to open the web UI again, point it at the backup root or the `parsed_data/` directly — both work:
