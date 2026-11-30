@@ -33,7 +33,6 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 
 **Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is React + Bun with TanStack Query and Tailwind; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
 
-Legacy pipeline (`apps/tool/extract-keys.sh`, `apps/tool/tg_decrypt.py`) still exists but `tg-viewer` does not use it.
 
 ## Commands
 

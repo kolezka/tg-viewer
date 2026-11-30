@@ -11,14 +11,6 @@ Common failure modes when running `tg-viewer` and how to resolve them.
 </details>
 
 <details>
-<summary><b>No keys found in keychain</b></summary>
-
-- For App Store version: keys are in `.tempkeyEncrypted`, not keychain. Use `apps/tool/tg_appstore_decrypt.py`
-- For Desktop version: check `key_data` file in tdata directory
-
-</details>
-
-<details>
 <summary><b>Database locked</b></summary>
 
 - Quit Telegram completely: `killall Telegram`

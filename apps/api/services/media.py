@@ -49,7 +49,9 @@ def list_media(
     # "all" must match what the unfiltered gallery actually shows, so the
     # hidden types are counted under their own key but excluded from the total.
     counts: dict[str, int] = {"all": 0}
-    for db_data in state.databases.values():
+    for db_name, db_data in state.databases.items():
+        if account and db_name != account:
+            continue
         for entry in db_data.get("media_catalog", []):
             mt = entry.get("media_type") or "document"
             if mt not in HIDDEN_UNLESS_REQUESTED:

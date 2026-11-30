@@ -3,7 +3,7 @@
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from tg_core.models import Message
 
@@ -164,11 +164,25 @@ def message_is_outgoing(peer_id: int, value: bytes) -> bool:
     return not bool(flags & MESSAGE_FLAG_INCOMING)
 
 
+_Row = TypeVar('_Row')
+
+
+def read_messages_from_t7(
+    conn, peers: Dict[int, Dict], media_dir: Optional[Path] = None
+) -> list[Message]:
+    """Return the existing validated message records, without serializing them."""
+    return _read_messages(conn, peers, media_dir, lambda msg: msg)
+
+
 def parse_messages_from_t7(
     conn, peers: Dict[int, Dict], media_dir: Optional[Path] = None
 ) -> List[Dict[str, Any]]:
-    """Parse all messages from t7 table."""
-    messages = []
+    """Compatibility adapter. Keep serialization inside the per-row error boundary."""
+    return _read_messages(conn, peers, media_dir, lambda msg: msg.model_dump(exclude_unset=True))
+
+
+def _read_messages(conn, peers: Dict[int, Dict], media_dir: Optional[Path], emit: Callable[[Message], _Row]) -> list[_Row]:
+    messages: list[_Row] = []
     batch_size = 10000
 
     media_index = build_media_index(media_dir) if media_dir else set()
@@ -269,7 +283,7 @@ def parse_messages_from_t7(
                                 msg['peer_username'] = remote_peer['username']
                             msg['secret_chat'] = True
 
-                messages.append(Message.model_validate(msg).model_dump(exclude_unset=True))
+                messages.append(emit(Message.model_validate(msg)))
             except Exception as e:
                 parse_errors += 1
                 if parse_errors <= 5:
