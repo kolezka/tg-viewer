@@ -4,15 +4,15 @@
  */
 
 export interface paths {
-    "/api/databases": {
+    "/api/chats": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Databases */
-        get: operations["list_databases_api_databases_get"];
+        /** List Chats */
+        get: operations["list_chats_api_chats_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38,15 +38,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/users": {
+    "/api/databases": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Users */
-        get: operations["list_users_api_users_get"];
+        /** List Databases */
+        get: operations["list_databases_api_databases_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -55,15 +55,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/chats": {
+    "/api/export-data": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Chats */
-        get: operations["list_chats_api_chats_get"];
+        /** Get Export Data */
+        get: operations["get_export_data_api_export_data_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -72,15 +72,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/messages": {
+    "/api/forensics": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Messages */
-        get: operations["list_messages_api_messages_get"];
+        /** List Forensics */
+        get: operations["list_forensics_api_forensics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ghosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Ghosts */
+        get: operations["list_ghosts_api_ghosts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Log Events */
+        get: operations["list_log_events_api_logs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -123,15 +157,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/storage": {
+    "/api/messages": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Storage */
-        get: operations["list_storage_api_storage_get"];
+        /** List Messages */
+        get: operations["list_messages_api_messages_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -157,15 +191,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/export-data": {
+    "/api/storage": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Export Data */
-        get: operations["get_export_data_api_export_data_get"];
+        /** List Storage */
+        get: operations["list_storage_api_storage_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -174,49 +208,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/logs": {
+    "/api/users": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Log Events */
-        get: operations["list_log_events_api_logs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/ghosts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Ghosts */
-        get: operations["list_ghosts_api_ghosts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/forensics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Forensics */
-        get: operations["list_forensics_api_forensics_get"];
+        /** List Users */
+        get: operations["list_users_api_users_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -231,32 +231,40 @@ export interface components {
     schemas: {
         /** Chat */
         Chat: {
-            /** Id */
-            id: string;
             /** All Peer Ids */
             all_peer_ids: string[];
+            /** Databases */
+            databases: string[];
+            /** Has Fts */
+            has_fts: boolean;
+            /** Id */
+            id: string;
+            /** Last Message */
+            last_message?: number | string | null;
+            /** Message Count */
+            message_count: number;
             /** Name */
             name: string;
+            /** Type */
+            type: string;
             /**
              * Username
              * @default
              */
             username: string;
-            /** Type */
-            type: string;
-            /** Has Fts */
-            has_fts: boolean;
-            /** Message Count */
-            message_count: number;
-            /** Last Message */
-            last_message?: number | string | null;
-            /** Databases */
-            databases: string[];
         };
         /** DatabaseDetail */
         DatabaseDetail: {
+            /** Conversations */
+            conversations: {
+                [key: string]: unknown;
+            }[];
             /** Decrypted */
             decrypted: boolean;
+            /** Media Catalog */
+            media_catalog: {
+                [key: string]: unknown;
+            }[];
             /** Messages */
             messages: {
                 [key: string]: unknown;
@@ -265,25 +273,17 @@ export interface components {
             peers: {
                 [key: string]: unknown;
             }[];
-            /** Conversations */
-            conversations: {
-                [key: string]: unknown;
-            }[];
-            /** Media Catalog */
-            media_catalog: {
-                [key: string]: unknown;
-            }[];
         } & {
             [key: string]: unknown;
         };
         /** DatabaseSummary */
         DatabaseSummary: {
-            /** Name */
-            name: string;
             /** Decrypted */
             decrypted: boolean;
             /** Message Count */
             message_count: number;
+            /** Name */
+            name: string;
             /** Tables */
             tables: string[];
         };
@@ -294,6 +294,11 @@ export interface components {
              * @default []
              */
             accounts: unknown[];
+            /**
+             * Backup Size
+             * @default
+             */
+            backup_size: string;
             /**
              * Databases
              * @default {}
@@ -311,14 +316,14 @@ export interface components {
              * @default 0
              */
             total_media: number;
-            /**
-             * Backup Size
-             * @default
-             */
-            backup_size: string;
         };
         /** ForensicEntry */
         ForensicEntry: {
+            /**
+             * Account
+             * @default
+             */
+            account: string;
             /** File Id */
             file_id: number;
             /**
@@ -326,45 +331,40 @@ export interface components {
              * @default []
              */
             filenames: string[];
-            /** Size Bytes */
-            size_bytes?: number | null;
+            log_event?: components["schemas"]["ForensicLog"] | null;
+            message?: components["schemas"]["ForensicMessage"] | null;
             /**
              * On Disk
              * @default false
              */
             on_disk: boolean;
-            /**
-             * Tombstone
-             * @default false
-             */
-            tombstone: boolean;
+            /** Size Bytes */
+            size_bytes?: number | null;
             /**
              * Sources
              * @default []
              */
             sources: string[];
-            log_event?: components["schemas"]["ForensicLog"] | null;
-            message?: components["schemas"]["ForensicMessage"] | null;
             /**
-             * Account
-             * @default
+             * Tombstone
+             * @default false
              */
-            account: string;
+            tombstone: boolean;
         };
         /** ForensicLog */
         ForensicLog: {
-            /** Dcid */
-            dcId?: number | null;
             /** Accesshash */
             accessHash?: number | null;
-            /** Size */
-            size?: number | null;
-            /** Keyfingerprint */
-            keyFingerprint?: number | null;
             /** Chatid */
             chatId?: number | null;
             /** Date */
             date?: number | null;
+            /** Dcid */
+            dcId?: number | null;
+            /** Keyfingerprint */
+            keyFingerprint?: number | null;
+            /** Size */
+            size?: number | null;
             /**
              * Source File
              * @default
@@ -385,50 +385,44 @@ export interface components {
              * @default
              */
             account: string;
+            /** Date */
+            date?: string | null;
+            /** Outgoing */
+            outgoing?: boolean | null;
             /** Peer Id */
             peer_id?: number | null;
             /** Peer Name */
             peer_name?: string | null;
             /** Timestamp */
             timestamp?: number | null;
-            /** Date */
-            date?: string | null;
-            /** Outgoing */
-            outgoing?: boolean | null;
         };
         /** ForensicPage */
         ForensicPage: {
-            /** Items */
-            items: components["schemas"]["ForensicEntry"][];
-            /** Total */
-            total: number;
-            /** Page */
-            page: number;
-            /** Per Page */
-            per_page: number;
             /** Counts */
             counts: {
                 [key: string]: number;
             };
+            /** Items */
+            items: components["schemas"]["ForensicEntry"][];
+            /** Page */
+            page: number;
+            /** Per Page */
+            per_page: number;
+            /** Total */
+            total: number;
         };
         /**
          * GhostEntry
          * @description One message that diverged between two parsed_data snapshots.
          */
         GhostEntry: {
-            /** Peer Id */
-            peer_id?: number | null;
-            /** Peer Name */
-            peer_name?: string | null;
-            /** Timestamp */
-            timestamp?: number | null;
-            /** Date */
-            date?: string | null;
             /**
-             * Text
+             * Account
              * @default
              */
-            text: string;
+            account: string;
+            /** Date */
+            date?: string | null;
             /**
              * Media
              * @default []
@@ -438,11 +432,17 @@ export interface components {
             }[];
             /** Outgoing */
             outgoing?: boolean | null;
+            /** Peer Id */
+            peer_id?: number | null;
+            /** Peer Name */
+            peer_name?: string | null;
             /**
-             * Account
+             * Text
              * @default
              */
-            account: string;
+            text: string;
+            /** Timestamp */
+            timestamp?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -450,16 +450,16 @@ export interface components {
         GhostPage: {
             /** Items */
             items: components["schemas"]["GhostEntry"][];
-            /** Total */
-            total: number;
+            /** Kind */
+            kind: string;
             /** Page */
             page: number;
             /** Per Page */
             per_page: number;
-            /** Kind */
-            kind: string;
             /** Previous Snapshot */
             previous_snapshot?: string | null;
+            /** Total */
+            total: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -475,8 +475,31 @@ export interface components {
          *     `encrypted_message` events; `account` is added at API serialization time.
          */
         LogEvent: {
+            /**
+             * Account
+             * @default
+             */
+            account: string;
+            /**
+             * Data
+             * @default {}
+             */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Db Match */
+            db_match?: {
+                [key: string]: unknown;
+            } | null;
             /** Event */
             event: string;
+            /** In Db */
+            in_db?: boolean | null;
+            /**
+             * Log Timestamp
+             * @default
+             */
+            log_timestamp: string;
             /**
              * Source File
              * @default
@@ -487,118 +510,95 @@ export interface components {
              * @default 0
              */
             source_line: number;
-            /**
-             * Log Timestamp
-             * @default
-             */
-            log_timestamp: string;
-            /**
-             * Data
-             * @default {}
-             */
-            data: {
-                [key: string]: unknown;
-            };
-            /** In Db */
-            in_db?: boolean | null;
-            /** Db Match */
-            db_match?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Account
-             * @default
-             */
-            account: string;
         } & {
             [key: string]: unknown;
         };
         /** LogEventPage */
         LogEventPage: {
-            /** Events */
-            events: components["schemas"]["LogEvent"][];
-            /** Total */
-            total: number;
-            /** Page */
-            page: number;
-            /** Per Page */
-            per_page: number;
-            /** Total Pages */
-            total_pages: number;
             /** Counts */
             counts: {
                 [key: string]: number;
             };
+            /** Events */
+            events: components["schemas"]["LogEvent"][];
+            /** Page */
+            page: number;
+            /** Per Page */
+            per_page: number;
+            /** Total */
+            total: number;
+            /** Total Pages */
+            total_pages: number;
         };
         /** MediaItem */
         MediaItem: {
+            /**
+             * Account
+             * @default
+             */
+            account: string;
+            /** Deleted Target */
+            deleted_target?: string | null;
+            /** Duration */
+            duration?: number | null;
             /**
              * Filename
              * @default
              */
             filename: string;
-            /**
-             * Mime Type
-             * @default
-             */
-            mime_type: string;
+            /** Height */
+            height?: number | null;
+            /** Linked Message */
+            linked_message?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Media Type
              * @default
              */
             media_type: string;
             /**
-             * Account
+             * Mime Type
              * @default
              */
-            account: string;
-            /** Linked Message */
-            linked_message?: {
-                [key: string]: unknown;
-            } | null;
-            /** Thumbnail */
-            thumbnail?: string | null;
+            mime_type: string;
             /** Size */
             size?: number | null;
+            /** Thumbnail */
+            thumbnail?: string | null;
             /** Width */
             width?: number | null;
-            /** Height */
-            height?: number | null;
-            /** Duration */
-            duration?: number | null;
-            /** Deleted Target */
-            deleted_target?: string | null;
         };
         /** MediaPage */
         MediaPage: {
-            /** Media */
-            media: components["schemas"]["MediaItem"][];
-            /** Total */
-            total: number;
-            /** Page */
-            page: number;
-            /** Per Page */
-            per_page: number;
-            /** Total Pages */
-            total_pages: number;
             /** Counts */
             counts: {
                 [key: string]: number;
             };
+            /** Media */
+            media: components["schemas"]["MediaItem"][];
+            /** Page */
+            page: number;
+            /** Per Page */
+            per_page: number;
+            /** Total */
+            total: number;
+            /** Total Pages */
+            total_pages: number;
         };
         /** Message */
         Message: {
+            /** Outgoing */
+            outgoing?: boolean | null;
+            /** Peer Id */
+            peer_id?: number | string | null;
             /**
              * Text
              * @default
              */
             text: string;
-            /** Peer Id */
-            peer_id?: number | string | null;
             /** Timestamp */
             timestamp?: number | string | null;
-            /** Outgoing */
-            outgoing?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -606,29 +606,29 @@ export interface components {
         MessagesPage: {
             /** Messages */
             messages: components["schemas"]["Message"][];
-            /** Total */
-            total: number;
             /** Page */
             page: number;
             /** Per Page */
             per_page: number;
+            /** Total */
+            total: number;
             /** Total Pages */
             total_pages: number;
         };
         /** Stats */
         Stats: {
-            /** Total Databases */
-            total_databases: number;
-            /** Decrypted Databases */
-            decrypted_databases: number;
-            /** Total Messages */
-            total_messages: number;
-            /** Total Chats */
-            total_chats: number;
             /** Databases */
             databases: {
                 [key: string]: components["schemas"]["StatsDb"];
             };
+            /** Decrypted Databases */
+            decrypted_databases: number;
+            /** Total Chats */
+            total_chats: number;
+            /** Total Databases */
+            total_databases: number;
+            /** Total Messages */
+            total_messages: number;
         };
         /** StatsDb */
         StatsDb: {
@@ -641,8 +641,20 @@ export interface components {
         };
         /** StorageEntry */
         StorageEntry: {
+            /** Absolute Path */
+            absolute_path?: string | null;
+            /**
+             * Account
+             * @default
+             */
+            account: string;
             /** Filename */
             filename: string;
+            /**
+             * On Disk
+             * @default true
+             */
+            on_disk: boolean;
             /**
              * Size Bytes
              * @default 0
@@ -653,74 +665,62 @@ export interface components {
              * @default
              */
             source: string;
-            /**
-             * On Disk
-             * @default true
-             */
-            on_disk: boolean;
-            /** Absolute Path */
-            absolute_path?: string | null;
-            /**
-             * Account
-             * @default
-             */
-            account: string;
         };
         /** StoragePage */
         StoragePage: {
             /** Items */
             items: components["schemas"]["StorageEntry"][];
-            /** Total */
-            total: number;
             /** Page */
             page: number;
             /** Per Page */
             per_page: number;
+            /** Total */
+            total: number;
         };
         /** User */
         User: {
+            /** Database */
+            database: string;
             /** Id */
             id: number | string;
             /** Name */
             name: string;
             /**
-             * Username
-             * @default
-             */
-            username: string;
-            /**
              * Phone
              * @default
              */
             phone: string;
-            /** Database */
-            database: string;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
         };
         /** UsersPage */
         UsersPage: {
-            /** Users */
-            users: components["schemas"]["User"][];
-            /** Total */
-            total: number;
             /** Page */
             page: number;
             /** Per Page */
             per_page: number;
+            /** Total */
+            total: number;
             /** Total Pages */
             total_pages: number;
+            /** Users */
+            users: components["schemas"]["User"][];
         };
         /** ValidationError */
         ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
             msg: string;
             /** Error Type */
             type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
         };
     };
     responses: never;
@@ -731,9 +731,13 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_databases_api_databases_get: {
+    list_chats_api_chats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                search?: string;
+                type?: string;
+                user_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -746,7 +750,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DatabaseSummary"][];
+                    "application/json": components["schemas"]["Chat"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -782,9 +795,53 @@ export interface operations {
             };
         };
     };
-    list_users_api_users_get: {
+    list_databases_api_databases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseSummary"][];
+                };
+            };
+        };
+    };
+    get_export_data_api_export_data_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportData"];
+                };
+            };
+        };
+    };
+    list_forensics_api_forensics_get: {
         parameters: {
             query?: {
+                tombstone_only?: boolean;
+                with_message?: boolean;
+                with_log?: boolean;
+                account?: string;
                 search?: string;
                 page?: number;
                 per_page?: number;
@@ -801,7 +858,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UsersPage"];
+                    "application/json": components["schemas"]["ForensicPage"];
                 };
             };
             /** @description Validation Error */
@@ -815,12 +872,14 @@ export interface operations {
             };
         };
     };
-    list_chats_api_chats_get: {
+    list_ghosts_api_ghosts_get: {
         parameters: {
             query?: {
+                account?: string;
+                kind?: string;
                 search?: string;
-                type?: string;
-                user_id?: string;
+                page?: number;
+                per_page?: number;
             };
             header?: never;
             path?: never;
@@ -834,7 +893,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Chat"][];
+                    "application/json": components["schemas"]["GhostPage"];
                 };
             };
             /** @description Validation Error */
@@ -848,14 +907,21 @@ export interface operations {
             };
         };
     };
-    list_messages_api_messages_get: {
+    list_log_events_api_logs_get: {
         parameters: {
             query?: {
-                page?: number;
-                per_page?: number;
-                database?: string;
-                search?: string;
+                /** @description Filter to one event type (e.g. encrypted_message) */
+                event_type?: string;
+                /** @description Only encrypted_message events with no matching t7 row */
+                ghost_only?: boolean;
+                /** @description Filter encrypted_message / pending_removed by peer_id (comma-separated) */
                 peer_id?: string;
+                /** @description Restrict to one account-{id} */
+                account?: string;
+                /** @description Substring match against the event's source_file + data dict */
+                search?: string;
+                page?: number;
+                per_page?: number;
             };
             header?: never;
             path?: never;
@@ -869,7 +935,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessagesPage"];
+                    "application/json": components["schemas"]["LogEventPage"];
                 };
             };
             /** @description Validation Error */
@@ -950,6 +1016,61 @@ export interface operations {
             };
         };
     };
+    list_messages_api_messages_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                per_page?: number;
+                database?: string;
+                search?: string;
+                peer_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stats_api_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Stats"];
+                };
+            };
+        };
+    };
     list_storage_api_storage_get: {
         parameters: {
             query?: {
@@ -985,58 +1106,9 @@ export interface operations {
             };
         };
     };
-    get_stats_api_stats_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Stats"];
-                };
-            };
-        };
-    };
-    get_export_data_api_export_data_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExportData"];
-                };
-            };
-        };
-    };
-    list_log_events_api_logs_get: {
+    list_users_api_users_get: {
         parameters: {
             query?: {
-                /** @description Filter to one event type (e.g. encrypted_message) */
-                event_type?: string;
-                /** @description Only encrypted_message events with no matching t7 row */
-                ghost_only?: boolean;
-                /** @description Filter encrypted_message / pending_removed by peer_id (comma-separated) */
-                peer_id?: string;
-                /** @description Restrict to one account-{id} */
-                account?: string;
-                /** @description Substring match against the event's source_file + data dict */
                 search?: string;
                 page?: number;
                 per_page?: number;
@@ -1053,79 +1125,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LogEventPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_ghosts_api_ghosts_get: {
-        parameters: {
-            query?: {
-                account?: string;
-                kind?: string;
-                search?: string;
-                page?: number;
-                per_page?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GhostPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_forensics_api_forensics_get: {
-        parameters: {
-            query?: {
-                tombstone_only?: boolean;
-                with_message?: boolean;
-                with_log?: boolean;
-                account?: string;
-                search?: string;
-                page?: number;
-                per_page?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ForensicPage"];
+                    "application/json": components["schemas"]["UsersPage"];
                 };
             };
             /** @description Validation Error */

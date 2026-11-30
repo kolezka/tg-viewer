@@ -126,7 +126,7 @@ test:  ## Run backend pytest suite
 typecheck:  ## Frontend TypeScript check
 	cd apps/web && bun run typecheck
 
-codegen:  ## Regenerate OpenAPI types from running API
+codegen:  ## Regenerate TypeScript types from committed openapi.json
 	cd apps/web && bun run codegen
 
 web-install:  ## Install frontend dependencies (apps/web)

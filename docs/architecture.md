@@ -20,8 +20,6 @@ The codebase is organised into three subsystems:
 | `apps/tool/postbox_parser.py` | Parses Postbox binary format — extracts messages, peers, conversations from t2/t7/ft41 |
 | `apps/api/` | FastAPI backend package for browsing messages (entrypoint: `python -m api`, run with `cwd=apps/`) |
 | `apps/web/` | React + Bun frontend — built to `apps/web/dist/` and served by FastAPI's StaticFiles |
-| `apps/tool/extract-keys.sh` | Extracts encryption keys from macOS Keychain (legacy) |
-| `apps/tool/tg_decrypt.py` | Legacy decryptor — tries multiple key formats via sqlcipher3 |
 
 ## Decryption flow
 

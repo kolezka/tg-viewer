@@ -51,6 +51,8 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
+from tg_core.models import LogEvent
+
 
 # Match the `[MT] YYYY-M-D HH:MM:SS.mmm ...` line prefix. Telegram does NOT
 # zero-pad month/day, hence `\d{1,2}`. The leading subsystem tag in `[…]`
@@ -168,13 +170,13 @@ def _make_record(
     log_timestamp: str,
     data: dict[str, Any],
 ) -> dict[str, Any]:
-    return {
-        "event": event,
-        "source_file": source_file,
-        "source_line": source_line,
-        "log_timestamp": log_timestamp,
-        "data": data,
-    }
+    return LogEvent(
+        event=event,
+        source_file=source_file,
+        source_line=source_line,
+        log_timestamp=log_timestamp,
+        data=data,
+    ).model_dump(exclude_unset=True)
 
 
 def _scan_line(

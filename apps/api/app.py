@@ -1,6 +1,7 @@
 """FastAPI app factory and lifespan."""
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,9 +11,6 @@ from fastapi.staticfiles import StaticFiles
 
 from api.loader import load_telegram_data
 from api.state import AppState
-
-
-WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
 
 def create_app(data_dir: str | Path | None = None, account: str | None = None) -> FastAPI:
@@ -39,11 +37,10 @@ def create_app(data_dir: str | Path | None = None, account: str | None = None) -
         lifespan=lifespan,
     )
 
-    # CORS restricted to the Bun dev origins (vite/HMR on :5173). The packaged
-    # build is same-origin (served via StaticFiles below) so it needs no entry.
+    origins = os.environ.get("TG_VIEWER_CORS_ORIGINS", "").split(",")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=[origin.strip() for origin in origins if origin.strip()],
         allow_methods=["GET"],
         allow_headers=["*"],
     )
@@ -63,30 +60,8 @@ def create_app(data_dir: str | Path | None = None, account: str | None = None) -
     app.include_router(ghosts.router)
     app.include_router(forensics.router)
 
-    # Mount the React bundle at /. If apps/web/dist/ is missing (e.g., in a fresh
-    # CI checkout or direct `python -m api` without a build), surface a clear
-    # message at / instead of FastAPI's default 404 — the API itself still works.
-    if WEB_DIST.is_dir():
-        app.mount("/", StaticFiles(directory=str(WEB_DIST), html=True), name="webdist")
-    else:
-        from fastapi.responses import HTMLResponse
-
-        @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-        def _frontend_missing() -> HTMLResponse:
-            return HTMLResponse(
-                """<!doctype html><meta charset="utf-8">
-<title>tg-viewer — frontend not built</title>
-<style>body{font:14px system-ui;margin:40px;max-width:640px}code{background:#f4f4f4;padding:2px 6px;border-radius:3px}</style>
-<h1>Frontend not built</h1>
-<p>The React bundle at <code>apps/web/dist/</code> doesn't exist yet.</p>
-<p>Run one of:</p>
-<ul>
-  <li><code>./tg-viewer webui &lt;DIR&gt;</code> — auto-installs Bun deps and builds.</li>
-  <li><code>cd apps/web &amp;&amp; bun install &amp;&amp; bun run build</code> — manual build.</li>
-</ul>
-<p>The API itself is up — try <a href="/docs">/docs</a> or <a href="/api/stats">/api/stats</a>.</p>
-""",
-                status_code=503,
-            )
+    web_dist = os.environ.get("TG_VIEWER_WEB_DIST")
+    if web_dist:
+        app.mount("/", StaticFiles(directory=web_dist, html=True), name="webdist")
 
     return app
