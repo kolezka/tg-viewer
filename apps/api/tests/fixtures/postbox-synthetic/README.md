@@ -1,0 +1,12 @@
+# Constructed Postbox decoder vectors
+
+Every byte and expected value was chosen by hand for this test. No client, backup, database, log, or third-party fixture supplied any bytes. Each `.hex` file is ASCII whitespace-separated hex, not a database or complete serialized Telegram object. Decode the hex as bytes before calling the indicated function. `expected.json` is a hand-calculated oracle, not saved parser output.
+
+Layouts below describe the decoder contract at `f0fc284`, not a validated Telegram storage format. Offsets start at zero.
+
+- **peer.hex** (`tool.postbox.peers.parse_peer_from_t2`): use synthetic integer key 258. Bytes 0–3 are the two-letter `fn` string tag; 4–7 are little-endian byte length 4. Bytes 8–11 encode `Noé` (three characters, four UTF-8 bytes). Bytes 12–15 are the `bi` nil tag, so the decoder returns `is_bot: false`.
+- **message-key.hex** (`tool.postbox.messages.parse_message_key`): bytes 0–7 encode 258 big-endian; 8–11 are zero; 12–15 encode `0x6553f100` = 1700000000 big-endian; 16–19 encode 7 big-endian. The expected property names `peer_id`, `timestamp`, and `namespace` are the *current decoder's labels*. This test does not establish the identity of any field in real t7 keys.
+- **message-header.hex** (`decode_message_flags`, `message_is_outgoing`): type byte 0, stable ID 18 and version 1 as little-endian 32-bit integers, then data-flags byte `02` at offset 9. This selects one optional four-byte word: we deliberately set its low byte to `04` at offset 10. The actual flags word begins at 14 and equals zero; the trailing tags word is zero. For synthetic user peer 258, direction is outgoing. A decoder reading flags from the fixed offset 10 would instead report incoming. This is a complete input to the flags decoder, not a full message body.
+- **storage.hex** (`tool.storage_db_parser.decode_t15_value`): marker `00`; five-byte name length `05 00` little-endian; ASCII `x.bin`; status `01`; size `03 02 01 00` little-endian = 66051; three trailing zero bytes. The expected JSON names the two fields in the returned tuple.
+
+These are known-answer regression vectors. There is no writer round trip in these tests: they catch changes to the assumed layouts without proving those assumptions independently. They do not validate database loading, decryption, deleted records, any particular client version, or real t7 identity. Independent evidence for the latter remains outside this fixture set.

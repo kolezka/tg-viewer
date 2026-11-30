@@ -1,5 +1,8 @@
 # Telegram backup data (contains personal messages)
 tg_*/
+!apps/tg_core/
+/dist/
+/build/
 test-data/
 telegram_keys.json
 decrypted_data/

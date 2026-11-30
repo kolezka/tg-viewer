@@ -7,7 +7,6 @@ set -euo pipefail
 # ── Config ────────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
-EXTRACT_SCRIPT="$SCRIPT_DIR/apps/tool/extract-keys.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
@@ -87,6 +86,9 @@ USAGE:
 
 COMMANDS:
     backup [DIR]        Create backup of Telegram data to directory
+    verify SNAPSHOT     Check snapshot contents against its SHA-256 manifest
+    timestamp-request SNAPSHOT  Write an offline RFC 3161 query to stdout
+    verify-timestamp SNAPSHOT RESPONSE CA  Check contents and timestamp offline
     decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
@@ -193,7 +195,7 @@ setup_dependencies() {
     fi
 
     # Make scripts executable
-    for script in "$BACKUP_SCRIPT" "$EXTRACT_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
+    for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
         if [[ -f "$script" ]]; then
             chmod +x "$script"
             log "Made executable: $(basename "$script")"
@@ -341,7 +343,7 @@ run_webui() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" python3 -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_dev() {
@@ -618,6 +620,9 @@ main() {
     case "$command" in
         setup)
             setup_dependencies
+            ;;
+        verify|timestamp-request|verify-timestamp)
+            exec python3 "$SCRIPT_DIR/apps/tool/snapshot_manifest.py" "$@"
             ;;
         backup)
             check_dependencies

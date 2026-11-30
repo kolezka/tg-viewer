@@ -18,6 +18,20 @@ parsed_data/
       {username_or_name}.json      # Individual conversation with full history
 ```
 
+## Offline presentation export
+
+From the repository root, select one local JSON array of message objects and a new output file:
+
+```sh
+PYTHONPATH=apps python3 -m tg_core.offline_export messages.json --format html --output report.html
+PYTHONPATH=apps python3 -m tg_core.offline_export messages.json --format md --output report.md
+PYTHONPATH=apps python3 -m tg_core.offline_export messages.json --format csv --output report.csv
+```
+
+All three preserve input order and display `peer_id`, `peer_name`, `timestamp`, `date`, `outgoing` and `text`. Missing or null fields display as blank. The exporter does not follow attachment paths or URLs. HTML contains static inline CSS and escaped text, without scripts or external assets. Markdown places field values in literal code blocks. CSV quotes fields and prefixes potentially active spreadsheet values with an apostrophe; that apostrophe is part of the exported data. For downstream spreadsheet imports, choose text columns to avoid automatic type conversions. Keep the original JSON for lossless use.
+
+The command reads the array into memory, does not discover accounts, and will not replace an existing file. It has no parser, backup, server or O5 dependency. A future O5 producer or adapter must supply the documented message-array shape before its output can use this presentation path.
+
 ## Example message JSON
 
 ```json

@@ -206,7 +206,8 @@ done
 echo ""
 
 # ── Create backup ─────────────────────────────────────────────────────────────
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$DEST"
+mkdir "$BACKUP_DIR" || die "Snapshot directory already exists or cannot be created"
 
 # 1. Copy accounts-shared-data (account metadata / mapping)
 log "Copying account metadata..."
@@ -314,6 +315,9 @@ for d in "${ACCOUNT_DIRS[@]}"; do
   done
 done
 
+# Seal the copied files before any downstream decrypt/parse or archive step.
+python3 "$(dirname "${BASH_SOURCE[0]}")/snapshot_manifest.py" create "$BACKUP_DIR"
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -322,9 +326,8 @@ ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
 log "Next steps:"
-log "  • Run './extract-keys.sh $(_redact_path "$BACKUP_DIR")' to extract encryption keys"
-log "  • Run './tg_decrypt.py $(_redact_path "$BACKUP_DIR")' to decrypt the databases"
-log "  • Run './tg-viewer webui $(_redact_path "$BACKUP_DIR")' to browse messages in the web interface"
+log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
+log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
 log ""
 log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
 echo ""

@@ -1,0 +1,6 @@
+{
+  "peer": {"id": 258, "first_name": "Noé", "is_bot": false},
+  "message_key": {"peer_id": 258, "timestamp": 1700000000, "namespace": 7},
+  "message_header": {"flags": 0, "is_outgoing": true},
+  "storage": {"filename": "x.bin", "size_bytes": 66051}
+}

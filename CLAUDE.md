@@ -27,13 +27,12 @@ tg-backup.sh  ->  tg_appstore_decrypt.py  ->  postbox_parser.py  ->  python -m a
 
 Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`, `conversations_index.json`, `messages_fts.json`, `media_catalog.json`, `storage_catalog.json`, `log_events.json`, `ghosts_history.json`, plus a top-level `summary.json`. `apps/api/loader.py` reads exactly these names; the parser and the API `MediaItem`/model field names must agree or the UI shows blanks.
 
-**Forensics layer.** Three independent sources describe the same media file: the storage catalog (filename, size, on-disk flag), the MTProto debug logs (`<backup>/logs/`, envelope metadata only, payloads are truncated) and `t7` rows with `media[].file_id`. `apps/tool/forensics.py` joins them by `file_id`; tombstones (`on_disk=False`) sort first.
+**Forensics layer.** Three independent sources describe the same media file: the storage catalog (filename, size, on-disk flag), the MTProto debug logs (`<backup>/logs/`, envelope metadata only, payloads are truncated) and `t7` rows with `media[].file_id`. `apps/tg_core/forensics.py` joins them by `file_id`; tombstones (`on_disk=False`) sort first.
 
 **Continuous capture.** `tg_daemon.py` runs backup, decrypt and parse every 5 minutes with `rsync --link-dest` so a snapshot costs only delta bytes, and prunes by a tiered retention policy. `tg_watcher.py` listens to FSEvents and copies new media into a content-addressed vault (`objects/<sha256>` + `index.jsonl`) to catch upload-then-purge files the daemon would miss. `launchd_install.py` wraps both in code-signed `.app` bundles so TCC remembers consent across restarts.
 
-**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before mounting `apps/web/dist/` as `StaticFiles(html=True)` at `/`; the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is React + Bun with TanStack Query and Tailwind; `apps/web/src/api/types.ts` is generated from the running API's OpenAPI schema.
+**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is React + Bun with TanStack Query and Tailwind; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
 
-Legacy pipeline (`apps/tool/extract-keys.sh`, `apps/tool/tg_decrypt.py`) still exists but `tg-viewer` does not use it.
 
 ## Commands
 
@@ -65,7 +64,7 @@ pytest                                            # backend suite, testpaths = a
 pytest apps/api/tests/test_fastapi_media.py       # one file
 pytest apps/api/tests/test_ghost_detector.py -k diff   # one test by name
 cd apps/web && bun run typecheck                  # tsc --noEmit
-cd apps/web && bun run codegen                    # regenerate src/api/types.ts from the running API
+cd apps/web && bun run codegen                    # regenerate src/api/types.ts from committed openapi.json
 cd apps/web && bun run build                      # production bundle -> apps/web/dist/
 ```
 
