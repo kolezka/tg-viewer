@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["fastapi>=0.110", "pydantic>=2.6", "uvicorn>=0.27"]
 
 [project.scripts]
+tg-viewer-archive-search = "tg_core.archive_search:main"
 tg-viewer-api = "api.__main__:main"
 tg-viewer-openapi = "api.export_openapi:main"
 tg-viewer-search = "tg_core.offline_search:main"
