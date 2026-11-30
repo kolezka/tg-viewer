@@ -39,6 +39,12 @@ def create_archive(path: Path) -> sqlite3.Connection:
         raise
 
 
+def check_archive_version(db):
+    if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
+            db.execute('PRAGMA user_version').fetchone()[0] != _VERSION):
+        raise ValueError('unsupported archive database')
+
+
 def apply_page(db, account, peer, expected, next_cursor, rows, *, source, observed_at):
     """A history row with a NULL cursor means complete; no row means not started."""
     if db.in_transaction:
@@ -51,9 +57,7 @@ def apply_page(db, account, peer, expected, next_cursor, rows, *, source, observ
         raise ValueError('unchanged page cursor')
     db.execute('BEGIN IMMEDIATE')
     try:
-        if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] != _VERSION):
-            raise ValueError('unsupported archive database')
+        check_archive_version(db)
         current = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
         if (current is None and expected is not None) or (current is not None and (current[0] is None or current[0] != expected)):
             raise ValueError('stale page cursor')
