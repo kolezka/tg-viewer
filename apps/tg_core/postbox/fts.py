@@ -1,9 +1,20 @@
 """Read the full-text index."""
 
-from typing import Any, Dict, List
+from typing import Literal, NotRequired, TypedDict
 
 
-def parse_messages_from_fts(conn) -> List[Dict[str, Any]]:
+class FullTextRow(TypedDict):
+    """SQLite references and extra data pass through without coercion."""
+
+    fts_id: object
+    peer_ref: object
+    msg_ref: object
+    text: str | bytes
+    source: Literal["fts"]
+    extra: NotRequired[object]
+
+
+def parse_messages_from_fts(conn) -> list[FullTextRow]:
     """Parse messages from full-text search index (ft41_content)."""
     messages = []
 
@@ -13,7 +24,7 @@ def parse_messages_from_fts(conn) -> List[Dict[str, Any]]:
             if not text or len(text.strip()) < 1:
                 continue
 
-            msg = {
+            msg: FullTextRow = {
                 'fts_id': row_id,
                 'peer_ref': peer_ref,
                 'msg_ref': msg_ref,

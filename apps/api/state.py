@@ -27,6 +27,10 @@ class AppState:
         default=None, repr=False, compare=False
     )
 
+    invalid_media_location: bool = False
+    invalid_legacy_master: bool = False
+    invalid_legacy_databases: set[str] = field(default_factory=set)
+
     @property
     def databases(self) -> dict[str, Any]:
         return self.telegram_data.get("databases", {})

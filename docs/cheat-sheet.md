@@ -49,7 +49,7 @@ Legacy variants (backup-only support):
 - `~/Library/Application Support/Telegram Desktop/`
 - `~/Library/Application Support/Telegram/`
 
-Refs: `apps/tool/tg-backup.sh:51`, `apps/tool/extract-keys.sh:97`.
+Ref: `apps/tool/tg-backup.sh:51`.
 
 ### `accounts-shared-data` JSON shape
 
@@ -396,24 +396,7 @@ Ref: `apps/tool/tg-backup.sh:27-45`.
 
 ---
 
-## 11. Keychain service patterns (legacy extractor)
-
-```
-Telegram
-ru.keepcoder.Telegram
-6N38VWS5BX.ru.keepcoder.Telegram
-postbox
-local_storage
-temp_key
-tempKeyEncrypted
-masterKey
-```
-
-Used by `apps/tool/extract-keys.sh:27-36`. Not needed when `.tempkeyEncrypted` + default password is present.
-
----
-
-## 12. Forensic gotchas (collected)
+## 11. Forensic gotchas (collected)
 
 - **Secret-chat filename order is reversed** vs. cloud media (`{file_id}-{dc_id}` instead of `{dc_id}-{file_id}`).
 - **Symlinks in `media/`** point into the live Telegram install. The webui's `serve_media` had to drop a `Path.resolve().relative_to(backup_dir)` check because resolved paths leave the backup root — filename-level validation is enough.
@@ -425,7 +408,7 @@ Used by `apps/tool/extract-keys.sh:27-36`. Not needed when `.tempkeyEncrypted` +
 
 ---
 
-## 13. Parser output (per-account)
+## 12. Parser output (per-account)
 
 After `./tg-viewer parse` runs, each `account-{id}/parsed_data/` contains:
 
@@ -442,7 +425,7 @@ Refs: `apps/api/loader.py:15-72`, `docs/output-format.md`.
 
 ---
 
-## 14. Quick command reference
+## 13. Quick command reference
 
 ```bash
 # Full pipeline (backup + decrypt + parse + webui)

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from tg_core.postbox.conversations import ConversationProjection, project_conversations
+
 from .. import log_parser
 from .fts import parse_messages_from_fts
 from .media import build_media_catalog
@@ -219,68 +221,21 @@ def export_account(
 
     # Step 5: Group by conversation
     print("  Grouping into conversations...")
-    conversations = {}
-    for msg in all_messages:
-        peer_key = msg.get('peer_username') or msg.get('peer_name') or str(msg.get('peer_id', 'unknown'))
-        if peer_key not in conversations:
-            conversations[peer_key] = {
-                'peer_id': msg.get('peer_id'),
-                'all_peer_ids': set(),
-                'peer_name': msg.get('peer_name'),
-                'peer_username': msg.get('peer_username'),
-                'message_count': 0,
-                'messages': [],
-            }
-        mid = msg.get('peer_id')
-        if mid is not None:
-            conversations[peer_key]['all_peer_ids'].add(mid)
-        conversations[peer_key]['message_count'] += 1
-        conversations[peer_key]['messages'].append({
-            'text': msg['text'],
-            'date': msg.get('date', ''),
-            'timestamp': msg.get('timestamp', 0),
-        })
-
-    # Sort conversations by message count
-    sorted_convos = sorted(conversations.values(), key=lambda c: c['message_count'], reverse=True)
-
-    # Save conversations index
-    convo_index = [
-        {
-            'peer_id': c['peer_id'],
-            'all_peer_ids': sorted(c['all_peer_ids']),
-            'peer_name': c['peer_name'],
-            'peer_username': c['peer_username'],
-            'message_count': c['message_count'],
-            'first_message': c['messages'][-1]['date'] if c['messages'] else None,
-            'last_message': c['messages'][0]['date'] if c['messages'] else None,
-        }
-        for c in sorted_convos
-    ]
-
-    with open(account_dir / 'conversations_index.json', 'w', encoding='utf-8') as f:
-        json.dump(convo_index, f, indent=2, ensure_ascii=False)
-
-    # Save individual conversations
-    convos_dir = account_dir / 'conversations'
-    convos_dir.mkdir(exist_ok=True)
-    for convo in sorted_convos:
-        export_convo = {**convo, 'all_peer_ids': sorted(convo['all_peer_ids'])}
-        pid = convo.get('peer_id')
-        label = convo.get('peer_username') or convo.get('peer_name') or (
-            str(pid) if pid is not None else 'unknown'
-        )
-        safe_name = re.sub(r'[^\w\-]', '_', str(label))[:80]
-        # Suffix with peer_id so two distinct peers whose names sanitize to the
-        # same string don't overwrite each other's file.
-        if pid is not None:
-            safe_name = f"{safe_name}-{pid}"
-        with open(convos_dir / f'{safe_name}.json', 'w', encoding='utf-8') as f:
-            json.dump(export_convo, f, indent=2, ensure_ascii=False)
-
-    print(f"    {len(conversations)} conversations saved")
+    projection = project_conversations(all_messages)
+    _write_conversations(account_dir, projection)
+    print(f"    {len(projection.index)} conversations saved")
     print(f"    Total combined: {len(all_messages):,} messages")
     result['total_messages'] = len(all_messages)
-    result['conversations'] = len(conversations)
+    result['conversations'] = len(projection.index)
 
     return result
+
+
+def _write_conversations(account_dir: Path, projection: ConversationProjection) -> None:
+    with open(account_dir / 'conversations_index.json', 'w', encoding='utf-8') as f:
+        json.dump(projection.index, f, indent=2, ensure_ascii=False)
+    convos_dir = account_dir / 'conversations'
+    convos_dir.mkdir(exist_ok=True)
+    for filename, detail in projection.details:
+        with open(convos_dir / filename, 'w', encoding='utf-8') as f:
+            json.dump(detail, f, indent=2, ensure_ascii=False)
