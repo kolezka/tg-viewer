@@ -12,13 +12,14 @@ dependencies = ["fastapi>=0.110", "pydantic>=2.6", "uvicorn>=0.27"]
 [project.scripts]
 tg-viewer-api = "api.__main__:main"
 tg-viewer-openapi = "api.export_openapi:main"
+tg-viewer-search = "tg_core.offline_search:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov", "ruff", "httpx>=0.27", "cryptography>=41", "sqlcipher3>=0.4.5", "watchdog>=4"]
 
 [tool.setuptools.packages.find]
 where = ["apps"]
-include = ["api", "api.routers", "tg_core"]
+include = ["api", "api.routers", "api.services", "tg_core", "tg_core.postbox"]
 namespaces = false
 
 [tool.pytest.ini_options]

@@ -7,7 +7,6 @@ set -euo pipefail
 # ── Config ────────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
-EXTRACT_SCRIPT="$SCRIPT_DIR/apps/tool/extract-keys.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
@@ -193,7 +192,7 @@ setup_dependencies() {
     fi
 
     # Make scripts executable
-    for script in "$BACKUP_SCRIPT" "$EXTRACT_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
+    for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
         if [[ -f "$script" ]]; then
             chmod +x "$script"
             log "Made executable: $(basename "$script")"

@@ -15,6 +15,20 @@ macOS toolkit for extracting, decrypting, and browsing Telegram messages — inc
 
 > All processing is local and offline. No network connections, no API calls.
 
+## Search synthetic parsed messages offline
+
+`tg-viewer-search` is installed with the viewer Python package. It needs standard Python SQLite with FTS5 enabled, not SQLCipher or a running server. From a checkout, use `PYTHONPATH=apps python3 -m tg_core.offline_search` in place of `tg-viewer-search`.
+
+```sh
+# Example input: synthetic-a.json contains [{"text":"Fold a paper lantern"}].
+tg-viewer-search build demo.sqlite synthetic-a.json
+tg-viewer-search search demo.sqlite 'paper lantern' --limit 5
+```
+
+`build OUTPUT INPUT [INPUT ...]` reads only the named UTF-8 JSON files, one whole array at a time. Each element must be an object with a string `text`; all other fields are ignored. Empty arrays are valid. Malformed input fails the entire build. The plaintext index stores message text and absolute input paths. The output must not exist; publishing requires hard-link support in its parent directory. To rebuild, choose a new output name.
+
+`search INDEX PHRASE` opens the finished index read-only and prints a JSON array of `{source, offset, text}` matches (or `[]`). A phrase matches adjacent tokens under SQLite's default `unicode61` tokenizer, not arbitrary substrings or FTS operators. Results are ranked by relevance, then insertion order. The limit defaults to 20 (range 1 to 1000). `offset` is the zero-based position in that input array, not a stable message ID. Duplicate inputs and duplicate records are not merged. There is no history or revision tracking.
+
 ## How it works
 
 The pipeline has two stages:
