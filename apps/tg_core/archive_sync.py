@@ -1,8 +1,9 @@
 """History backfill from an explicitly supplied, conversation-scoped page source."""
 
+import threading
 import time
 
-from .archive_store import apply_page
+from .archive_store import apply_page, apply_synthetic_updates, check_archive_version
 
 
 def sync_history(db, account, peer, fetch, *, source, clock=time.time):
@@ -22,3 +23,40 @@ def sync_history(db, account, peer, fetch, *, source, clock=time.time):
         if following is None:
             return
         cursor = following
+
+
+def poll_synthetic_updates(db, account, peer, fetch, *, source, interval, stop):
+    """Poll supplied in-memory fixtures in the foreground until the event is set."""
+    if type(interval) not in (int, float) or not 0 < interval <= threading.TIMEOUT_MAX:
+        raise ValueError('interval must be positive and within the platform wait limit')
+    if not all(isinstance(v, str) and v.strip() for v in (account, peer, source)):
+        raise ValueError('invalid synthetic poll scope or source')
+    if not all(callable(getattr(stop, method, None)) for method in ('is_set', 'wait')):
+        raise ValueError('a stoppable wait event is required')
+    if db.in_transaction:
+        raise ValueError('polling requires an idle connection')
+    check_archive_version(db)
+    scope = (account, peer)
+    history = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', scope).fetchone()
+    if history is None or history[0] is not None:
+        raise ValueError('completed backfill required')
+    cursor = 0
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='synthetic_update_checkpoints'").fetchone():
+        saved = db.execute('SELECT cursor FROM synthetic_update_checkpoints WHERE account=? AND peer=?', scope).fetchone()
+        if saved is not None:
+            cursor = saved[0]
+
+    while not stop.is_set():
+        if db.in_transaction:
+            raise ValueError('polling requires an idle connection')
+        reply = fetch(account, peer, cursor)
+        if stop.is_set():
+            return
+        if reply is not None:
+            following, rows, observed_at = reply
+            if type(rows) not in (list, tuple):
+                raise ValueError('polling requires materialized fixture rows')
+            apply_synthetic_updates(db, account, peer, cursor, following, rows, source=source, observed_at=observed_at)
+            cursor = following
+        if stop.wait(interval):
+            return
