@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import UsersPage
 from api.services import users
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["users"])
 
 
@@ -18,5 +20,5 @@ def list_users(
     per_page: int = Query(100, ge=1, le=1000),
 ) -> UsersPage:
     return users.list_users(
-        request.app.state.app_state, search=search, page=page, per_page=per_page
+        checked_state(request), search=search, page=page, per_page=per_page
     )

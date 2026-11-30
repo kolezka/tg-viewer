@@ -11,6 +11,8 @@ from api.mime import detect_mime
 from api.models import MediaPage
 from api.services import media
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["media"])
 
 ACCOUNT_RE = re.compile(r"^account-\d+$")
@@ -26,7 +28,7 @@ def list_media(
     per_page: int = Query(60, ge=1, le=1000),
 ) -> MediaPage:
     return media.list_media(
-        request.app.state.app_state,
+        checked_state(request, account),
         search=search,
         type=type,
         account=account,
@@ -42,7 +44,9 @@ def serve_media(account_id: str, filename: str, request: Request):
     if ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
-    state = request.app.state.app_state
+    state = checked_state(request, account_id)
+    if state.invalid_media_location:
+        raise HTTPException(status_code=422, detail="Media location unavailable: invalid or unreadable export summary")
     if not state.backup_dir:
         raise HTTPException(status_code=404, detail="No backup directory configured")
 
