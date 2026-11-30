@@ -15,6 +15,7 @@ class AppState:
     telegram_data: dict[str, Any] = field(default_factory=dict)
     export_dir: Path | None = None
     backup_dir: Path | None = None
+    invalid_accounts: set[str] = field(default_factory=set)
 
     # Memoized chat count for /api/stats, which otherwise rebuilds the full
     # chat list (O(N) over every message) just to take its len() on each
@@ -25,6 +26,10 @@ class AppState:
     _chat_count_cache: tuple[int, int] | None = field(
         default=None, repr=False, compare=False
     )
+
+    invalid_media_location: bool = False
+    invalid_legacy_master: bool = False
+    invalid_legacy_databases: set[str] = field(default_factory=set)
 
     @property
     def databases(self) -> dict[str, Any]:

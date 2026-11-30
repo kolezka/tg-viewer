@@ -2,10 +2,22 @@
 
 import re
 import struct
-from typing import Any, Dict, Optional
+from typing import Literal, Required, TypedDict
 
 
-def parse_peer_from_t2(key: int, value: bytes) -> Optional[Dict[str, Any]]:
+class PeerRow(TypedDict, total=False):
+    id: Required[int]
+    first_name: str
+    last_name: str
+    username: str
+    phone: str
+    title: str
+    is_bot: bool
+    _remote_peer_id_lo4: int
+    _remote_peer_id_le8: int
+
+
+def parse_peer_from_t2(key: int, value: bytes) -> PeerRow | None:
     """Parse peer info from t2 table.
 
     Postbox binary format uses tagged fields:
@@ -18,7 +30,7 @@ def parse_peer_from_t2(key: int, value: bytes) -> Optional[Dict[str, Any]]:
     in the live snapshot — clean signal, including bots with non-"bot"
     usernames like @stickers, @botfather, @gif, @gamee.
     """
-    peer = {'id': key}
+    peer: PeerRow = {'id': key}
 
     if b'\x02\x62\x69\x05' in value:
         peer['is_bot'] = True
@@ -26,7 +38,7 @@ def parse_peer_from_t2(key: int, value: bytes) -> Optional[Dict[str, Any]]:
         peer['is_bot'] = False
 
     # Tag -> field name mapping for 02-prefixed string fields
-    field_map = {
+    field_map: dict[bytes, Literal['first_name', 'last_name', 'username']] = {
         b'fn': 'first_name',
         b'ln': 'last_name',
         b'un': 'username',

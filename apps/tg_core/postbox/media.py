@@ -349,10 +349,10 @@ def build_media_index(media_dir: Path) -> set:
     return index
 
 
-def build_media_catalog(
+def read_media_catalog(
     media_dir: Path,
     messages: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+) -> list[MediaItem]:
     """Build a full media catalog by scanning the media directory.
 
     Cross-references files against parsed messages to link media to conversations.
@@ -504,7 +504,7 @@ def build_media_catalog(
                 'date': msg_info.get('date'),
             }
 
-        catalog.append(entry.model_dump(exclude_unset=True))
+        catalog.append(entry)
 
     for name, target in sorted(tombstones):
         # The message referenced the target (the real cache name), not the
@@ -527,8 +527,13 @@ def build_media_catalog(
                 'date': msg_info.get('date'),
             } if msg_info else None,
         )
-        catalog.append(entry.model_dump(exclude_unset=True))
+        catalog.append(entry)
 
     print(f"    Media catalog: {len(catalog)} files "
           f"({file_count} scanned, {len(tombstones)} deleted-media tombstones)")
     return catalog
+
+
+def build_media_catalog(media_dir: Path, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Compatibility view of the typed stage, retaining explicit null fields."""
+    return [item.model_dump(exclude_unset=True) for item in read_media_catalog(media_dir, messages)]
