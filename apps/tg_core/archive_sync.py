@@ -9,7 +9,7 @@ def sync_history(db, account, peer, fetch, *, source, clock=time.time):
     if not account or not peer or not source:
         raise ValueError('account, peer and source are required')
     saved = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
-    if saved == (None,):
+    if saved is not None and saved[0] is None:
         return
     cursor = saved[0] if saved else None
     seen = set()

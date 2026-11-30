@@ -36,3 +36,21 @@ def test_resume_requests_only_remaining_page(tmp_path):
     with closing(create_archive(tmp_path / 'single.db')) as db:
         sync_history(db, 'a', 'p', fetch, source='synthetic', clock=lambda: 100)
         assert snapshot(db) == resumed
+
+
+def test_completed_history_with_named_rows_does_not_contact_source(tmp_path):
+    from tg_core.archive_sync import sync_history
+
+    requests = []
+
+    def fetch(account, peer, cursor):
+        requests.append((account, peer, cursor))
+        return [(1, 'synthetic message')], None
+
+    path = tmp_path / 'completed.db'
+    with closing(create_archive(path)) as db:
+        sync_history(db, 'a', 'p', fetch, source='synthetic')
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        sync_history(db, 'a', 'p', fetch, source='synthetic')
+    assert requests == [('a', 'p', None)]
