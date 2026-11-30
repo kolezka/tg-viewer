@@ -1,6 +1,6 @@
 """History backfill from an explicitly supplied, conversation-scoped page source."""
 
-import math
+import threading
 import time
 
 from .archive_store import apply_page, apply_synthetic_updates, check_archive_version
@@ -27,8 +27,8 @@ def sync_history(db, account, peer, fetch, *, source, clock=time.time):
 
 def poll_synthetic_updates(db, account, peer, fetch, *, source, interval, stop):
     """Poll supplied in-memory fixtures in the foreground until the event is set."""
-    if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
-        raise ValueError('interval must be a positive finite number of seconds')
+    if type(interval) not in (int, float) or not 0 < interval <= threading.TIMEOUT_MAX:
+        raise ValueError('interval must be positive and within the platform wait limit')
     if not all(isinstance(v, str) and v.strip() for v in (account, peer, source)):
         raise ValueError('invalid synthetic poll scope or source')
     if not all(callable(getattr(stop, method, None)) for method in ('is_set', 'wait')):

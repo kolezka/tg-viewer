@@ -1,5 +1,6 @@
 from contextlib import closing
 import sqlite3
+import threading
 
 import pytest
 
@@ -80,9 +81,20 @@ def test_does_not_apply_or_wait_on_stop_or_failure(tmp_path, mode):
         assert db.in_transaction == (mode == 'transaction')
 
 
-@pytest.mark.parametrize('interval', [0, -1, True, float('inf'), float('nan')])
+@pytest.mark.parametrize('interval', [0, -1, True, float('inf'), float('nan'),
+                                      threading.TIMEOUT_MAX * 2, 10**500])
 def test_refuses_invalid_wait(tmp_path, interval):
     with closing(create_archive(tmp_path / 'fixture.sqlite')) as db:
         complete(db)
+        before = list(db.iterdump())
         with pytest.raises(ValueError, match='interval'):
-            poll(db, lambda *_: pytest.fail('unexpected fetch'), StopAfter(1), interval)
+            poll(db, lambda *_: pytest.fail('unexpected fetch'), threading.Event(), interval)
+        assert list(db.iterdump()) == before
+
+
+def test_accepts_platform_timeout_limit(tmp_path):
+    with closing(create_archive(tmp_path / 'fixture.sqlite')) as db:
+        complete(db)
+        stop = StopAfter(1)
+        poll(db, lambda *_: None, stop, threading.TIMEOUT_MAX)
+        assert stop.delays == [threading.TIMEOUT_MAX]
