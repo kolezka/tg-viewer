@@ -1,0 +1,38 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from tg_core.archive_store import create_archive
+
+
+def test_resume_requests_only_remaining_page(tmp_path):
+    from tg_core.archive_sync import sync_history
+
+    requests = []
+    def fetch(account, peer, cursor):
+        requests.append((account, peer, cursor))
+        if cursor is None:
+            return [(3, 'three'), (2, 'two')], 'older'
+        assert cursor == 'older'
+        if len(requests) == 2:
+            raise ConnectionError('synthetic disconnect')
+        return [(2, 'two'), (1, 'one')], None
+
+    path = tmp_path / 'resume.db'
+    with closing(create_archive(path)) as db:
+        with pytest.raises(ConnectionError):
+            sync_history(db, 'a', 'p', fetch, source='synthetic', clock=lambda: 100)
+    def snapshot(db):
+        return (db.execute('SELECT * FROM messages ORDER BY message_id').fetchall(),
+                db.execute('SELECT * FROM history').fetchall())
+    with closing(sqlite3.connect(path)) as db:
+        assert snapshot(db)[1] == [('a', 'p', 'older')]
+        sync_history(db, 'a', 'p', fetch, source='synthetic', clock=lambda: 100)
+        sync_history(db, 'a', 'p', fetch, source='synthetic', clock=lambda: 100)
+        resumed = snapshot(db)
+    assert requests == [('a', 'p', None), ('a', 'p', 'older'), ('a', 'p', 'older')]
+    assert [r[2] for r in resumed[0]] == [1, 2, 3]
+    with closing(create_archive(tmp_path / 'single.db')) as db:
+        sync_history(db, 'a', 'p', fetch, source='synthetic', clock=lambda: 100)
+        assert snapshot(db) == resumed
