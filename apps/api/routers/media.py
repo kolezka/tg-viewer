@@ -45,6 +45,8 @@ def serve_media(account_id: str, filename: str, request: Request):
         raise HTTPException(status_code=400, detail="Invalid filename")
 
     state = checked_state(request, account_id)
+    if state.invalid_media_location:
+        raise HTTPException(status_code=422, detail="Media location unavailable: invalid or unreadable export summary")
     if not state.backup_dir:
         raise HTTPException(status_code=404, detail="No backup directory configured")
 
