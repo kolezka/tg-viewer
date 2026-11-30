@@ -162,28 +162,29 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
         print("Auto-detected parsed_data subdirectory")
         state.export_dir = nested
 
-    state.backup_dir = state.export_dir.parent
     summary_file = state.export_dir / "summary.json"
-    if summary_file.exists():
+    try:
+        summary_file.lstat()  # A dangling link is present but unreadable, not absent.
+    except FileNotFoundError:
+        state.backup_dir = state.export_dir.parent
+    except OSError:
+        state.invalid_media_location = True
+    else:
         try:
-            with open(summary_file) as f:
-                summary = json.load(f)
-            if "backup_dir" in summary:
-                raw = Path(summary["backup_dir"])
-                # summary.json may carry a relative backup_dir (fixtures do);
-                # resolve it against the directory summary.json was loaded from.
-                # Always normalize to an absolute resolved path so the media
-                # route can perform a containment check. A backup_dir outside
-                # export_dir is a legitimate sibling layout, so don't reject it.
-                if not raw.is_absolute():
-                    raw = state.export_dir / raw
-                state.backup_dir = raw.resolve()
-        except Exception:
-            pass
+            summary = read_export_json(summary_file, TypeAdapter(dict[str, Any]))
+            if "backup_dir" not in summary:
+                state.backup_dir = state.export_dir.parent
+            else:
+                raw = summary["backup_dir"]
+                if not isinstance(raw, str) or not raw:
+                    raise ValueError("Invalid backup directory")
+                state.backup_dir = (state.export_dir / raw).resolve()
+        except (ExportReadError, OSError, ValueError, RuntimeError):
+            state.invalid_media_location = True
 
     has_account_dirs = any(state.export_dir.glob("account-*"))
 
-    if summary_file.exists() or has_account_dirs:
+    if has_account_dirs or summary_file.exists():
         print("Detected parsed_data format (postbox_parser.py)")
         state.telegram_data = load_parsed_data(state.export_dir, account=account, invalid_accounts=state.invalid_accounts)
     else:

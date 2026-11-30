@@ -27,6 +27,8 @@ class AppState:
         default=None, repr=False, compare=False
     )
 
+    invalid_media_location: bool = False
+
     @property
     def databases(self) -> dict[str, Any]:
         return self.telegram_data.get("databases", {})
