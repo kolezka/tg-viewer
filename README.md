@@ -29,6 +29,18 @@ tg-viewer-search search demo.sqlite 'paper lantern' --limit 5
 
 `search INDEX PHRASE` opens the finished index read-only and prints a JSON array of `{source, offset, text}` matches (or `[]`). A phrase matches adjacent tokens under SQLite's default `unicode61` tokenizer, not arbitrary substrings or FTS operators. Results are ranked by relevance, then insertion order. The limit defaults to 20 (range 1 to 1000). `offset` is the zero-based position in that input array, not a stable message ID. Duplicate inputs and duplicate records are not merged. There is no history or revision tracking.
 
+## Search one imported archive conversation
+
+```sh
+tg-viewer-archive-search ./archive.sqlite '50%_off' --account demo --peer group-a --limit 10
+```
+
+This separate command reads an explicitly named v2 SQLite archive, without opening a client session or building a second plaintext index. From a checkout, use `PYTHONPATH=apps python3 -m tg_core.archive_search`. Both scope flags are required. Matching is a case-sensitive literal substring of **current text**: `%` and `_` have no special meaning. Prior observations are not searched.
+
+JSON output includes `account`, `peer`, `backfill_finished` and `matches`. Each match contains the stable `message_id` within that account and peer, `text`, `source` and `observed_at`. Results are ordered by ascending message ID; `--limit` defaults to 20 and accepts 1 to 1000. An empty list means no match in the imported rows. When `backfill_finished` is false, further imports may add matches. A missing or unsupported archive or a scope never imported is an error, not an empty result.
+
+A rare or absent substring can require scanning the whole selected conversation even with a small limit. FTS could be a future option for larger archives; this command neither requires FTS nor writes an index.
+
 ## How it works
 
 The pipeline has two stages:
