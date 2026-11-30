@@ -54,3 +54,21 @@ def test_completed_history_with_named_rows_does_not_contact_source(tmp_path):
         db.row_factory = sqlite3.Row
         sync_history(db, 'a', 'p', fetch, source='synthetic')
     assert requests == [('a', 'p', None)]
+
+
+@pytest.mark.parametrize('scope', [(1, 'p', 's'), ('a', b'p', 's'), ('a', 'p', True)])
+def test_invalid_scope_never_calls_source(tmp_path, scope):
+    from tg_core.archive_sync import sync_history
+
+    account, peer, source = scope
+    requests = []
+
+    def fetch(*args):
+        requests.append(args)
+        return [], None
+
+    with closing(create_archive(tmp_path / 'scope.db')) as db:
+        with pytest.raises(ValueError):
+            sync_history(db, account, peer, fetch, source=source)
+        assert requests == []
+        assert db.execute('SELECT count(*) FROM history').fetchone() == (0,)
