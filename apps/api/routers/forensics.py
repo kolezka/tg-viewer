@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import ForensicPage
 from api.services import forensics
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["forensics"])
 
 
@@ -22,7 +24,7 @@ def list_forensics(
     per_page: int = Query(100, ge=1, le=1000),
 ) -> ForensicPage:
     return forensics.list_forensics(
-        request.app.state.app_state,
+        checked_state(request, account),
         tombstone_only=tombstone_only,
         with_message=with_message,
         with_log=with_log,

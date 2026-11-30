@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query, Request
 from api.models import MessagesPage
 from api.services import messages
 
+from api.account_scope import checked_state
+
 router = APIRouter(prefix="/api", tags=["messages"])
 
 
@@ -20,7 +22,7 @@ def list_messages(
     peer_id: str = Query(""),
 ) -> MessagesPage:
     return messages.list_messages(
-        request.app.state.app_state,
+        checked_state(request, database),
         page=page,
         per_page=per_page,
         database=database,
