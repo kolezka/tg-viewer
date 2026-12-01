@@ -6,6 +6,8 @@
   import LogEvents from "./pages/LogEvents.svelte";
   import Placeholder from "./pages/Placeholder.svelte";
   import Settings from "./pages/Settings.svelte";
+  import Search from "./pages/Search.svelte";
+  import Conversation from "./pages/Conversation.svelte";
   import { prefs } from "./lib/prefs.svelte";
   import { router } from "./lib/router.svelte";
 
@@ -26,14 +28,18 @@
   <div class="column">
     <Header />
     <main>
-      <h1>{router.current.title}</h1>
-      {#key router.current.id}
+      {#if router.current.id !== "conversation"}<h1>{router.current.title}</h1>{/if}
+      {#key router.current.id === "conversation" ? router.query : router.current.id}
         {#if router.current.id === "dashboard"}
           <Dashboard />
         {:else if router.current.id === "databases"}
           <Databases />
         {:else if router.current.id === "logs"}
           <LogEvents />
+        {:else if router.current.id === "search"}
+          <Search />
+        {:else if router.current.id === "conversation"}
+          <Conversation />
         {:else if router.current.id === "settings"}
           <Settings />
         {:else}

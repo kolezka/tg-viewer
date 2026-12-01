@@ -848,9 +848,14 @@
         "title": "MediaPage",
         "type": "object"
       },
-      "Message": {
+      "MessageRow": {
         "additionalProperties": true,
         "properties": {
+          "key": {
+            "default": "",
+            "title": "Key",
+            "type": "string"
+          },
           "outgoing": {
             "anyOf": [
               {
@@ -899,21 +904,56 @@
             "title": "Timestamp"
           }
         },
-        "title": "Message",
+        "title": "MessageRow",
         "type": "object"
       },
       "MessagesPage": {
         "properties": {
+          "anchor_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Offset"
+          },
+          "latest_timestamp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Timestamp"
+          },
           "messages": {
             "items": {
-              "$ref": "#/components/schemas/Message"
+              "$ref": "#/components/schemas/MessageRow"
             },
             "title": "Messages",
             "type": "array"
           },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
           "page": {
             "title": "Page",
             "type": "integer"
+          },
+          "peer_totals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Peer Totals",
+            "type": "object"
           },
           "per_page": {
             "title": "Per Page",
@@ -1212,11 +1252,13 @@
             }
           },
           {
+            "description": "Comma-separated: user, bot, group, channel, secret, fts",
             "in": "query",
             "name": "type",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Comma-separated: user, bot, group, channel, secret, fts",
               "title": "Type",
               "type": "string"
             }
@@ -1229,6 +1271,54 @@
               "default": "",
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated chat ids to keep",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated chat ids to keep",
+              "title": "Ids",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keep chats with a message at or after this Unix time",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep chats with a message at or after this Unix time",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Keep chats with a message at or before this Unix time",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep chats with a message at or before this Unix time",
+              "title": "Until"
             }
           }
         ],
@@ -1843,12 +1933,95 @@
             }
           },
           {
+            "description": "Comma-separated conversation peer ids",
             "in": "query",
             "name": "peer_id",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Comma-separated conversation peer ids",
               "title": "Peer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower bound, Unix seconds. Excludes undated FTS rows.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive lower bound, Unix seconds. Excludes undated FTS rows.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Inclusive upper bound, Unix seconds. Excludes undated FTS rows.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive upper bound, Unix seconds. Excludes undated FTS rows.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Start index; overrides page",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start index; overrides page",
+              "title": "Offset"
+            }
+          },
+          {
+            "description": "Message key to locate; 404 when unknown or stale",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Message key to locate; 404 when unknown or stale",
+              "title": "Anchor",
               "type": "string"
             }
           }

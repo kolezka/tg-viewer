@@ -16,9 +16,14 @@ router = APIRouter(prefix="/api", tags=["chats"])
 def list_chats(
     request: Request,
     search: str = Query(""),
-    type: str = Query(""),
+    type: str = Query("", description="Comma-separated: user, bot, group, channel, secret, fts"),
     user_id: str = Query(""),
+    ids: str = Query("", description="Comma-separated chat ids to keep"),
+    since: int | None = Query(None, description="Keep chats with a message at or after this Unix time"),
+    until: int | None = Query(None, description="Keep chats with a message at or before this Unix time"),
 ) -> list[Chat]:
     state = checked_state(request)
-    raw = compute_chats(state, search=search, type_filter=type, user_id=user_id)
+    raw = compute_chats(
+        state, search=search, type_filter=type, user_id=user_id, ids=ids, since=since, until=until
+    )
     return [Chat(**c) for c in raw]

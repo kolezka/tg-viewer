@@ -1,0 +1,52 @@
+[
+ {
+  "id": 1001,
+  "first_name": "Maya",
+  "last_name": "Lind",
+  "username": "maya.sketch",
+  "phone": ""
+ },
+ {
+  "id": 1002,
+  "first_name": "Oliver",
+  "last_name": "Grant",
+  "username": "ollie.maps",
+  "phone": ""
+ },
+ {
+  "id": 1003,
+  "first_name": "Iris",
+  "last_name": "Novak",
+  "username": "iris.notes",
+  "phone": ""
+ },
+ {
+  "id": 1004,
+  "first_name": "Tomas",
+  "last_name": "Berg",
+  "username": "tberg",
+  "phone": ""
+ },
+ {
+  "id": 1005,
+  "first_name": "Lena",
+  "last_name": "Okafor",
+  "username": "",
+  "phone": ""
+ },
+ {
+  "id": 1006,
+  "first_name": "Pavel",
+  "last_name": "",
+  "username": "pavel.field",
+  "phone": ""
+ },
+ {
+  "id": 1007,
+  "first_name": "Station",
+  "last_name": "Bot",
+  "username": "station_bot",
+  "phone": "",
+  "is_bot": true
+ }
+]

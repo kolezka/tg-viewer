@@ -5,10 +5,12 @@
 
   const sections = Object.entries(
     routes.reduce<Record<string, Route[]>>((acc, r) => {
-      (acc[r.section] ??= []).push(r);
+      if (!r.parent) (acc[r.section] ??= []).push(r);
       return acc;
     }, {}),
   );
+
+  const active = (r: Route) => router.current.id === r.id || router.current.parent === r.id;
 
   let toggleLabel = $derived(prefs.compactSidebar ? "Expand sidebar" : "Collapse sidebar");
 </script>
@@ -33,8 +35,8 @@
     {#each items as route (route.id)}
       <a
         href={href(route)}
-        class:on={router.current.id === route.id}
-        aria-current={router.current.id === route.id ? "page" : undefined}
+        class:on={active(route)}
+        aria-current={active(route) ? "page" : undefined}
         title={route.title}
         aria-label={route.title}
       >

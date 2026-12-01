@@ -586,8 +586,13 @@ export interface components {
             /** Total Pages */
             total_pages: number;
         };
-        /** Message */
-        Message: {
+        /** MessageRow */
+        MessageRow: {
+            /**
+             * Key
+             * @default
+             */
+            key: string;
             /** Outgoing */
             outgoing?: boolean | null;
             /** Peer Id */
@@ -604,10 +609,26 @@ export interface components {
         };
         /** MessagesPage */
         MessagesPage: {
+            /** Anchor Offset */
+            anchor_offset?: number | null;
+            /** Latest Timestamp */
+            latest_timestamp?: number | null;
             /** Messages */
-            messages: components["schemas"]["Message"][];
+            messages: components["schemas"]["MessageRow"][];
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
             /** Page */
             page: number;
+            /**
+             * Peer Totals
+             * @default {}
+             */
+            peer_totals: {
+                [key: string]: number;
+            };
             /** Per Page */
             per_page: number;
             /** Total */
@@ -735,8 +756,15 @@ export interface operations {
         parameters: {
             query?: {
                 search?: string;
+                /** @description Comma-separated: user, bot, group, channel, secret, fts */
                 type?: string;
                 user_id?: string;
+                /** @description Comma-separated chat ids to keep */
+                ids?: string;
+                /** @description Keep chats with a message at or after this Unix time */
+                since?: number | null;
+                /** @description Keep chats with a message at or before this Unix time */
+                until?: number | null;
             };
             header?: never;
             path?: never;
@@ -1023,7 +1051,17 @@ export interface operations {
                 per_page?: number;
                 database?: string;
                 search?: string;
+                /** @description Comma-separated conversation peer ids */
                 peer_id?: string;
+                /** @description Inclusive lower bound, Unix seconds. Excludes undated FTS rows. */
+                since?: number | null;
+                /** @description Inclusive upper bound, Unix seconds. Excludes undated FTS rows. */
+                until?: number | null;
+                order?: "asc" | "desc";
+                /** @description Start index; overrides page */
+                offset?: number | null;
+                /** @description Message key to locate; 404 when unknown or stale */
+                anchor?: string;
             };
             header?: never;
             path?: never;

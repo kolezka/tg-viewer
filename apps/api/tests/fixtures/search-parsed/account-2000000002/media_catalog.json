@@ -1,0 +1,14 @@
+[
+ {
+  "filename": "sample-photo.png",
+  "mime_type": "image/png",
+  "media_type": "photo",
+  "size": 125
+ },
+ {
+  "filename": "clip-missing.mp4",
+  "mime_type": "video/mp4",
+  "media_type": "video",
+  "size": null
+ }
+]

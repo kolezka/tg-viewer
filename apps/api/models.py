@@ -62,12 +62,27 @@ class Chat(BaseModel):
     databases: list[str]
 
 
+class MessageRow(Message):
+    # Archive-local lookup handle derived from row content (t7) or fts_id (FTS).
+    # Valid for anchoring within a loaded snapshot; not a Telegram message id.
+    key: str = ""
+
+
 class MessagesPage(BaseModel):
-    messages: list[Message]
+    messages: list[MessageRow]
     total: int
     page: int
     per_page: int
     total_pages: int
+    # Index of messages[0] in the full filtered, ordered list.
+    offset: int = 0
+    # Index of the `anchor` message in that list, when one was requested.
+    anchor_offset: int | None = None
+    # Newest t7 timestamp in the selected accounts, regardless of filters.
+    # Relative date presets in the UI count back from this, not the wall clock.
+    latest_timestamp: int | None = None
+    # Filtered match count per peer_id (FTS rows use the bare peer id).
+    peer_totals: dict[str, int] = {}
 
 
 class MediaPage(BaseModel):

@@ -13,6 +13,9 @@ def compute_chats(
     search: str = "",
     type_filter: str = "",
     user_id: str = "",
+    ids: str = "",
+    since: int | None = None,
+    until: int | None = None,
 ) -> list[dict[str, Any]]:
     chats: dict[str, dict[str, Any]] = {}
 
@@ -116,12 +119,32 @@ def compute_chats(
             or needle in cid
         }
 
-    if type_filter == "secret":
-        chats = {cid: c for cid, c in chats.items() if c["type"] == "secret"}
-    elif type_filter == "fts":
-        chats = {cid: c for cid, c in chats.items() if c["has_fts"]}
-    elif type_filter:
-        chats = {cid: c for cid, c in chats.items() if c["type"] == type_filter}
+    # Comma-separated types are OR-ed; "fts" means the chat has recovered FTS text.
+    wanted = {t for t in type_filter.split(",") if t}
+    if wanted:
+        chats = {
+            cid: c
+            for cid, c in chats.items()
+            if c["type"] in wanted or ("fts" in wanted and c["has_fts"])
+        }
+
+    if ids:
+        wanted_ids = {i for i in ids.split(",") if i}
+        chats = {cid: c for cid, c in chats.items() if cid in wanted_ids}
+
+    if since is not None or until is not None:
+        # Keep chats with at least one dated t7 message inside the inclusive range.
+        active: set[str] = set()
+        for db_data in state.databases.values():
+            for msg in db_data.get("messages", []):
+                ts = msg.get("timestamp")
+                if not isinstance(ts, (int, float)) or not ts:
+                    continue
+                if (since is None or ts >= since) and (until is None or ts <= until):
+                    active.add(str(msg.get("peer_id", "")))
+        chats = {
+            cid: c for cid, c in chats.items() if any(a in active for a in c["all_peer_ids"])
+        }
 
     if user_id:
         user_name = None

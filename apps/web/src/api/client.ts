@@ -26,7 +26,14 @@ export const api = {
     request<Schemas["DatabaseDetail"]>(`/api/database/${encodeURIComponent(name)}`),
   users: (params: { search?: string; page?: number; per_page?: number } = {}) =>
     request<Schemas["UsersPage"]>(`/api/users?${qs(params)}`),
-  chats: (params: { search?: string; type?: string; user_id?: string } = {}) =>
+  chats: (params: {
+    search?: string;
+    type?: string;
+    user_id?: string;
+    ids?: string;
+    since?: number;
+    until?: number;
+  } = {}) =>
     request<Schemas["Chat"][]>(`/api/chats?${qs(params)}`),
   messages: (params: {
     page?: number;
@@ -34,6 +41,11 @@ export const api = {
     database?: string;
     search?: string;
     peer_id?: string;
+    since?: number;
+    until?: number;
+    order?: "asc" | "desc";
+    offset?: number;
+    anchor?: string;
   } = {}) => request<Schemas["MessagesPage"]>(`/api/messages?${qs(params)}`),
   media: (params: {
     search?: string;

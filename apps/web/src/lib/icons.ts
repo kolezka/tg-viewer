@@ -13,6 +13,14 @@ export const iconPaths = {
   sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5",
   moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
   pipeline: "M4 6h6v4H4z M14 14h6v4h-6z M10 8h4v8h0",
+  chat: "M3 4h18v13H9l-6 4z",
+  message: "M3 5h18v14H3z M6 9h12 M6 13h8",
+  group: "M3 20c0-7 12-7 12 0 M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M16 5c5 0 5 6 0 6 M17 14q5 1 5 6",
+  channel: "M3 9h5l12-5v16L8 15H3z M7 16l2 5",
+  bot: "M5 8h14v11H5z M12 4v4 M9 13h1 M14 13h1",
+  lock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4",
+  recover: "M4 12a8 8 0 1 0 3-6.2 M4 4v5h5",
+  calendar: "M3 5h18v16H3z M3 10h18 M8 3v5 M16 3v5",
 } as const;
 
 export type IconName = keyof typeof iconPaths;

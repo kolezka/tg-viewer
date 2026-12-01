@@ -1,0 +1,14 @@
+[
+ {
+  "peer_ref": "p1002",
+  "text": "Recovered draft about the station route plan",
+  "fts_id": 9001,
+  "msg_ref": "r1"
+ },
+ {
+  "peer_ref": "p601",
+  "text": "Recovered bulletin: station closed for maintenance",
+  "fts_id": 9002,
+  "msg_ref": "r2"
+ }
+]
