@@ -58,6 +58,9 @@ def main() -> None:
         webui_first=args.webui_first,
         backup_root=args.backup_root,
         restore_capture=True,
+        # A specific --host is a name clients use; loopback names and
+        # $TG_VIEWER_ALLOWED_HOSTS are always added (see resolve_allowed_hosts).
+        allowed_hosts=[args.host],
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

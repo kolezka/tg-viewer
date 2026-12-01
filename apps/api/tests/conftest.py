@@ -77,3 +77,10 @@ def _no_real_capture(monkeypatch):
 
     monkeypatch.delenv("TG_VIEWER_TEST_FAKE_CAPTURE", raising=False)
     monkeypatch.setattr(api.app, "launcher_from_env", lambda vault_dir: _InertCaptureLauncher())
+
+
+@pytest.fixture(autouse=True)
+def _allow_testclient_host(monkeypatch):
+    """TestClient sends Host: testserver. Allow it in tests through the same env
+    knob users have, so the production default (loopback only) stays strict."""
+    monkeypatch.setenv("TG_VIEWER_ALLOWED_HOSTS", "testserver")
