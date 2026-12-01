@@ -229,7 +229,12 @@ class CaptureSupervisor:
         self.poll_interval = poll_interval
         self.stop_timeout = stop_timeout
         self._clock = clock
+        # _lock guards the fields below and is only held for quick reads and
+        # writes. _transition serializes start() and stop(); it is the one held
+        # across launchctl calls, process start and the stop() wait, so status
+        # readers and the monitor never block on them.
         self._lock = threading.RLock()
+        self._transition = threading.Lock()
         self._state = CaptureState.STOPPED
         self._handle: CaptureHandle | None = None
         self._started_at: datetime | None = None
@@ -243,43 +248,51 @@ class CaptureSupervisor:
         return self.start() if enabled else self.stop()
 
     def start(self) -> CaptureStatus:
-        with self._lock:
-            if self._state in (CaptureState.STARTING, CaptureState.RUNNING):
-                return self._snapshot()
+        with self._transition:
+            with self._lock:
+                if self._state in (CaptureState.STARTING, CaptureState.RUNNING):
+                    return self._snapshot()
             if self._launchd_running():
-                self._set(CaptureState.MANAGED_BY_LAUNCHD)
-                return self._snapshot()
+                with self._lock:
+                    self._set(CaptureState.MANAGED_BY_LAUNCHD)
+                    return self._snapshot()
             if self._lock_held_elsewhere():
-                self._set(CaptureState.RUNNING_ELSEWHERE)
-                return self._snapshot()
-            self._generation += 1
-            generation = self._generation
+                with self._lock:
+                    self._set(CaptureState.RUNNING_ELSEWHERE)
+                    return self._snapshot()
             try:
                 handle = self.launcher.start()
             except Exception as exc:  # noqa: BLE001 - the message may hold paths; keep only the type
-                self._set(CaptureState.FAILED, reason=f"Capture process could not be started ({type(exc).__name__})")
+                with self._lock:
+                    self._set(CaptureState.FAILED, reason=f"Capture process could not be started ({type(exc).__name__})")
+                    return self._snapshot()
+            with self._lock:
+                self._generation += 1
+                generation = self._generation
+                self._handle = handle
+                self._started_at = self._clock()
+                self._set(CaptureState.STARTING, keep_started=True)
+                self._monitor = threading.Thread(
+                    target=self._watch, args=(handle, generation), name="capture-monitor", daemon=True
+                )
+                self._monitor.start()
                 return self._snapshot()
-            self._handle = handle
-            self._started_at = self._clock()
-            self._set(CaptureState.STARTING, keep_started=True)
-            self._monitor = threading.Thread(
-                target=self._watch, args=(handle, generation), name="capture-monitor", daemon=True
-            )
-            self._monitor.start()
-            return self._snapshot()
 
     def stop(self) -> CaptureStatus:
-        with self._lock:
-            self._generation += 1
-            handle, self._handle = self._handle, None
+        with self._transition:
+            with self._lock:
+                self._generation += 1  # retires the monitor before the process exits
+                handle, self._handle = self._handle, None
             if handle is not None:
                 try:
                     handle.stop(self.stop_timeout)
                 except Exception as exc:  # noqa: BLE001 - reported as a redacted failure
-                    self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly ({type(exc).__name__})")
-                    return self._snapshot()
-            self._set(CaptureState.STOPPED)
-            return self._snapshot()
+                    with self._lock:
+                        self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly ({type(exc).__name__})")
+                        return self._snapshot()
+            with self._lock:
+                self._set(CaptureState.STOPPED)
+                return self._snapshot()
 
     def mark_failed(self, reason: str) -> None:
         with self._lock:
@@ -299,13 +312,22 @@ class CaptureSupervisor:
 
     def status(self) -> CaptureStatus:
         with self._lock:
-            if self._state is CaptureState.STOPPED and self._launchd_running():
+            seen = self._state
+        # Probes run without the lock: launchctl can take seconds.
+        launchd = self._launchd_running() if seen in (CaptureState.STOPPED, CaptureState.MANAGED_BY_LAUNCHD) else False
+        elsewhere = (
+            self._lock_held_elsewhere() if seen in (CaptureState.STOPPED, CaptureState.RUNNING_ELSEWHERE) else False
+        )
+        with self._lock:
+            if self._state is not seen:
+                return self._snapshot()  # a transition won the race; report it as is
+            if seen is CaptureState.STOPPED and launchd:
                 return CaptureStatus(state=CaptureState.MANAGED_BY_LAUNCHD, last_event_at=self._last_event())
-            if self._state is CaptureState.STOPPED and self._lock_held_elsewhere():
+            if seen is CaptureState.STOPPED and elsewhere:
                 return CaptureStatus(state=CaptureState.RUNNING_ELSEWHERE, last_event_at=self._last_event())
-            if self._state is CaptureState.MANAGED_BY_LAUNCHD and not self._launchd_running():
+            if seen is CaptureState.MANAGED_BY_LAUNCHD and not launchd:
                 self._set(CaptureState.STOPPED)
-            if self._state is CaptureState.RUNNING_ELSEWHERE and not self._lock_held_elsewhere():
+            if seen is CaptureState.RUNNING_ELSEWHERE and not elsewhere:
                 self._set(CaptureState.STOPPED)
             return self._snapshot()
 
