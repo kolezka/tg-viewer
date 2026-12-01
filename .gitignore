@@ -4,6 +4,8 @@ tg_*/
 /dist/
 /build/
 test-data/
+tg_continuous/
+tg_vault/
 telegram_keys.json
 decrypted_data/
 parsed_data/
@@ -62,12 +64,8 @@ docs/superpowers/
 .env
 .env.*
 
-# Phase 2b web frontend
-apps/web/node_modules/
+# Web frontend build output (node_modules/ is covered under Tool caches)
 apps/web/dist/
-apps/web/src/styles.generated.css
-tg_continuous/
-tg_vault/
 
 # launchd .app bundles are generated locally by `./tg-viewer install-launchd`
 # (paths in their launcher scripts are absolute to this checkout, so they
@@ -79,7 +77,6 @@ apps/launchd-bundles/
 graphify-out/
 .envrc
 .codegraph/
-graphify-out/cache/
 .graphifyignore
 .repo-intel.json
 .gitattributes
