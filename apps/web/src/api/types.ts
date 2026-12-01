@@ -320,7 +320,7 @@ export interface components {
          * CaptureState
          * @enum {string}
          */
-        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd";
+        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd" | "running_elsewhere";
         /** CaptureStatus */
         CaptureStatus: {
             /** Failure Reason */

@@ -109,6 +109,7 @@ export const captureStateLabel: Record<CaptureStatus["state"], string> = {
   running: "Running",
   failed: "Failed",
   managed_by_launchd: "Managed by launchd",
+  running_elsewhere: "Running elsewhere",
 };
 
 export function clockTime(iso: string | null | undefined): string {

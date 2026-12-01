@@ -7,7 +7,8 @@
           "starting",
           "running",
           "failed",
-          "managed_by_launchd"
+          "managed_by_launchd",
+          "running_elsewhere"
         ],
         "title": "CaptureState",
         "type": "string"

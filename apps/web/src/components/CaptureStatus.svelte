@@ -7,7 +7,9 @@
       ? "Waiting for the first status answer."
       : capture.state === "managed_by_launchd"
         ? "The launchd watcher agent is already running, so the server does not start a second one."
-        : capture.state === "running"
+        : capture.state === "running_elsewhere"
+          ? "Another watcher already holds the vault lock, so the server does not start a second one."
+          : capture.state === "running"
           ? `Watching local file changes since ${clockTime(capture.started_at)}.`
           : capture.state === "starting"
             ? "Starting the file watcher."
