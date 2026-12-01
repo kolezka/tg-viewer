@@ -15,7 +15,7 @@ tg-backup.sh  ->  tg_appstore_decrypt.py  ->  postbox_parser.py  ->  python -m a
    backup            decrypt                     parse                  webui
 ```
 
-`./tg-viewer` (bash) orchestrates these steps. Python modules under `apps/tool/` and `apps/api/` are run as packages from `apps/` (`python -m tool.postbox_parser`, `python -m api`), so both `tool` and `api` are top-level imports.
+`./tg-viewer` (bash) orchestrates these steps. Python modules under `apps/tool/` and `apps/api/` are run as packages from `apps/` (`python -m tool.postbox_parser`, `python -m api`), so `tool`, `api` and `tg_core` are top-level imports. `apps/tg_core/` holds the read-only library code (Postbox stage decoders in `tg_core.postbox`, forensics, ghost diff, storage catalog, archive store); the wheel ships `api` and `tg_core` only, not `tool`.
 
 **Decrypt.** `.tempkeyEncrypted` is AES-CBC with a SHA-512 derived key (default password `no-matter-key` when no local passcode is set). The result is a 48-byte raw key + salt. Key correctness is checked with MurmurHash3 x86_32, seed `0xF7CA7FD2`. SQLCipher is opened in raw-key mode with `PRAGMA cipher_default_plaintext_header_size = 32`.
 
