@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { prefs } from "../lib/prefs.svelte";
-  import { href, router, routes, type Route } from "../lib/router.svelte";
+  import { router, routes, type Route } from "../lib/router.svelte";
+  import { viewState } from "../lib/viewState.svelte";
 
   const sections = Object.entries(
     routes.reduce<Record<string, Route[]>>((acc, r) => {
@@ -9,6 +10,9 @@
       return acc;
     }, {}),
   );
+
+  // Search, People and Media links return to the query and filters last used there.
+  viewState.track();
 
   const active = (r: Route) => router.current.id === r.id || router.current.parent === r.id;
 
@@ -34,7 +38,7 @@
     <small>{section.toUpperCase()}</small>
     {#each items as route (route.id)}
       <a
-        href={href(route)}
+        href={viewState.href(route)}
         class:on={active(route)}
         aria-current={active(route) ? "page" : undefined}
         title={route.title}
