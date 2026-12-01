@@ -9,6 +9,7 @@
   import {
     accountOf,
     chatIcon,
+    conversationHref,
     conversationOrigin,
     isRecovered,
     loadBase,
@@ -25,9 +26,11 @@
   const params = router.params;
   const chatId = params.get("id") ?? "";
   const anchor = params.get("msg") ?? "";
-  const fromDashboard = conversationOrigin(params) === "dashboard";
+  const origin = conversationOrigin(params);
+  const fromDashboard = origin === "dashboard";
 
   let chat = $state<Chat | null>(null);
+  let chats = $state<Chat[]>([]);
   let rows = $state<Row[]>([]);
   let first = $state(0); // index of rows[0] in the ascending conversation
   let total = $state(0);
@@ -48,6 +51,7 @@
   async function init() {
     try {
       const base = await loadBase();
+      chats = base.chats;
       chat = base.chats.find((c) => c.id === chatId) ?? null;
       if (!chat) {
         error = "This conversation is not in the loaded archive.";
@@ -154,6 +158,12 @@
     }
   }
 
+  // Jump to another conversation; the origin travels along so the breadcrumb still leads back.
+  function switchTo(e: Event) {
+    const next = (e.currentTarget as HTMLSelectElement).value;
+    if (next && next !== chatId) location.hash = conversationHref(next, undefined, origin);
+  }
+
   function back(e: MouseEvent) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
     session.cameFromSearch = true;
@@ -186,7 +196,15 @@
   <section class="chatpane">
     <div class="chathead">
       <Icon name={chatIcon(chat?.type ?? "")} />
-      <strong>{chat?.name ?? "Loading…"}</strong>
+      {#if chat && chats.length > 1}
+        <select class="switch" aria-label="Choose conversation" value={chat.id} onchange={switchTo}>
+          {#each chats as c (c.id)}
+            <option value={c.id}>{c.name || c.id} · {typeLabel[c.type] ?? "Conversation"}</option>
+          {/each}
+        </select>
+      {:else}
+        <strong>{chat?.name ?? "Loading…"}</strong>
+      {/if}
       {#if chat}
         <span class="badge">{typeLabel[chat.type] ?? "Conversation"}</span>
         {#if chat.has_fts}<span class="badge" title="Recovered full-text rows exist">FTS</span>{/if}
@@ -259,6 +277,14 @@
   }
   .chathead strong {
     font-size: 16px;
+  }
+  .switch {
+    font: 600 16px system-ui;
+    color: var(--ink);
+    background: var(--paper);
+    max-width: min(65%, 420px);
+    border: 0;
+    padding: 2px 4px;
   }
   .chathead small {
     color: var(--sub);
