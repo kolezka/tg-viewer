@@ -4,9 +4,10 @@ How `tg-viewer` is laid out internally — subsystems, scripts, decryption flow,
 
 ## Subsystems
 
-The codebase is organised into three subsystems:
+The codebase is organised into four subsystems:
 
-- `apps/tool/` — backup + decryption + Postbox parsing (Python + bash)
+- `apps/tool/`: backup, decryption, the Postbox parse CLI, continuous capture (daemon, watcher, launchd) (Python + bash)
+- `apps/tg_core/`: read-only library with Postbox stage decoders (`tg_core.postbox`), forensics join, ghost diff, storage catalog, archive store and search. Installed with the wheel; `apps/tool/` and `apps/api/` import it
 - `apps/api/` — FastAPI backend package
 - `apps/web/` — Svelte + Vite frontend (Bun as runner) (built to `apps/web/dist/`)
 
