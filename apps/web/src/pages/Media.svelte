@@ -152,7 +152,7 @@
       {options}
       latest={base?.latest ?? null}
       placeholder="Find a conversation…"
-      hint="Conversation and date come from the message a file is linked to; unlinked files drop out of a date range."
+      hint="Conversation and date come from the message a file is linked to; files are sorted by that date, newest first. Unlinked files sort last and drop out of a date range."
       onapply={(f) => bar.commit({ ...f, q: bar.text, types: [], users: [] })}
     />
   </div>

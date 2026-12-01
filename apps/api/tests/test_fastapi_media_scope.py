@@ -61,6 +61,53 @@ def test_scope_combines_with_search(ui_client):
     assert _names(data) == ["telegram-cloud-photo-size-2-900006-y"]
 
 
+def _linked_ts(item):
+    return (item["linked_message"] or {}).get("timestamp")
+
+
+def test_gallery_orders_by_linked_message_time_and_puts_unlinked_last(ui_client):
+    media = ui_client.get("/api/media", params={"type": "", "per_page": 1000}).json()["media"]
+    stamps = [_linked_ts(m) for m in media]
+    linked = [ts for ts in stamps if ts is not None]
+    assert linked == sorted(linked, reverse=True)
+    first_unlinked = stamps.index(None)
+    assert all(ts is None for ts in stamps[first_unlinked:])
+
+
+# Catalog order, filenames and file ids all disagree with the linked message time,
+# so only the linked message date can produce the expected order.
+SHUFFLED_CATALOG = [
+    {"filename": "a-unlinked", "media_type": "photo", "linked_message": None},
+    {"filename": "b-oldest", "media_type": "photo", "linked_message": {"peer_id": 101, "timestamp": 1000}},
+    {"filename": "c-no-time", "media_type": "photo", "linked_message": {"peer_id": 101}},
+    {"filename": "d-newest", "media_type": "photo", "linked_message": {"peer_id": 101, "timestamp": 3000}},
+    {"filename": "e-middle", "media_type": "photo", "linked_message": {"peer_id": 101, "timestamp": 2000}},
+]
+
+
+@pytest.fixture
+def shuffled_client(ui_client):
+    databases = ui_client.app.state.app_state.databases
+    (account,) = databases
+    original = databases[account]["media_catalog"]
+    databases[account]["media_catalog"] = [dict(e) for e in SHUFFLED_CATALOG]
+    yield ui_client
+    databases[account]["media_catalog"] = original
+
+
+def test_sort_uses_linked_message_date_not_catalog_order(shuffled_client):
+    data = shuffled_client.get("/api/media", params={"per_page": 1000}).json()
+    assert _names(data) == ["d-newest", "e-middle", "b-oldest", "a-unlinked", "c-no-time"]
+
+
+def test_date_range_uses_linked_message_date_and_drops_undated(shuffled_client):
+    data = shuffled_client.get("/api/media", params={"since": 1500, "until": 3000, "per_page": 1000}).json()
+    assert _names(data) == ["d-newest", "e-middle"]
+    data = shuffled_client.get("/api/media", params={"since": 0, "per_page": 1000}).json()
+    assert _names(data) == ["d-newest", "e-middle", "b-oldest"]
+    assert data["counts"]["all"] == 3
+
+
 @pytest.mark.parametrize(
     "params",
     [
