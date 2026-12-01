@@ -6,6 +6,10 @@
   import LogEvents from "./pages/LogEvents.svelte";
   import Placeholder from "./pages/Placeholder.svelte";
   import Settings from "./pages/Settings.svelte";
+  import People from "./pages/People.svelte";
+  import Media from "./pages/Media.svelte";
+  import FileTraces from "./pages/FileTraces.svelte";
+  import ArchiveTools from "./pages/ArchiveTools.svelte";
   import { prefs } from "./lib/prefs.svelte";
   import { router } from "./lib/router.svelte";
 
@@ -36,6 +40,14 @@
           <LogEvents />
         {:else if router.current.id === "settings"}
           <Settings />
+        {:else if router.current.id === "people"}
+          <People />
+        {:else if router.current.id === "media"}
+          <Media />
+        {:else if router.current.id === "traces"}
+          <FileTraces />
+        {:else if router.current.id === "tools"}
+          <ArchiveTools />
         {:else}
           <Placeholder route={router.current.id} />
         {/if}

@@ -848,6 +848,40 @@
         "title": "MediaPage",
         "type": "object"
       },
+      "Membership": {
+        "description": "A conversation this archive records the person in.\n\n`source` names the evidence. Only \"direct_chat\" (a private or secret\nconversation whose peer is the person) exists today; group membership\nneeds sender data the parser does not emit yet.",
+        "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "message_count": {
+            "default": 0,
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "default": "direct_chat",
+            "title": "Source",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat_id",
+          "name",
+          "type"
+        ],
+        "title": "Membership",
+        "type": "object"
+      },
       "Message": {
         "additionalProperties": true,
         "properties": {
@@ -1088,6 +1122,19 @@
               }
             ],
             "title": "Id"
+          },
+          "is_bot": {
+            "default": false,
+            "title": "Is Bot",
+            "type": "boolean"
+          },
+          "memberships": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "title": "Memberships",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -1993,12 +2040,26 @@
         "operationId": "list_users_api_users_get",
         "parameters": [
           {
+            "description": "Matches display name, @username, phone or a recorded membership name",
             "in": "query",
             "name": "search",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Matches display name, @username, phone or a recorded membership name",
               "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only people recorded in this conversation id (from /api/chats)",
+            "in": "query",
+            "name": "conversation",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only people recorded in this conversation id (from /api/chats)",
+              "title": "Conversation",
               "type": "string"
             }
           },
@@ -2049,6 +2110,48 @@
           }
         },
         "summary": "List Users",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}": {
+      "get": {
+        "operationId": "get_user_api_users__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get User",
         "tags": [
           "users"
         ]
