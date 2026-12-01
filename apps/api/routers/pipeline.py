@@ -98,8 +98,11 @@ def get_collection_settings(request: Request) -> CollectionSettings:
     dependencies=[Depends(_require_json)],
 )
 def put_collection_settings(settings: CollectionSettings, request: Request) -> CollectionSettings:
-    saved = _settings(request).save(settings)
-    # Only local_change_capture drives a process (the file watcher).
-    # telegram_account_sync is persisted only: there is no network code behind it.
-    _capture(request).apply(saved.local_change_capture)
+    # One lock around save and apply: two concurrent PUTs could otherwise save
+    # in one order and apply in the other, leaving disk and process disagreeing.
+    with request.app.state.settings_apply_lock:
+        saved = _settings(request).save(settings)
+        # Only local_change_capture drives a process (the file watcher).
+        # telegram_account_sync is persisted only: there is no network code behind it.
+        _capture(request).apply(saved.local_change_capture)
     return saved

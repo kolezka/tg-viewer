@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import threading
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -226,6 +227,8 @@ def create_app(
     )
     app.state.settings_store = SettingsStore(Path(settings_path) if settings_path else default_settings_path())
     app.state.capture_supervisor = CaptureSupervisor(capture_launcher or launcher_from_env(default_vault_dir()))
+    # Serializes settings PUTs so the persisted value and the applied capture state agree.
+    app.state.settings_apply_lock = threading.Lock()
 
     web_dist = os.environ.get("TG_VIEWER_WEB_DIST")
     if web_dist:
