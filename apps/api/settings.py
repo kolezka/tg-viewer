@@ -60,6 +60,9 @@ class SettingsStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(payload)
+                handle.flush()
+                # Without this a crash after the rename can leave an empty settings file.
+                os.fsync(handle.fileno())
             os.replace(tmp, self.path)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)

@@ -48,6 +48,14 @@ If you've already run the pipeline and just want to open the web UI again, point
 ./tg-viewer webui ./tg_2026-04-26_01-26-40 --host 0.0.0.0   # bind all interfaces (LAN access)
 ```
 
+The server answers only to known `Host` header names, which blocks DNS rebinding from a web page you visit. Other names get `400 Invalid host header`. The allowed list is:
+
+- always `127.0.0.1`, `localhost` and `[::1]`, with any port;
+- the `--host` value when it names one address or host (`--host 192.168.1.5`);
+- every name in `TG_VIEWER_ALLOWED_HOSTS`, comma-separated, without ports.
+
+A wildcard bind such as `--host 0.0.0.0` does not say which name clients use, so it adds nothing. Set the names yourself, for example `TG_VIEWER_ALLOWED_HOSTS=192.168.1.5,mymac.local ./tg-viewer webui DIR --host 0.0.0.0`. Wildcard entries such as `*` are refused. Independently, `POST` and `PUT` requests whose `Origin` header is present and is not the server's own origin get `403`. The server still has no authentication: anyone who can reach an allowed name can read the archive.
+
 ### Re-parse without re-backing-up
 
 The parser is idempotent — re-running it overwrites `parsed_data/` in place. Useful after pulling parser updates or tweaking extraction logic:

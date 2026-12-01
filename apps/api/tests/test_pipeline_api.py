@@ -180,6 +180,15 @@ def test_redact_reason_strips_paths_ids_and_hex():
     assert len(redact_reason("z" * 500)) == 160
 
 
+def test_redact_reason_hides_every_part_of_spaced_paths():
+    out = redact_reason("cannot open /Users/Jan Maria Kowalski/tg vault/x now")
+    assert "Jan" not in out and "Maria" not in out and "Kowalski" not in out and "vault" not in out
+    assert out.startswith("cannot open <path>")
+    quoted = redact_reason("[Errno 2] No such file or directory: '/Users/Jan/Secret Project Files/a b.db'")
+    assert quoted == "[Errno 2] No such file or directory: <path>"
+    assert redact_reason('x "C:\\Users\\Jan K\\a b" y') == "x <path> y"
+
+
 # ── concurrency and status transitions ──────────────────────────────────────
 
 

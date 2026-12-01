@@ -1,13 +1,21 @@
 """FastAPI app factory and lifespan."""
 from __future__ import annotations
 
+import ipaddress
 import os
+import threading
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.middleware.trustedhost import TrustedHostMiddleware, parse_host_header
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from api.loader import load_telegram_data
 from api.pipeline import PipelineRunner, StageExecutor, SubprocessStageExecutor
@@ -28,6 +36,89 @@ def _has_parsed_data(data_dir: Path) -> bool:
     return False
 
 
+ALLOWED_HOSTS_ENV = "TG_VIEWER_ALLOWED_HOSTS"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+_WILDCARD_BINDS = {"", "0.0.0.0", "::", "[::]"}
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _normalize_host(name: str) -> str:
+    """Lowercase, no port; IPv6 literals bracketed the way the Host header carries them."""
+    name = name.strip().lower()
+    bare = name[1:-1] if name.startswith("[") and name.endswith("]") else name
+    try:
+        if ipaddress.ip_address(bare).version == 6:
+            return f"[{bare}]"
+    except ValueError:
+        pass
+    return bare
+
+
+def resolve_allowed_hosts(bind_host: str | None, env_value: str | None = None, extra: Iterable[str] = ()) -> list[str]:
+    """Host header names the server answers to.
+
+    Always the loopback names. A specific non-loopback --host adds itself; a
+    wildcard bind (0.0.0.0, ::) adds nothing because it does not say which
+    name clients use. TG_VIEWER_ALLOWED_HOSTS (comma-separated names, no
+    ports) and `extra` add more. "*" is refused: it would switch the check off.
+    """
+    if env_value is None:
+        env_value = os.environ.get(ALLOWED_HOSTS_ENV, "")
+    hosts = list(LOOPBACK_HOSTS)
+    for raw in [bind_host or "", *env_value.split(","), *extra]:
+        if raw.strip() in _WILDCARD_BINDS:
+            continue
+        if "*" in raw:
+            raise ValueError(f"Allowed hosts must be exact names; {raw.strip()!r} would weaken the Host check")
+        name = _normalize_host(raw)
+        if name not in hosts:
+            hosts.append(name)
+    return hosts
+
+
+def _origin_key(scheme: str, host: str, port: int | None) -> tuple[str, str, int | None]:
+    host = host.lower().strip("[]")
+    return scheme, host, port if port is not None else _DEFAULT_PORTS.get(scheme)
+
+
+class SameOriginWriteMiddleware:
+    """Rejects POST/PUT/PATCH/DELETE whose Origin header is present and not this server.
+
+    A browser always sends Origin on cross-site writes; curl and the test
+    client send none and stay allowed (the Host check still applies).
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] in _UNSAFE_METHODS:
+            headers = Headers(scope=scope)
+            origin = headers.get("origin")
+            if origin is not None and not self._same_origin(origin, scope, headers):
+                response = JSONResponse({"detail": "Cross-origin request rejected"}, status_code=403)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+    @staticmethod
+    def _same_origin(origin: str, scope: Scope, headers: Headers) -> bool:
+        parsed_host = parse_host_header(headers.get("host"))
+        if parsed_host is None:
+            return False
+        try:
+            parts = urlsplit(origin)
+            origin_port = parts.port
+            server_port = int(parsed_host.port) if parsed_host.port else None
+        except ValueError:
+            return False
+        if parts.scheme not in _DEFAULT_PORTS or not parts.hostname or parts.path or parts.query:
+            return False
+        server = _origin_key(scope.get("scheme", "http"), parsed_host.host, server_port)
+        return _origin_key(parts.scheme, parts.hostname, origin_port) == server
+
+
 def create_app(
     data_dir: str | Path | None = None,
     account: str | None = None,
@@ -38,6 +129,7 @@ def create_app(
     settings_path: str | Path | None = None,
     capture_launcher: CaptureLauncher | None = None,
     restore_capture: bool = False,
+    allowed_hosts: Iterable[str] = (),
 ) -> FastAPI:
     """Build the FastAPI app, loading data_dir into app.state at startup.
 
@@ -53,6 +145,10 @@ def create_app(
     `restore_capture` (the CLI sets it) starts local change capture at boot
     when the persisted `local_change_capture` flag is true. Off by default so
     importing the app, exporting OpenAPI or a test client never starts it.
+
+    `allowed_hosts` adds Host header names (the CLI passes its --host) to the
+    loopback names and $TG_VIEWER_ALLOWED_HOSTS; see resolve_allowed_hosts.
+    Every other Host gets 400, which blocks DNS rebinding.
     """
 
     def _restore_capture(app: FastAPI) -> None:
@@ -78,6 +174,8 @@ def create_app(
         try:
             yield
         finally:
+            # Stop children before the process exits so none is orphaned.
+            app.state.pipeline_runner.shutdown()
             app.state.capture_supervisor.stop()
 
     app = FastAPI(
@@ -94,6 +192,9 @@ def create_app(
         allow_methods=["GET"],
         allow_headers=["*"],
     )
+    # Added last so they run first: Host check, then Origin check, then CORS.
+    app.add_middleware(SameOriginWriteMiddleware)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=resolve_allowed_hosts(None, extra=allowed_hosts))
 
     # API routers FIRST. The order matters because StaticFiles(html=True) below
     # is a catch-all that swallows any unmatched path.
@@ -126,6 +227,8 @@ def create_app(
     )
     app.state.settings_store = SettingsStore(Path(settings_path) if settings_path else default_settings_path())
     app.state.capture_supervisor = CaptureSupervisor(capture_launcher or launcher_from_env(default_vault_dir()))
+    # Serializes settings PUTs so the persisted value and the applied capture state agree.
+    app.state.settings_apply_lock = threading.Lock()
 
     web_dist = os.environ.get("TG_VIEWER_WEB_DIST")
     if web_dist:

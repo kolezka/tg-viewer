@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.capture import CaptureStatus, CaptureSupervisor
-from api.pipeline import PipelineHistory, PipelineRun, PipelineRunner, PipelineStatus, RunInProgressError
+from api.pipeline import (
+    PipelineHistory,
+    PipelineRun,
+    PipelineRunner,
+    PipelineStatus,
+    RunInProgressError,
+    RunnerShutDownError,
+)
 from api.settings import CollectionSettings, SettingsError, SettingsStore
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
@@ -54,7 +61,11 @@ def pipeline_history(request: Request) -> PipelineHistory:
     "/pipeline/runs",
     response_model=PipelineRun,
     status_code=202,
-    responses={409: {"description": "A pipeline run is already in progress"}, 415: {"description": "Body must be JSON"}},
+    responses={
+        409: {"description": "A pipeline run is already in progress"},
+        415: {"description": "Body must be JSON"},
+        503: {"description": "The server is shutting down"},
+    },
 )
 def start_pipeline_run(request: Request) -> PipelineRun:
     _require_json(request)
@@ -62,6 +73,8 @@ def start_pipeline_run(request: Request) -> PipelineRun:
         return _runner(request).start()
     except RunInProgressError:
         raise HTTPException(status_code=409, detail="A pipeline run is already in progress") from None
+    except RunnerShutDownError:
+        raise HTTPException(status_code=503, detail="The server is shutting down") from None
 
 
 @router.get(
@@ -80,11 +93,16 @@ def get_collection_settings(request: Request) -> CollectionSettings:
     "/settings/collection",
     response_model=CollectionSettings,
     responses={415: {"description": "Body must be JSON"}},
+    # A dependency, so the content type is checked before the body is parsed
+    # (otherwise a text/plain body fails validation first and answers 422).
+    dependencies=[Depends(_require_json)],
 )
 def put_collection_settings(settings: CollectionSettings, request: Request) -> CollectionSettings:
-    _require_json(request)
-    saved = _settings(request).save(settings)
-    # Only local_change_capture drives a process (the file watcher).
-    # telegram_account_sync is persisted only: there is no network code behind it.
-    _capture(request).apply(saved.local_change_capture)
+    # One lock around save and apply: two concurrent PUTs could otherwise save
+    # in one order and apply in the other, leaving disk and process disagreeing.
+    with request.app.state.settings_apply_lock:
+        saved = _settings(request).save(settings)
+        # Only local_change_capture drives a process (the file watcher).
+        # telegram_account_sync is persisted only: there is no network code behind it.
+        _capture(request).apply(saved.local_change_capture)
     return saved

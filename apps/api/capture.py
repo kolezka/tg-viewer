@@ -8,6 +8,7 @@ in browser checks). Failure reasons are redacted before they are stored.
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import subprocess
 import sys
@@ -20,21 +21,16 @@ from typing import Callable, Protocol
 
 from pydantic import BaseModel
 
-from api.pipeline import APPS_DIR, redact_reason
 
-WATCHER_LAUNCHD_LABEL = "com.tg-viewer.watcher"  # matches tool.launchd_install.WATCHER_LABEL
-VAULT_ENV = "TG_VIEWER_VAULT"
-# Test-only: selects an in-process fake launcher so browser checks never start
-# the real watcher. Values: "ok", "fail", "launchd". Never set it for real use.
-FAKE_LAUNCHER_ENV = "TG_VIEWER_TEST_FAKE_CAPTURE"
-
-
+# Defined before the api.pipeline import below: pipeline imports CaptureStatus
+# at its end, so importing this module first must already find these names.
 class CaptureState(str, Enum):
     STOPPED = "stopped"
     STARTING = "starting"
     RUNNING = "running"
     FAILED = "failed"
     MANAGED_BY_LAUNCHD = "managed_by_launchd"
+    RUNNING_ELSEWHERE = "running_elsewhere"
 
 
 class CaptureStatus(BaseModel):
@@ -42,6 +38,19 @@ class CaptureStatus(BaseModel):
     started_at: datetime | None = None
     last_event_at: datetime | None = None
     failure_reason: str | None = None
+
+
+from api.pipeline import APPS_DIR, redact_reason  # noqa: E402 - see the comment above
+
+WATCHER_LAUNCHD_LABEL = "com.tg-viewer.watcher"  # matches tool.launchd_install.WATCHER_LABEL
+VAULT_ENV = "TG_VIEWER_VAULT"
+# Test-only: selects an in-process fake launcher so browser checks never start
+# the real watcher. Values: "ok", "fail", "launchd", "elsewhere". Never set it for real use.
+FAKE_LAUNCHER_ENV = "TG_VIEWER_TEST_FAKE_CAPTURE"
+# Contract with tool.tg_watcher: the watcher holds an flock on this file in the
+# vault for its whole life and exits with this status when it is already held.
+WATCHER_LOCK_NAME = ".tg_watcher.lock"
+WATCHER_LOCKED_EXIT = 75
 
 
 class CaptureHandle(Protocol):
@@ -55,6 +64,9 @@ class CaptureHandle(Protocol):
 class CaptureLauncher(Protocol):
     def launchd_running(self) -> bool:
         """True when the launchd watcher agent is already running."""
+
+    # Optional: `lock_held_elsewhere() -> bool`, True when another process
+    # holds the vault lock. Launchers without it are treated as "not held".
 
     def start(self) -> CaptureHandle:
         """Start the capture process; raise on failure."""
@@ -71,6 +83,27 @@ def default_vault_dir() -> Path:
     # Same vault as the launchd watcher agent: <repo root>/tg_vault.
     override = os.environ.get(VAULT_ENV)
     return Path(override) if override else APPS_DIR.parent / "tg_vault"
+
+
+def vault_lock_held(vault_dir: Path) -> bool:
+    """True when some process holds the watcher lock on this vault.
+
+    Probes by trying the lock and releasing it at once. Never creates the vault
+    or the lock file.
+    """
+    try:
+        fd = os.open(Path(vault_dir) / WATCHER_LOCK_NAME, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)  # closing also drops the probe's own lock
+    return False
 
 
 class _PopenHandle:
@@ -114,11 +147,17 @@ class SubprocessCaptureLauncher:
             return False
         return result.returncode == 0 and "state = running" in result.stdout
 
+    def lock_held_elsewhere(self) -> bool:
+        return vault_lock_held(self.vault_dir)
+
+    def watcher_command(self) -> list[str]:
+        """Command for the capture process; tests override it with a harmless child."""
+        return [self.python, "-m", "tool.tg_watcher", "--vault", str(self.vault_dir.resolve())]
+
     def start(self) -> CaptureHandle:
         if not (self.apps_dir / "tool" / "tg_watcher.py").is_file():
             raise RuntimeError("Watcher is not available in this installation")
-        cmd = [self.python, "-m", "tool.tg_watcher", "--vault", str(self.vault_dir.resolve())]
-        proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL)
+        proc = subprocess.Popen(self.watcher_command(), cwd=self.apps_dir, stdin=subprocess.DEVNULL)
         return _PopenHandle(proc)
 
     def last_event_at(self) -> datetime | None:
@@ -144,13 +183,16 @@ class EnvFakeCaptureLauncher:
     """Test-only launcher selected by TG_VIEWER_TEST_FAKE_CAPTURE. Starts nothing."""
 
     def __init__(self, mode: str):
-        if mode not in ("ok", "fail", "launchd"):
-            raise ValueError(f"{FAKE_LAUNCHER_ENV} must be ok, fail or launchd")
+        if mode not in ("ok", "fail", "launchd", "elsewhere"):
+            raise ValueError(f"{FAKE_LAUNCHER_ENV} must be ok, fail, launchd or elsewhere")
         self.mode = mode
         self._started: datetime | None = None
 
     def launchd_running(self) -> bool:
         return self.mode == "launchd"
+
+    def lock_held_elsewhere(self) -> bool:
+        return self.mode == "elsewhere"
 
     def start(self) -> CaptureHandle:
         if self.mode == "fail":
@@ -187,7 +229,12 @@ class CaptureSupervisor:
         self.poll_interval = poll_interval
         self.stop_timeout = stop_timeout
         self._clock = clock
+        # _lock guards the fields below and is only held for quick reads and
+        # writes. _transition serializes start() and stop(); it is the one held
+        # across launchctl calls, process start and the stop() wait, so status
+        # readers and the monitor never block on them.
         self._lock = threading.RLock()
+        self._transition = threading.Lock()
         self._state = CaptureState.STOPPED
         self._handle: CaptureHandle | None = None
         self._started_at: datetime | None = None
@@ -201,40 +248,51 @@ class CaptureSupervisor:
         return self.start() if enabled else self.stop()
 
     def start(self) -> CaptureStatus:
-        with self._lock:
-            if self._state in (CaptureState.STARTING, CaptureState.RUNNING):
-                return self._snapshot()
+        with self._transition:
+            with self._lock:
+                if self._state in (CaptureState.STARTING, CaptureState.RUNNING):
+                    return self._snapshot()
             if self._launchd_running():
-                self._set(CaptureState.MANAGED_BY_LAUNCHD)
-                return self._snapshot()
-            self._generation += 1
-            generation = self._generation
+                with self._lock:
+                    self._set(CaptureState.MANAGED_BY_LAUNCHD)
+                    return self._snapshot()
+            if self._lock_held_elsewhere():
+                with self._lock:
+                    self._set(CaptureState.RUNNING_ELSEWHERE)
+                    return self._snapshot()
             try:
                 handle = self.launcher.start()
-            except Exception as exc:  # noqa: BLE001 - reported as a redacted failure
-                self._set(CaptureState.FAILED, reason=f"Capture process could not be started: {exc}")
+            except Exception as exc:  # noqa: BLE001 - the message may hold paths; keep only the type
+                with self._lock:
+                    self._set(CaptureState.FAILED, reason=f"Capture process could not be started ({type(exc).__name__})")
+                    return self._snapshot()
+            with self._lock:
+                self._generation += 1
+                generation = self._generation
+                self._handle = handle
+                self._started_at = self._clock()
+                self._set(CaptureState.STARTING, keep_started=True)
+                self._monitor = threading.Thread(
+                    target=self._watch, args=(handle, generation), name="capture-monitor", daemon=True
+                )
+                self._monitor.start()
                 return self._snapshot()
-            self._handle = handle
-            self._started_at = self._clock()
-            self._set(CaptureState.STARTING, keep_started=True)
-            self._monitor = threading.Thread(
-                target=self._watch, args=(handle, generation), name="capture-monitor", daemon=True
-            )
-            self._monitor.start()
-            return self._snapshot()
 
     def stop(self) -> CaptureStatus:
-        with self._lock:
-            self._generation += 1
-            handle, self._handle = self._handle, None
+        with self._transition:
+            with self._lock:
+                self._generation += 1  # retires the monitor before the process exits
+                handle, self._handle = self._handle, None
             if handle is not None:
                 try:
                     handle.stop(self.stop_timeout)
                 except Exception as exc:  # noqa: BLE001 - reported as a redacted failure
-                    self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly: {exc}")
-                    return self._snapshot()
-            self._set(CaptureState.STOPPED)
-            return self._snapshot()
+                    with self._lock:
+                        self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly ({type(exc).__name__})")
+                        return self._snapshot()
+            with self._lock:
+                self._set(CaptureState.STOPPED)
+                return self._snapshot()
 
     def mark_failed(self, reason: str) -> None:
         with self._lock:
@@ -254,9 +312,22 @@ class CaptureSupervisor:
 
     def status(self) -> CaptureStatus:
         with self._lock:
-            if self._state is CaptureState.STOPPED and self._launchd_running():
+            seen = self._state
+        # Probes run without the lock: launchctl can take seconds.
+        launchd = self._launchd_running() if seen in (CaptureState.STOPPED, CaptureState.MANAGED_BY_LAUNCHD) else False
+        elsewhere = (
+            self._lock_held_elsewhere() if seen in (CaptureState.STOPPED, CaptureState.RUNNING_ELSEWHERE) else False
+        )
+        with self._lock:
+            if self._state is not seen:
+                return self._snapshot()  # a transition won the race; report it as is
+            if seen is CaptureState.STOPPED and launchd:
                 return CaptureStatus(state=CaptureState.MANAGED_BY_LAUNCHD, last_event_at=self._last_event())
-            if self._state is CaptureState.MANAGED_BY_LAUNCHD and not self._launchd_running():
+            if seen is CaptureState.STOPPED and elsewhere:
+                return CaptureStatus(state=CaptureState.RUNNING_ELSEWHERE, last_event_at=self._last_event())
+            if seen is CaptureState.MANAGED_BY_LAUNCHD and not launchd:
+                self._set(CaptureState.STOPPED)
+            if seen is CaptureState.RUNNING_ELSEWHERE and not elsewhere:
                 self._set(CaptureState.STOPPED)
             return self._snapshot()
 
@@ -266,6 +337,15 @@ class CaptureSupervisor:
         try:
             return bool(self.launcher.launchd_running())
         except Exception:  # noqa: BLE001 - unknown launchd state never blocks a start
+            return False
+
+    def _lock_held_elsewhere(self) -> bool:
+        probe = getattr(self.launcher, "lock_held_elsewhere", None)
+        if probe is None:
+            return False
+        try:
+            return bool(probe())
+        except Exception:  # noqa: BLE001 - an unreadable lock never blocks a start
             return False
 
     def _last_event(self) -> datetime | None:
@@ -281,7 +361,12 @@ class CaptureSupervisor:
             self._started_at = None
 
     def _snapshot(self) -> CaptureStatus:
-        active = self._state in (CaptureState.RUNNING, CaptureState.STARTING, CaptureState.MANAGED_BY_LAUNCHD)
+        active = self._state in (
+            CaptureState.RUNNING,
+            CaptureState.STARTING,
+            CaptureState.MANAGED_BY_LAUNCHD,
+            CaptureState.RUNNING_ELSEWHERE,
+        )
         return CaptureStatus(
             state=self._state,
             started_at=self._started_at,
@@ -296,6 +381,11 @@ class CaptureSupervisor:
             with self._lock:
                 if generation != self._generation:
                     return  # stopped or restarted by a newer transition
+                if code == WATCHER_LOCKED_EXIT:
+                    # Lost a start race: another watcher took the vault lock first.
+                    self._handle = None
+                    self._set(CaptureState.RUNNING_ELSEWHERE)
+                    return
                 if code is not None:
                     self._handle = None
                     self._set(CaptureState.FAILED, reason=f"Capture process exited unexpectedly (status {code})")

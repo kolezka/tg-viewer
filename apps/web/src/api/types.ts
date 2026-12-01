@@ -320,7 +320,7 @@ export interface components {
          * CaptureState
          * @enum {string}
          */
-        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd";
+        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd" | "running_elsewhere";
         /** CaptureStatus */
         CaptureStatus: {
             /** Failure Reason */
@@ -1415,6 +1415,13 @@ export interface operations {
             };
             /** @description Body must be JSON */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
