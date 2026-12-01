@@ -117,9 +117,11 @@ def stop_process_group(proc: subprocess.Popen, timeout: float) -> None:
     except subprocess.TimeoutExpired:
         pass
     # Grandchildren can outlive a leader that exited on SIGTERM; kill what is left.
+    # EPERM here was seen intermittently on CI Linux after SIGTERM; callers and tests
+    # still check that every group member is gone, so a real survivor stays visible.
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     try:
         proc.wait(timeout)
