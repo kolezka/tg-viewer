@@ -35,6 +35,14 @@ def _content_key(db: str, msg: Row) -> str:
     return f"{db}:t7:{msg.get('peer_id', '')}:{_ts(msg)}:{digest}"
 
 
+def _fts_key(db: str, ref: str, msg_ref: Any, text: str) -> str:
+    # Not the ft41_content rowid: it is an INTEGER PRIMARY KEY without
+    # AUTOINCREMENT, so SQLite hands a freed id to the next row and a stale key
+    # would open a different message after a reload.
+    digest = _digest(f"{msg_ref}\x1f{text}")
+    return f"{db}:fts:{ref}:{digest}"
+
+
 def _unique(key: str, seen: dict[str, int]) -> str:
     # Byte-identical rows get an occurrence suffix in load order.
     n = seen.get(key, 0)
@@ -130,8 +138,7 @@ class MessageIndex:
                 if (peer_str, fts_text) in t7_keys:
                     continue
                 fts_id = fts_msg.get("fts_id")
-                ident = fts_id if fts_id is not None else _digest(f"{ref}\x1f{fts_text}")
-                key = f"{db}:fts:{ident}"
+                key = _unique(_fts_key(db, ref, fts_msg.get("msg_ref", ""), fts_text), seen_keys)
                 row = {
                     "text": fts_text,
                     "peer_id": peer_str,

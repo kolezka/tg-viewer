@@ -80,7 +80,7 @@ class Chat(BaseModel):
 
 
 class MessageRow(Message):
-    # Archive-local lookup handle derived from row content (t7) or fts_id (FTS).
+    # Archive-local lookup handle derived from row content (t7 and FTS).
     # Valid for anchoring within a loaded snapshot; not a Telegram message id.
     key: str = ""
 
