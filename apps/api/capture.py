@@ -253,8 +253,8 @@ class CaptureSupervisor:
             generation = self._generation
             try:
                 handle = self.launcher.start()
-            except Exception as exc:  # noqa: BLE001 - reported as a redacted failure
-                self._set(CaptureState.FAILED, reason=f"Capture process could not be started: {exc}")
+            except Exception as exc:  # noqa: BLE001 - the message may hold paths; keep only the type
+                self._set(CaptureState.FAILED, reason=f"Capture process could not be started ({type(exc).__name__})")
                 return self._snapshot()
             self._handle = handle
             self._started_at = self._clock()
@@ -273,7 +273,7 @@ class CaptureSupervisor:
                 try:
                     handle.stop(self.stop_timeout)
                 except Exception as exc:  # noqa: BLE001 - reported as a redacted failure
-                    self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly: {exc}")
+                    self._set(CaptureState.FAILED, reason=f"Capture process did not stop cleanly ({type(exc).__name__})")
                     return self._snapshot()
             self._set(CaptureState.STOPPED)
             return self._snapshot()

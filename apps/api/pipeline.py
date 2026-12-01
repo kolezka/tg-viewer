@@ -146,7 +146,11 @@ class StageExecutor(Protocol):
         """
 
 
-_PATH_TOKEN = re.compile(r"\S*[/\\]\S*")
+# A quoted path is redacted whole, spaces included. An unquoted one runs from the
+# first token with a separator to the last such token, so inner words of a spaced
+# path never survive (two separate paths merge into one <path>, which is safe).
+_QUOTED_PATH = re.compile(r"(['\"])[^'\"]*[/\\][^'\"]*\1")
+_PATH_TOKEN = re.compile(r"\S*[/\\](?:.*[/\\])?\S*")
 _LONG_NUMBER = re.compile(r"\d{6,}")
 _HEX_RUN = re.compile(r"\b[0-9a-fA-F]{16,}\b")
 _MAX_REASON = 160
@@ -155,6 +159,7 @@ _MAX_REASON = 160
 def redact_reason(reason: str) -> str:
     """Strip anything path-, id- or key-shaped and cap the length."""
     text = " ".join(str(reason).split())
+    text = _QUOTED_PATH.sub("<path>", text)
     text = _PATH_TOKEN.sub("<path>", text)
     text = _HEX_RUN.sub("<hex>", text)
     text = _LONG_NUMBER.sub("<number>", text)

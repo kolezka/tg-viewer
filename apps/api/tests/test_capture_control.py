@@ -176,6 +176,14 @@ def test_start_failure_is_reported_redacted(make_client):
     assert body["started_at"] is None
 
 
+def test_start_failure_stores_only_the_exception_type(make_client):
+    launcher = FakeLauncher(fail="cannot open /Users/Jan Maria/Group Containers/x")
+    client = make_client(launcher)
+    put(client, True)
+    body = settled(client)
+    assert body["failure_reason"] == "Capture process could not be started (RuntimeError)"
+
+
 def test_process_exit_after_start_is_reported(make_client):
     launcher = FakeLauncher()
     client = make_client(launcher)
