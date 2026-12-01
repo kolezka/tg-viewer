@@ -507,9 +507,17 @@
     min-height: 1em;
     margin: 4px 0 8px;
   }
+  /* Pinned above the suggestion overlay, so Apply stays reachable while the list is open. */
   .actions {
+    position: sticky;
+    bottom: -18px;
+    z-index: 3;
     display: flex;
     gap: 8px;
+    margin: 0 -18px -18px;
+    padding: 10px 18px 18px;
+    background: var(--paper);
+    border-top: 1px solid var(--line);
   }
   .primary {
     background: var(--accent);
