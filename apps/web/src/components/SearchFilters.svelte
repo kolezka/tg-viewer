@@ -20,11 +20,18 @@
     options,
     latest,
     onapply,
+    dates = true,
+    placeholder = "Find a type, conversation or person…",
+    hint = "",
   }: {
     filters: Filters;
     options: Criterion[];
     latest: number | null;
     onapply: (next: Filters) => void;
+    // People and Media reuse the popover with fewer criteria; People has no date scope.
+    dates?: boolean;
+    placeholder?: string;
+    hint?: string;
   } = $props();
 
   const id = (c: Pick<Criterion, "kind" | "value">) => `${c.kind}:${c.value}`;
@@ -45,7 +52,7 @@
 
   let box: HTMLDivElement;
   let input: HTMLInputElement;
-  let trigger: HTMLButtonElement;
+  let trigger = $state<HTMLButtonElement>();
 
   const byId = $derived(new Map(options.map((o) => [id(o), o])));
   const chosen = $derived(picked.map((p) => byId.get(p)).filter((c): c is Criterion => !!c));
@@ -118,7 +125,7 @@
     menuOpen = false;
     if (v !== "custom") {
       calOpen = false;
-      trigger.focus();
+      trigger?.focus();
       return;
     }
     const base = start || (latest ? utcDate(latest) : new Date().toISOString().slice(0, 10));
@@ -158,7 +165,7 @@
     end = d;
     pickingEnd = false;
     calOpen = false;
-    trigger.focus();
+    trigger?.focus();
   }
 
   function apply(e: SubmitEvent) {
@@ -216,7 +223,7 @@
           aria-autocomplete="list"
           aria-controls="crit-opts"
           aria-activedescendant={listOpen && active >= 0 ? `crit-opt-${active}` : undefined}
-          placeholder="Find a type, conversation or person…"
+          {placeholder}
           onfocus={() => (listOpen = true)}
           oninput={() => {
             listOpen = true;
@@ -248,6 +255,9 @@
       {/if}
     </div>
 
+    {#if hint}<small class="hint">{hint}</small>{/if}
+
+    {#if dates}
     <div class="datewrap">
       <button
         type="button"
@@ -303,6 +313,7 @@
         <small class="hint">Whole UTC days, both ends included.</small>
       {/if}
     </div>
+    {/if}
 
     <p class="issue" role="alert">{issue}</p>
     <div class="actions">
