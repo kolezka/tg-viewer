@@ -8,6 +8,7 @@
   import {
     accountOf,
     chatIcon,
+    conversationOrigin,
     isRecovered,
     loadBase,
     mediaOf,
@@ -23,6 +24,7 @@
   const params = router.params;
   const chatId = params.get("id") ?? "";
   const anchor = params.get("msg") ?? "";
+  const fromDashboard = conversationOrigin(params) === "dashboard";
 
   let chat = $state<Chat | null>(null);
   let rows = $state<Row[]>([]);
@@ -158,11 +160,19 @@
   };
 </script>
 
+{#if fromDashboard}
+  <nav class="crumb" aria-label="Back to dashboard">
+    <a href="#/">Dashboard</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{chat?.name ?? "Conversation"}</span>
+  </nav>
+{:else}
 <nav class="crumb" aria-label="Back to search">
   <a href={searchHref()} onclick={back}>Search results</a>
   <span aria-hidden="true">/</span>
   <span aria-current="page">{chat?.name ?? "Conversation"}</span>
 </nav>
+{/if}
 
 {#if error}
   <p class="error">{error}</p>

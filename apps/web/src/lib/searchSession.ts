@@ -47,10 +47,19 @@ export function searchHref(): string {
   return q ? `#/search?${q}` : "#/search";
 }
 
-export function conversationHref(chatId: string, key?: string): string {
+// Pages a conversation can be opened from. Search is the default and keeps
+// the URL free of an origin param; other origins name themselves.
+export type ConversationOrigin = "search" | "dashboard";
+
+export function conversationHref(chatId: string, key?: string, origin: ConversationOrigin = "search"): string {
   const p = new URLSearchParams({ id: chatId });
   if (key) p.set("msg", key);
+  if (origin !== "search") p.set("from", origin);
   return `#/conversation?${p}`;
+}
+
+export function conversationOrigin(params: URLSearchParams): ConversationOrigin {
+  return params.get("from") === "dashboard" ? "dashboard" : "search";
 }
 
 export const typeLabel: Record<string, string> = {

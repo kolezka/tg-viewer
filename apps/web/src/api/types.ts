@@ -727,6 +727,31 @@ export interface components {
             /** Type */
             type: string;
         };
+        /**
+         * MessageFlow
+         * @description Weekly sent/received counts over the parsed message rows.
+         *
+         *     Covers the same rows as `Stats.total_messages` (recovered FTS text is not
+         *     included). Only weeks holding at least one row are listed, oldest first, so
+         *     one stray timestamp cannot expand the series into thousands of empty weeks.
+         *     Rows without a positive numeric `timestamp` are not placed in any week;
+         *     they are counted in `undated_*` instead, so
+         *     sum(week counts) + undated_total == total_messages.
+         */
+        MessageFlow: {
+            /** Timezone */
+            timezone: string;
+            /** Undated Received */
+            undated_received: number;
+            /** Undated Sent */
+            undated_sent: number;
+            /** Undated Total */
+            undated_total: number;
+            /** Undated Unknown Direction */
+            undated_unknown_direction: number;
+            /** Weeks */
+            weeks: components["schemas"]["WeekFlow"][];
+        };
         /** MessageRow */
         MessageRow: {
             /**
@@ -845,8 +870,13 @@ export interface components {
             total_chats: number;
             /** Total Databases */
             total_databases: number;
+            /** Total Media */
+            total_media: number;
             /** Total Messages */
             total_messages: number;
+            /** Total People */
+            total_people: number;
+            weekly_flow: components["schemas"]["MessageFlow"];
         };
         /** StatsDb */
         StatsDb: {
@@ -949,6 +979,22 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WeekFlow
+         * @description Message counts for one ISO 8601 week (Monday to Sunday, UTC).
+         */
+        WeekFlow: {
+            /** Received */
+            received: number;
+            /** Sent */
+            sent: number;
+            /** Start */
+            start: string;
+            /** Unknown Direction */
+            unknown_direction: number;
+            /** Week */
+            week: string;
         };
     };
     responses: never;

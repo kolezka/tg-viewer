@@ -188,12 +188,46 @@ class StatsDb(BaseModel):
     tables: int
 
 
+class WeekFlow(BaseModel):
+    """Message counts for one ISO 8601 week (Monday to Sunday, UTC)."""
+
+    week: str  # ISO week label, e.g. "2026-W01"
+    start: str  # Monday of that week, YYYY-MM-DD
+    sent: int
+    received: int
+    # Dated rows whose outgoing flag is missing or not a boolean.
+    unknown_direction: int
+
+
+class MessageFlow(BaseModel):
+    """Weekly sent/received counts over the parsed message rows.
+
+    Covers the same rows as `Stats.total_messages` (recovered FTS text is not
+    included). Only weeks holding at least one row are listed, oldest first, so
+    one stray timestamp cannot expand the series into thousands of empty weeks.
+    Rows without a positive numeric `timestamp` are not placed in any week;
+    they are counted in `undated_*` instead, so
+    sum(week counts) + undated_total == total_messages.
+    """
+
+    timezone: str
+    weeks: list[WeekFlow]
+    undated_sent: int
+    undated_received: int
+    undated_unknown_direction: int
+    undated_total: int
+
+
 class Stats(BaseModel):
     total_databases: int
     decrypted_databases: int
     total_messages: int
     total_chats: int
+    # Same counts the People and Media pages show (gallery total excludes avatars and tombstones).
+    total_people: int
+    total_media: int
     databases: dict[str, StatsDb]
+    weekly_flow: MessageFlow
 
 
 class LogEventPage(BaseModel):

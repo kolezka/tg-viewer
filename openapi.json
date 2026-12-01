@@ -957,6 +957,48 @@
         "title": "Membership",
         "type": "object"
       },
+      "MessageFlow": {
+        "description": "Weekly sent/received counts over the parsed message rows.\n\nCovers the same rows as `Stats.total_messages` (recovered FTS text is not\nincluded). Only weeks holding at least one row are listed, oldest first, so\none stray timestamp cannot expand the series into thousands of empty weeks.\nRows without a positive numeric `timestamp` are not placed in any week;\nthey are counted in `undated_*` instead, so\nsum(week counts) + undated_total == total_messages.",
+        "properties": {
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "undated_received": {
+            "title": "Undated Received",
+            "type": "integer"
+          },
+          "undated_sent": {
+            "title": "Undated Sent",
+            "type": "integer"
+          },
+          "undated_total": {
+            "title": "Undated Total",
+            "type": "integer"
+          },
+          "undated_unknown_direction": {
+            "title": "Undated Unknown Direction",
+            "type": "integer"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekFlow"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "weeks",
+          "undated_sent",
+          "undated_received",
+          "undated_unknown_direction",
+          "undated_total"
+        ],
+        "title": "MessageFlow",
+        "type": "object"
+      },
       "MessageRow": {
         "additionalProperties": true,
         "properties": {
@@ -1281,9 +1323,20 @@
             "title": "Total Databases",
             "type": "integer"
           },
+          "total_media": {
+            "title": "Total Media",
+            "type": "integer"
+          },
           "total_messages": {
             "title": "Total Messages",
             "type": "integer"
+          },
+          "total_people": {
+            "title": "Total People",
+            "type": "integer"
+          },
+          "weekly_flow": {
+            "$ref": "#/components/schemas/MessageFlow"
           }
         },
         "required": [
@@ -1291,7 +1344,10 @@
           "decrypted_databases",
           "total_messages",
           "total_chats",
-          "databases"
+          "total_people",
+          "total_media",
+          "databases",
+          "weekly_flow"
         ],
         "title": "Stats",
         "type": "object"
@@ -1521,6 +1577,40 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WeekFlow": {
+        "description": "Message counts for one ISO 8601 week (Monday to Sunday, UTC).",
+        "properties": {
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "unknown_direction": {
+            "title": "Unknown Direction",
+            "type": "integer"
+          },
+          "week": {
+            "title": "Week",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week",
+          "start",
+          "sent",
+          "received",
+          "unknown_direction"
+        ],
+        "title": "WeekFlow",
         "type": "object"
       }
     }
