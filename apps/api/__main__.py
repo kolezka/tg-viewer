@@ -12,18 +12,33 @@ from api.app import create_app
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start the tg-viewer web UI")
-    parser.add_argument("data_dir", help="Directory containing decrypted parsed_data")
+    parser.add_argument(
+        "data_dir",
+        nargs="?",
+        help="Directory containing decrypted parsed_data (optional with --webui-first)",
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--account", help="Only load this account-{id} directory")
+    parser.add_argument(
+        "--webui-first",
+        action="store_true",
+        help="Start even when data_dir is missing or empty; trigger a pipeline run from the UI",
+    )
+    parser.add_argument(
+        "--backup-root",
+        help="Where pipeline runs write new backups (default: $TG_VIEWER_BACKUP_ROOT or ./tg_pipeline)",
+    )
     args = parser.parse_args()
 
-    if not Path(args.data_dir).exists():
+    if args.data_dir is None and not args.webui_first:
+        parser.error("data_dir is required unless --webui-first is given")
+    if args.data_dir is not None and not args.webui_first and not Path(args.data_dir).exists():
         print(f"ERROR: Data directory not found: {args.data_dir}", file=sys.stderr)
         sys.exit(1)
 
     print("\n🚀 Starting Telegram Data Web UI (FastAPI)")
-    print(f"📂 Data directory: {args.data_dir}")
+    print(f"📂 Data directory: {args.data_dir or '(none yet, WebUI-first mode)'}")
     if args.account:
         print(f"👤 Account filter: {args.account}")
     print(f"🌐 URL: http://{args.host}:{args.port}")
@@ -37,7 +52,12 @@ def main() -> None:
             file=sys.stderr,
         )
 
-    app = create_app(args.data_dir, account=args.account)
+    app = create_app(
+        args.data_dir,
+        account=args.account,
+        webui_first=args.webui_first,
+        backup_root=args.backup_root,
+    )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

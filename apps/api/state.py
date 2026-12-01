@@ -27,6 +27,10 @@ class AppState:
         default=None, repr=False, compare=False
     )
 
+    # False only in WebUI-first mode before a pipeline run has loaded an
+    # archive; data endpoints then answer 503 instead of empty success.
+    archive_loaded: bool = True
+
     invalid_media_location: bool = False
     invalid_legacy_master: bool = False
     invalid_legacy_databases: set[str] = field(default_factory=set)
