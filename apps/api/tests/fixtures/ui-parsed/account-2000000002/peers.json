@@ -1,0 +1,68 @@
+[
+ {
+  "id": 101,
+  "first_name": "Ada",
+  "last_name": "Fernsby",
+  "username": "ada_f",
+  "phone": "+15550100101"
+ },
+ {
+  "id": 102,
+  "first_name": "Bruno",
+  "last_name": "Kettle",
+  "username": "bkettle",
+  "phone": ""
+ },
+ {
+  "id": 103,
+  "first_name": "Clara",
+  "last_name": "Moss",
+  "username": "",
+  "phone": "+15550100103"
+ },
+ {
+  "id": 104,
+  "first_name": "Dmitri",
+  "last_name": "Vale",
+  "username": "dvale",
+  "phone": ""
+ },
+ {
+  "id": 105,
+  "first_name": "Eun",
+  "last_name": "Park",
+  "username": "eunpark",
+  "phone": ""
+ },
+ {
+  "id": 106,
+  "first_name": "Weather",
+  "last_name": "Bot",
+  "username": "weather_sample_bot",
+  "phone": "",
+  "is_bot": true
+ },
+ {
+  "id": 107,
+  "first_name": "Farid",
+  "last_name": "Osei",
+  "username": "farid",
+  "phone": ""
+ },
+ {
+  "id": 4294967796,
+  "first_name": "Garden Club",
+  "title": "Garden Club"
+ },
+ {
+  "id": 8589935192,
+  "first_name": "Harbour Notices",
+  "title": "Harbour Notices",
+  "username": "harbour_notices"
+ },
+ {
+  "id": 12884902588,
+  "first_name": "",
+  "last_name": ""
+ }
+]

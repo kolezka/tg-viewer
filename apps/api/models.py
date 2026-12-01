@@ -15,12 +15,29 @@ from tg_core.models import Message as Message
 from tg_core.models import StorageEntry as StorageEntry
 
 
+class Membership(BaseModel):
+    """A conversation this archive records the person in.
+
+    `source` names the evidence. Only "direct_chat" (a private or secret
+    conversation whose peer is the person) exists today; group membership
+    needs sender data the parser does not emit yet.
+    """
+
+    chat_id: str
+    name: str
+    type: str
+    message_count: int = 0
+    source: str = "direct_chat"
+
+
 class User(BaseModel):
     id: int | str
     name: str
     username: str = ""
     phone: str = ""
     database: str
+    is_bot: bool = False
+    memberships: list[Membership] = []
 
 
 class UsersPage(BaseModel):

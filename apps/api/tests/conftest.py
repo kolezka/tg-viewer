@@ -39,3 +39,19 @@ def fastapi_client(mini_data_dir: Path):
         # we enter the `with` block.
         client.app.state.app_state.backup_dir = mini_data_dir
         yield client
+
+
+UI_FIXTURE_DIR = APPS_DIR / "api" / "tests" / "fixtures" / "ui-parsed"
+
+
+@pytest.fixture
+def ui_client():
+    """TestClient on the synthetic `ui-parsed` fixture (groups, secret chat, media, traces)."""
+    from fastapi.testclient import TestClient
+
+    from api.app import create_app
+
+    app = create_app(str(UI_FIXTURE_DIR))
+    with TestClient(app) as client:
+        client.app.state.app_state.backup_dir = UI_FIXTURE_DIR
+        yield client
