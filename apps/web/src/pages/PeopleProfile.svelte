@@ -1,17 +1,24 @@
 <script lang="ts">
   import { archive } from "../api/archive";
-  import { hashHref } from "../lib/hashQuery.svelte";
+  import { hashHref, hashQuery } from "../lib/hashQuery.svelte";
+  import { originCrumb } from "../lib/profileLink";
+  import { viewState } from "../lib/viewState.svelte";
+  import { routes } from "../lib/router.svelte";
   import { Resource } from "../lib/resource.svelte";
 
   let { id }: { id: string } = $props();
 
   const person = new Resource(() => archive.person(id));
 
+  // Back to the page the profile was opened from, else the People list as last left.
+  const peopleRoute = routes.find((r) => r.id === "people")!;
+  const crumb = $derived(originCrumb(hashQuery.get("origin")) ?? { href: viewState.href(peopleRoute), label: "People" });
+
   const typeLabel: Record<string, string> = { user: "Direct chat", bot: "Bot chat", secret: "Secret chat" };
 </script>
 
 <nav class="crumb" aria-label="Breadcrumb">
-  <a href={hashHref("/people")}>People</a>
+  <a href={crumb.href}>{crumb.label}</a>
   <span aria-hidden="true">/</span>
   <span>{person.data?.name ?? id}</span>
 </nav>

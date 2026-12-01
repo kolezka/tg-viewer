@@ -4,6 +4,7 @@
   import SearchFilters, { type Criterion } from "../components/SearchFilters.svelte";
   import { api } from "../api/client";
   import { formatTimestamp, utcDate, utcTime } from "../lib/format";
+  import { profileHref } from "../lib/profileLink";
   import { router } from "../lib/router.svelte";
   import {
     convTypes,
@@ -351,7 +352,7 @@
   <div class="stream" aria-busy={loading}>
     {#each entries as entry (entry.key)}
       {#if entry.kind === "person"}
-        <a class="entry" href={`#/search?from=${encodeURIComponent(String(entry.user.id))}`}>
+        <a class="entry" href={profileHref(entry.user.id)} onclick={rememberAndGo}>
           <span class="glyph person"><Icon name="person" /></span>
           <span class="body">
             <strong>{entry.user.name}</strong>
