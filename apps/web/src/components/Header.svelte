@@ -2,6 +2,13 @@
   import Icon from "./Icon.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { router } from "../lib/router.svelte";
+  import { pipeline } from "../lib/pipeline.svelte";
+
+  function showPanel() {
+    if (router.current.id !== "dashboard") location.hash = "#/";
+    // The panel renders after the route switch; focus it once it exists.
+    requestAnimationFrame(() => document.getElementById("pipeline-panel")?.scrollIntoView({ block: "start" }));
+  }
 
   let themeLabel = $derived(prefs.dark ? "Switch to light theme" : "Switch to dark theme");
 </script>
@@ -13,10 +20,18 @@
     <span aria-current="page">{router.current.title}</span>
   </nav>
   <div class="actions">
-    <!-- Placeholder until the backend exposes pipeline state. -->
-    <button type="button" class="pipeline" disabled title="Pipeline status is not wired to the API yet">
+    <button
+      type="button"
+      class="pipeline"
+      class:running={pipeline.running}
+      class:failed={pipeline.run?.state === "failed"}
+      title="Show pipeline status on the Dashboard"
+      aria-live="polite"
+      data-testid="pipeline-button"
+      onclick={showPanel}
+    >
       <Icon name="pipeline" />
-      Pipeline: Idle
+      Pipeline: {pipeline.label}
     </button>
     <button type="button" class="theme" aria-label={themeLabel} title={themeLabel} onclick={() => prefs.toggleTheme()}>
       <Icon name={prefs.dark ? "sun" : "moon"} />
@@ -60,10 +75,13 @@
     gap: 6px;
     font-size: 12px;
   }
-  .pipeline:disabled {
-    cursor: default;
-    opacity: 1;
-    color: var(--sub);
+  .pipeline.running {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .pipeline.failed {
+    border-color: var(--danger);
+    color: var(--danger);
   }
   .theme {
     display: inline-grid;

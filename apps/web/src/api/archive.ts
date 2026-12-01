@@ -1,6 +1,6 @@
 // Endpoints used by People, Media, File traces and Archive tools.
 // Kept apart from client.ts so parallel page work does not collide there.
-import { ApiError, type Schemas } from "./client";
+import { checkResponse, type Schemas } from "./client";
 
 declare const TG_VIEWER_API_BASE: string;
 const base = typeof TG_VIEWER_API_BASE === "undefined" ? "" : TG_VIEWER_API_BASE.replace(/\/+$/, "");
@@ -12,8 +12,7 @@ async function get<T>(path: string, params: Record<string, string | number | boo
     u.set(k, String(v));
   }
   const q = u.toString();
-  const res = await fetch(`${base}${path}${q ? `?${q}` : ""}`);
-  if (!res.ok) throw new ApiError(res.status, await res.text());
+  const res = await checkResponse(await fetch(`${base}${path}${q ? `?${q}` : ""}`));
   return (await res.json()) as T;
 }
 

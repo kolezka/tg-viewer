@@ -122,6 +122,7 @@ install — `setup` does the rest.
 | `./tg-viewer decrypt DIR` | Decrypt databases (App Store `.tempkeyEncrypted`) |
 | `./tg-viewer parse DIR` | Parse Postbox binary format into messages/peers/conversations |
 | `./tg-viewer webui DIR` | Start web UI to browse parsed data |
+| `./tg-viewer webui --first [DIR]` | Start web UI before any archive exists; run Backup, Decrypt, Parse and Load archive from Settings and watch them on the Dashboard |
 | `./tg-viewer clean` | Remove all backup, decrypted, and parsed data |
 | `./tg-viewer setup` | Create `.venv/`, install Python + Bun deps, build the frontend |
 
@@ -130,6 +131,18 @@ install — `setup` does the rest.
 Served at `http://127.0.0.1:5000`. The FastAPI app at `apps/api/` mounts the
 Svelte bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
 `/api/*`.
+
+### WebUI-first startup
+
+`./tg-viewer webui --first` (optionally with a `DIR` that may be missing or
+empty) starts the server with no archive. Every data page shows "Archive not
+loaded yet, see pipeline status" instead of errors. The header Pipeline button
+and the Dashboard pipeline panel show each stage (Backup, Decrypt, Parse, Load
+archive) as Waiting, Running, Done, Failed or Skipped with start time, duration
+and a redacted failure reason. Settings has "Run full pipeline again" (disabled
+while a run is active; a second start gets 409 and a message) and two
+independent switches, Local change capture and Telegram account sync. Both are
+off by default, and saving them only stores the preference: it starts nothing.
 
 | Tab | What it shows |
 |-----|---------------|

@@ -1,6 +1,9 @@
 <script lang="ts">
   import { api } from "../api/client";
   import { Resource } from "../lib/resource.svelte";
+  import { pipeline } from "../lib/pipeline.svelte";
+  import ArchiveNotLoaded from "../components/ArchiveNotLoaded.svelte";
+  import PipelinePanel from "../components/PipelinePanel.svelte";
 
   const stats = new Resource(() => api.stats());
 
@@ -17,7 +20,9 @@
 </script>
 
 <div class="stack">
-  {#if stats.loading && !stats.data}
+  {#if pipeline.archiveLoaded === false}
+    <ArchiveNotLoaded />
+  {:else if stats.loading && !stats.data}
     <p class="status" role="status">Loading archive totals…</p>
   {:else if stats.error}
     <p class="error" role="alert">Could not load /api/stats: {stats.error}</p>
@@ -37,13 +42,7 @@
       {/each}
     </section>
   {/if}
-  <section class="card">
-    <h2>Coming next</h2>
-    <p class="muted">
-      Message flow, activity by conversation, recent messages and the pipeline panel from the redesign. They will read
-      <code>GET /api/messages</code> and <code>GET /api/chats</code>; pipeline status needs a new endpoint.
-    </p>
-  </section>
+  <PipelinePanel />
 </div>
 
 <style>

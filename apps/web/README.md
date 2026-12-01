@@ -13,13 +13,29 @@ For development, run `./tg-viewer dev DIR` from the repo root. It starts FastAPI
 
 For combined hosting, `./tg-viewer webui DIR` from the repo root builds the frontend if needed and passes its path to the API via `TG_VIEWER_WEB_DIST`. With that variable unset, the API never mounts a frontend.
 
+`./tg-viewer webui --first [DIR]` does the same with `python -m api --webui-first`: the API starts without an archive, data endpoints answer 503 `archive_not_loaded`, and the UI drives the pipeline.
+
 ## Layout
 
 - `src/App.svelte`: shell (sidebar, header, routed page).
-- `src/lib/router.svelte.ts`: hash routes (`#/`, `#/search`, `#/people`, `#/media`, `#/traces`, `#/logs`, `#/databases`, `#/tools`, `#/settings`).
+- `src/lib/router.svelte.ts`: hash routes (`#/`, `#/search`, `#/conversation`, `#/people`, `#/media`, `#/traces`, `#/logs`, `#/databases`, `#/tools`, `#/settings`).
 - `src/lib/prefs.svelte.ts`: theme and compact sidebar, persisted in `localStorage` under `tg-viewer:prefs`. `index.html` applies them before first paint.
-- `src/pages/`: one component per route. Search, People, Media, File traces and Archive tools are placeholders that list the endpoints they will use.
+- `src/pages/`: one component per route.
+- `src/lib/pipeline.svelte.ts`: pipeline store. Polls `GET /api/pipeline/status` every 1.5 s while a run is active and every 15 s otherwise; feeds the header Pipeline button, `src/components/PipelinePanel.svelte` on the Dashboard and the Settings run button. `POST /api/pipeline/runs` answering 409 becomes a message, not an error page.
+- `src/components/ArchiveNotLoaded.svelte`: shown on every page except Dashboard and Settings while the archive is not loaded. `src/api/client.ts` and `src/api/archive.ts` report any 503 `archive_not_loaded` to the store through `onArchiveNotLoaded`.
+- Settings reads and writes `GET/PUT /api/settings/collection`. Each switch sends the full object so the two flags stay independent; saving starts nothing.
 - `src/api/client.ts`: typed fetch wrapper over the generated `src/api/types.ts`.
+
+## WebUI-first without real data
+
+Never trigger a real run while checking the UI: `POST /api/pipeline/runs` executes `tg-backup.sh`. To see the not-loaded state safely, start the API on an empty directory with a throwaway settings file:
+
+```sh
+mkdir -p /tmp/tgv-empty
+cd apps && TG_VIEWER_SETTINGS=/tmp/tgv-settings.json TG_VIEWER_WEB_DIST=$PWD/web/dist uv run python -m api /tmp/tgv-empty --webui-first --port 5180
+```
+
+Running, done, failed and skipped stage states need a stubbed `/api/pipeline/status` (mocked fetch or a stub server); there is no env-gated fake executor.
 
 ## Separate static host and API
 

@@ -11,16 +11,52 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(base + path, init);
-  if (!res.ok) {
-    throw new ApiError(res.status, await res.text());
+// Data endpoints answer 503 {"detail": {"code": "archive_not_loaded"}} in
+// WebUI-first mode before a pipeline run has loaded an archive.
+export function isArchiveNotLoaded(status: number, body: string): boolean {
+  if (status !== 503) return false;
+  try {
+    return (JSON.parse(body) as { detail?: { code?: string } }).detail?.code === "archive_not_loaded";
+  } catch {
+    return false;
   }
+}
+
+const notLoadedListeners = new Set<() => void>();
+
+// Lets the pipeline store learn about the state from any page's request, even
+// before its first status poll returns.
+export function onArchiveNotLoaded(listener: () => void): () => void {
+  notLoadedListeners.add(listener);
+  return () => notLoadedListeners.delete(listener);
+}
+
+export async function checkResponse(res: Response): Promise<Response> {
+  if (res.ok) return res;
+  const body = await res.text();
+  if (isArchiveNotLoaded(res.status, body)) for (const l of notLoadedListeners) l();
+  throw new ApiError(res.status, body);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await checkResponse(await fetch(base + path, init));
   return (await res.json()) as T;
 }
 
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
 export const api = {
   stats: () => request<Schemas["Stats"]>("/api/stats"),
+  pipelineStatus: () => request<Schemas["PipelineStatus"]>("/api/pipeline/status"),
+  // Starts Backup, Decrypt, Parse and Load archive. 409 while a run is active.
+  startPipelineRun: () => request<Schemas["PipelineRun"]>("/api/pipeline/runs", json("POST", {})),
+  collectionSettings: () => request<Schemas["CollectionSettings"]>("/api/settings/collection"),
+  saveCollectionSettings: (settings: Schemas["CollectionSettings"]) =>
+    request<Schemas["CollectionSettings"]>("/api/settings/collection", json("PUT", settings)),
   databases: () => request<Schemas["DatabaseSummary"][]>("/api/databases"),
   database: (name: string) =>
     request<Schemas["DatabaseDetail"]>(`/api/database/${encodeURIComponent(name)}`),

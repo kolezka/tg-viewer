@@ -33,7 +33,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 
 **Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`, `pipeline`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is Svelte 5 + TypeScript built with Vite (Bun as package manager and runner), plain CSS with design tokens, and hash routing; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
 
-**Pipeline runs.** `apps/api/pipeline.py` runs Backup, Decrypt, Parse and Load archive one run at a time (`POST /api/pipeline/runs`, 409 while busy; `GET /api/pipeline/status`, `GET /api/pipeline/runs`). Subprocess stages go through an injectable `StageExecutor`; tests use fakes. Load archive swaps `app.state.app_state` in place. `python -m api --webui-first [data_dir]` starts with no archive; data endpoints then answer 503 `archive_not_loaded`. `GET/PUT /api/settings/collection` persists `local_change_capture` and `telegram_account_sync` (default false) to `$TG_VIEWER_SETTINGS` or `~/.config/tg-viewer/settings.json`; they start nothing yet.
+**Pipeline runs.** `apps/api/pipeline.py` runs Backup, Decrypt, Parse and Load archive one run at a time (`POST /api/pipeline/runs`, 409 while busy; `GET /api/pipeline/status`, `GET /api/pipeline/runs`). Subprocess stages go through an injectable `StageExecutor`; tests use fakes. Load archive swaps `app.state.app_state` in place. `python -m api --webui-first [data_dir]` starts with no archive; data endpoints then answer 503 `archive_not_loaded`. `GET/PUT /api/settings/collection` persists `local_change_capture` and `telegram_account_sync` (default false) to `$TG_VIEWER_SETTINGS` or `~/.config/tg-viewer/settings.json`; they start nothing yet. `./tg-viewer webui --first [DIR]` wraps `--webui-first` with the built frontend. In the UI, `src/lib/pipeline.svelte.ts` polls `/api/pipeline/status` (1.5 s while running, 15 s idle) and feeds the header Pipeline button, the Dashboard pipeline panel and Settings (collection switches, "Run full pipeline again", 409 shown as a message); any 503 `archive_not_loaded` makes every page except Dashboard and Settings show "Archive not loaded yet, see pipeline status". There is no env-gated fake executor, so running-state UI checks use mocked fetch, never a real POST.
 
 
 ## Commands
@@ -46,6 +46,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 ./tg-viewer decrypt ./data/tg_*/
 ./tg-viewer parse ./data/tg_*/
 ./tg-viewer webui ./data/tg_*/parsed_data        # builds apps/web/dist/ if missing
+./tg-viewer webui --first [DIR]                  # WebUI-first: start with no archive, run the pipeline from the UI
 ./tg-viewer dev ./data/tg_*/parsed_data          # FastAPI :5000 + Vite HMR :5173 proxying /api, /docs, /openapi.json
 
 ./tg-viewer ghosts [OLD NEW]                     # diff two parsed_data snapshots (defaults: two newest)

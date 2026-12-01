@@ -14,6 +14,14 @@
   import ArchiveTools from "./pages/ArchiveTools.svelte";
   import { prefs } from "./lib/prefs.svelte";
   import { router } from "./lib/router.svelte";
+  import { pipeline } from "./lib/pipeline.svelte";
+  import ArchiveNotLoaded from "./components/ArchiveNotLoaded.svelte";
+
+  pipeline.start();
+  // Dashboard and Settings stay usable without an archive: they hold the pipeline controls.
+  let gated = $derived(
+    pipeline.archiveLoaded === false && router.current.id !== "dashboard" && router.current.id !== "settings",
+  );
 
   $effect(() => {
     const root = document.documentElement;
@@ -33,8 +41,10 @@
     <Header />
     <main>
       {#if router.current.id !== "conversation"}<h1>{router.current.title}</h1>{/if}
-      {#key router.current.id === "conversation" ? router.query : router.current.id}
-        {#if router.current.id === "dashboard"}
+      {#key `${gated}:${router.current.id === "conversation" ? router.query : router.current.id}`}
+        {#if gated}
+          <ArchiveNotLoaded />
+        {:else if router.current.id === "dashboard"}
           <Dashboard />
         {:else if router.current.id === "databases"}
           <Databases />
