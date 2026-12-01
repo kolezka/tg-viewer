@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import heapq
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any
 
 from fastapi import HTTPException
@@ -32,6 +35,13 @@ def _content_key(db: str, msg: Row) -> str:
     return f"{db}:t7:{msg.get('peer_id', '')}:{_ts(msg)}:{digest}"
 
 
+def _unique(key: str, seen: dict[str, int]) -> str:
+    # Byte-identical rows get an occurrence suffix in load order.
+    n = seen.get(key, 0)
+    seen[key] = n + 1
+    return f"{key}~{n}" if n else key
+
+
 @dataclass(slots=True)
 class Entry:
     row: Row
@@ -42,6 +52,27 @@ class Entry:
     # peer_ref without its "p" prefix for FTS rows (None when it has none).
     peer: str | None
     searchable: str
+    # Bucket in `peer_totals`: str(row["peer_id"]), which differs from `peer`
+    # for FTS refs without a single "p" prefix.
+    total_key: str
+    pos: int = 0  # index in MessageIndex.entries
+
+
+def _by_ts(e: Entry) -> int:
+    return e.ts
+
+
+def _by_pos(e: Entry) -> int:
+    return e.pos
+
+
+@dataclass(slots=True)
+class Group:
+    """Entries of one (account, peer filter value, totals bucket), ascending."""
+
+    account: str
+    total_key: str
+    entries: list[Entry]
 
 
 @dataclass
@@ -49,14 +80,22 @@ class MessageIndex:
     """Every account's rows for one loaded snapshot, deduped, keyed and sorted.
 
     Built once per snapshot object. Everything that depends only on the source
-    rows (FTS dedup, content keys, occurrence suffixes, newest timestamp) is
-    computed here; request filters run over `entries` afterwards.
+    rows (FTS dedup, content keys, occurrence suffixes, newest timestamp, per
+    account and per peer runs, unfiltered peer totals) is computed here, so a
+    page without a text search costs about its own size plus binary searches.
     """
 
     snapshot: Row
     entries: list[Entry]  # stable ascending by timestamp
     catalogs: dict[str, dict[str, Row]]
     latest: dict[str, int]
+    by_key: dict[str, Entry] = field(default_factory=dict)
+    by_account: dict[str, list[Entry]] = field(default_factory=dict)
+    groups: list[Group] = field(default_factory=list)
+    groups_by_peer: dict[str | None, list[Group]] = field(default_factory=dict)
+    groups_by_account: dict[str, list[Group]] = field(default_factory=dict)
+    totals: dict[str, int] = field(default_factory=dict)
+    totals_by_account: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def build(cls, snapshot: Row) -> MessageIndex:
@@ -71,12 +110,7 @@ class MessageIndex:
             for msg in data.get("messages", []):
                 ts = _ts(msg)
                 newest = max(newest, ts)
-                key = _content_key(db, msg)
-                # Byte-identical rows get an occurrence suffix in load order.
-                n = seen_keys.get(key, 0)
-                seen_keys[key] = n + 1
-                if n:
-                    key = f"{key}~{n}"
+                key = _unique(_content_key(db, msg), seen_keys)
                 text = msg.get("text", "")
                 pid = msg.get("peer_id", "")
                 if text:
@@ -86,7 +120,7 @@ class MessageIndex:
                         t7_keys.add((str(pid & 0xFFFFFFFF), text))
                 # Search text and peer labels, not the serialized dict (structural noise).
                 hay = " ".join(str(msg.get(k, "")) for k in ("text", "peer_name", "peer_username")).lower()
-                entries.append(Entry(msg, db, key, ts, str(pid), hay))
+                entries.append(Entry(msg, db, key, ts, str(pid), hay, str(pid)))
             latest[db] = newest
 
             for fts_msg in data.get("messages_fts", []):
@@ -97,6 +131,7 @@ class MessageIndex:
                     continue
                 fts_id = fts_msg.get("fts_id")
                 ident = fts_id if fts_id is not None else _digest(f"{ref}\x1f{fts_text}")
+                key = f"{db}:fts:{ident}"
                 row = {
                     "text": fts_text,
                     "peer_id": peer_str,
@@ -107,10 +142,31 @@ class MessageIndex:
                     "outgoing": None,
                 }
                 peer = ref[1:] if ref.startswith("p") else None
-                entries.append(Entry(row, db, f"{db}:fts:{ident}", 0, peer, fts_text.lower()))
+                entries.append(Entry(row, db, key, 0, peer, fts_text.lower(), peer_str))
 
-        entries.sort(key=lambda e: e.ts)
-        return cls(snapshot, entries, catalogs, latest)
+        entries.sort(key=_by_ts)
+        index = cls(snapshot, entries, catalogs, latest)
+        index._link()
+        return index
+
+    def _link(self) -> None:
+        group_map: dict[tuple[str, str | None, str], Group] = {}
+        for pos, e in enumerate(self.entries):
+            e.pos = pos
+            self.by_key[e.key] = e
+            self.by_account.setdefault(e.account, []).append(e)
+            g = group_map.get((e.account, e.peer, e.total_key))
+            if g is None:
+                g = group_map[(e.account, e.peer, e.total_key)] = Group(e.account, e.total_key, [])
+                self.groups.append(g)
+                self.groups_by_peer.setdefault(e.peer, []).append(g)
+                self.groups_by_account.setdefault(e.account, []).append(g)
+            g.entries.append(e)
+        for g in self.groups:
+            n = len(g.entries)
+            self.totals[g.total_key] = self.totals.get(g.total_key, 0) + n
+            acct = self.totals_by_account.setdefault(g.account, {})
+            acct[g.total_key] = acct.get(g.total_key, 0) + n
 
     def materialize(self, entry: Entry) -> MessageRow:
         # Copy so loaded data is never mutated.
@@ -131,6 +187,56 @@ class MessageIndex:
                 media.append(mi)
             row["media"] = media
         return MessageRow(**row)
+
+
+# A half-open slice [lo, hi) of a list of entries sorted by `pos` (and so by ts).
+Run = tuple[list[Entry], int, int]
+
+
+def _date_runs(lst: list[Entry], since: int | None, until: int | None) -> list[Run]:
+    if since is None and until is None:
+        return [(lst, 0, len(lst))]
+    lo = bisect_left(lst, since, key=_by_ts) if since is not None else 0
+    hi = bisect_right(lst, until, key=_by_ts) if until is not None else len(lst)
+    # FTS rows carry no time (ts 0), so any date filter excludes them.
+    z0, z1 = bisect_left(lst, 0, key=_by_ts), bisect_right(lst, 0, key=_by_ts)
+    return [(lst, a, b) for a, b in ((lo, min(hi, z0)), (max(lo, z1), hi)) if a < b]
+
+
+def _iter_run(lst: list[Entry], a: int, b: int):
+    return (lst[i] for i in range(a, b))
+
+
+def _merge(runs: list[Run]) -> list[Entry]:
+    if len(runs) == 1:
+        lst, a, b = runs[0]
+        return lst[a:b]
+    return list(heapq.merge(*(_iter_run(*r) for r in runs), key=_by_pos))
+
+
+def _rank(runs: list[Run], pos: int) -> int:
+    """Number of entries in `runs` that come before index position `pos`."""
+    return sum(bisect_left(lst, pos, a, b, key=_by_pos) - a for lst, a, b in runs)
+
+
+def _select(runs: list[Run], lo: int, hi: int) -> list[Entry]:
+    """Entries ranked [lo, hi) in the ascending merge of `runs`, in O(page + log)."""
+    runs = [r for r in runs if r[1] < r[2]]
+    if hi <= lo or not runs:
+        return []
+    if len(runs) == 1:
+        lst, a, b = runs[0]
+        return lst[a + lo : a + hi]
+    # Smallest index position with more than `lo` entries at or before it.
+    p, q = 0, max(lst[b - 1].pos for lst, _, b in runs) + 1
+    while p < q:
+        mid = (p + q) // 2
+        if _rank(runs, mid + 1) > lo:
+            q = mid
+        else:
+            p = mid + 1
+    starts = [(lst, bisect_left(lst, p, a, b, key=_by_pos), b) for lst, a, b in runs]
+    return list(islice(heapq.merge(*(_iter_run(*r) for r in starts), key=_by_pos), hi - lo))
 
 
 def _index(state: AppState) -> MessageIndex:
@@ -171,24 +277,50 @@ def list_messages(
             return False
         return not needle or needle in e.searchable
 
-    if database or peer_id_set or dated or needle:
-        selected = [e for e in index.entries if keep(e)]
+    # Candidate rows as sorted runs over index lists, narrowed by account, peer
+    # and date with lookups and binary searches instead of a full scan.
+    if peer_id_set:
+        groups = [g for p in sorted(peer_id_set) for g in index.groups_by_peer.get(p, ())]
+        if database:
+            groups = [g for g in groups if g.account == database]
+        sources = [(g.entries, g.total_key) for g in groups]
+    elif database:
+        sources = [(index.by_account.get(database, []), None)]
     else:
-        selected = index.entries
-    # Descending is the exact reverse of the stable ascending order, so offsets map 1:1.
-    if order == "desc":
-        selected = selected[::-1]
+        sources = [(index.entries, None)]
 
-    total = len(selected)
-    peer_totals: dict[str, int] = {}
-    for e in selected:
-        k = str(e.row.get("peer_id", ""))
-        peer_totals[k] = peer_totals.get(k, 0) + 1
+    runs: list[Run] = [r for lst, _ in sources for r in _date_runs(lst, since, until)]
+    if needle:
+        # Text search has to look at every candidate row; collapse to one run.
+        matched = [e for e in _merge(runs) if needle in e.searchable]
+        runs = [(matched, 0, len(matched))]
+        peer_totals: dict[str, int] = {}
+        for e in matched:
+            peer_totals[e.total_key] = peer_totals.get(e.total_key, 0) + 1
+    elif peer_id_set or dated:
+        peer_totals = {}
+        if peer_id_set:
+            per_group = [(tk, sum(b - a for _, a, b in _date_runs(lst, since, until))) for lst, tk in sources]
+        else:
+            per_group = [
+                (g.total_key, sum(b - a for _, a, b in _date_runs(g.entries, since, until)))
+                for g in (index.groups_by_account.get(database, []) if database else index.groups)
+            ]
+        for tk, n in per_group:
+            if n:
+                peer_totals[tk] = peer_totals.get(tk, 0) + n
+    else:
+        peer_totals = dict(index.totals_by_account.get(database, {}) if database else index.totals)
+
+    total = sum(b - a for _, a, b in runs)
     anchor_offset: int | None = None
     if anchor:
-        anchor_offset = next((i for i, e in enumerate(selected) if e.key == anchor), None)
-        if anchor_offset is None:
+        entry = index.by_key.get(anchor)
+        if entry is None or not keep(entry):
             raise HTTPException(status_code=404, detail="Unknown or stale message key")
+        rank = _rank(runs, entry.pos)
+        # Descending is the exact reverse of the stable ascending order, so offsets map 1:1.
+        anchor_offset = total - 1 - rank if order == "desc" else rank
         if offset is None:
             offset = max(0, anchor_offset - per_page // 2)
 
@@ -196,8 +328,14 @@ def list_messages(
     accounts = [database] if database else list(index.latest)
     latest = max((index.latest.get(a, 0) for a in accounts), default=0)
 
+    if order == "desc":
+        lo, hi = max(0, total - start - per_page), max(0, total - start)
+        window = _select(runs, lo, hi)[::-1]
+    else:
+        window = _select(runs, start, min(total, start + per_page))
+
     return MessagesPage(
-        messages=[index.materialize(e) for e in selected[start : start + per_page]],
+        messages=[index.materialize(e) for e in window],
         total=total,
         page=start // per_page + 1,
         per_page=per_page,
