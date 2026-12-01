@@ -76,8 +76,18 @@ class PipelineRun(BaseModel):
     stages: list[StageStatus]
 
 
+class ArchiveInfo(BaseModel):
+    """The loaded archive, for the header caption. Paths stay server-side."""
+
+    # Folder name of the snapshot (the parent of parsed_data/), not a path.
+    name: str
+    # summary.json `timestamp` written by the parser; null when absent or invalid.
+    parsed_at: datetime | None = None
+
+
 class PipelineStatus(BaseModel):
     archive_loaded: bool
+    archive: ArchiveInfo | None = None
     run: PipelineRun | None
     capture: "CaptureStatus"
 

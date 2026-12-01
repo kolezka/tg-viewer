@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,8 @@ class AppState:
     # False only in WebUI-first mode before a pipeline run has loaded an
     # archive; data endpoints then answer 503 instead of empty success.
     archive_loaded: bool = True
+    # Parser run time from summary.json, timezone-aware; None when not recorded.
+    parsed_at: datetime | None = None
 
     invalid_media_location: bool = False
     invalid_legacy_master: bool = False

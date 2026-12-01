@@ -5,6 +5,7 @@ AppState instead of mutating module-level globals.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -197,6 +198,17 @@ def _load_legacy(root: Path, state: AppState) -> None:
             state.databases[name] = db
 
 
+def _parsed_at(raw: Any) -> datetime | None:
+    """summary.json `timestamp` as an aware datetime; None rather than a guess."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else None
+
+
 def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppState:
     state = AppState()
     state.export_dir = Path(data_dir)
@@ -219,6 +231,7 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
     else:
         try:
             summary = read_export_json(summary_file, TypeAdapter(dict[str, Any]))
+            state.parsed_at = _parsed_at(summary.get("timestamp"))
             if "backup_dir" not in summary:
                 state.backup_dir = state.export_dir.parent
             else:

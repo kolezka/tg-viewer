@@ -223,7 +223,7 @@ def test_status_transitions_observed_through_api(make_client, mini_data_dir):
     client = make_client(executor)
 
     idle = client.get("/api/pipeline/status").json()
-    assert idle == {"archive_loaded": False, "run": None, "capture": STOPPED}
+    assert idle == {"archive_loaded": False, "archive": None, "run": None, "capture": STOPPED}
 
     client.post("/api/pipeline/runs", headers=JSON, json={})
     expected = {
@@ -280,6 +280,7 @@ def test_load_archive_reloads_state_without_restart(make_client, mini_data_dir):
     _wait_finished(client)
 
     assert app.state.app_state is not before
+    assert client.get("/api/pipeline/status").json()["archive"] == {"name": "tg_synthetic", "parsed_at": None}
     stats = client.get("/api/stats")
     assert stats.status_code == 200
     assert stats.json()["total_messages"] > 0
@@ -340,7 +341,12 @@ def test_loaded_archive_behavior_unchanged(fastapi_client):
     assert fastapi_client.app.state.app_state.archive_loaded is True
     assert fastapi_client.get("/api/stats").status_code == 200
     status = fastapi_client.get("/api/pipeline/status").json()
-    assert status == {"archive_loaded": True, "run": None, "capture": STOPPED}
+    assert status == {
+        "archive_loaded": True,
+        "archive": {"name": "mini-parsed", "parsed_at": None},
+        "run": None,
+        "capture": STOPPED,
+    }
 
 
 def test_default_app_without_data_keeps_empty_success(monkeypatch):

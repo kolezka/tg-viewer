@@ -2,7 +2,7 @@
   import Icon from "./Icon.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { router } from "../lib/router.svelte";
-  import { pipeline } from "../lib/pipeline.svelte";
+  import { archiveCaption, pipeline } from "../lib/pipeline.svelte";
 
   function showPanel() {
     if (router.current.id !== "dashboard") location.hash = "#/";
@@ -10,6 +10,7 @@
     requestAnimationFrame(() => document.getElementById("pipeline-panel")?.scrollIntoView({ block: "start" }));
   }
 
+  let caption = $derived(archiveCaption(pipeline.archiveLoaded, pipeline.archive));
   let themeLabel = $derived(prefs.dark ? "Switch to light theme" : "Switch to dark theme");
 </script>
 
@@ -19,6 +20,9 @@
     <span aria-hidden="true">/</span>
     <span aria-current="page">{router.current.title}</span>
   </nav>
+  {#if caption}
+    <span class="cap" class:none={!pipeline.archive || !pipeline.archiveLoaded} data-testid="archive-caption">{caption}</span>
+  {/if}
   <div class="actions">
     <button
       type="button"
@@ -63,6 +67,18 @@
   }
   .crumbs a:hover {
     color: var(--accent);
+  }
+  .cap {
+    margin-left: auto;
+    color: var(--sub);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .cap.none {
+    font-style: italic;
   }
   .actions {
     display: flex;

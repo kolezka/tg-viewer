@@ -317,6 +317,16 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ArchiveInfo
+         * @description The loaded archive, for the header caption. Paths stay server-side.
+         */
+        ArchiveInfo: {
+            /** Name */
+            name: string;
+            /** Parsed At */
+            parsed_at?: string | null;
+        };
+        /**
          * CaptureState
          * @enum {string}
          */
@@ -824,6 +834,7 @@ export interface components {
         };
         /** PipelineStatus */
         PipelineStatus: {
+            archive?: components["schemas"]["ArchiveInfo"] | null;
             /** Archive Loaded */
             archive_loaded: boolean;
             capture: components["schemas"]["CaptureStatus"];

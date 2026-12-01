@@ -3,6 +3,7 @@ import { api, ApiError, onArchiveNotLoaded, type Schemas } from "../api/client";
 export type PipelineRun = Schemas["PipelineRun"];
 export type StageStatus = Schemas["StageStatus"];
 export type CaptureStatus = Schemas["CaptureStatus"];
+export type ArchiveInfo = Schemas["ArchiveInfo"];
 
 const RUNNING_POLL_MS = 1500;
 const IDLE_POLL_MS = 15000;
@@ -14,6 +15,8 @@ class PipelineStore {
   capture = $state<CaptureStatus | null>(null);
   // null until the first status answer, so pages are not gated on a guess.
   archiveLoaded = $state<boolean | null>(null);
+  // Name and parser time of the loaded archive; null when none is loaded.
+  archive = $state<ArchiveInfo | null>(null);
   error = $state<string | undefined>(undefined);
   // Ticks while running so the active stage's duration counts up.
   now = $state(Date.now());
@@ -58,6 +61,7 @@ class PipelineStore {
       this.run = status.run;
       this.capture = status.capture;
       this.archiveLoaded = status.archive_loaded;
+      this.archive = status.archive ?? null;
       this.error = undefined;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
@@ -115,4 +119,14 @@ export const captureStateLabel: Record<CaptureStatus["state"], string> = {
 export function clockTime(iso: string | null | undefined): string {
   if (!iso) return "";
   return new Date(iso).toLocaleTimeString("en-GB");
+}
+
+const snapshotDay = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+// Header caption: "<archive> / <date> snapshot", using only what the API recorded.
+export function archiveCaption(loaded: boolean | null, archive: ArchiveInfo | null): string {
+  if (loaded === null) return "";
+  if (!loaded || !archive) return "No archive loaded";
+  if (!archive.parsed_at) return `${archive.name} / snapshot date not recorded`;
+  return `${archive.name} / ${snapshotDay.format(new Date(archive.parsed_at))} snapshot (UTC)`;
 }

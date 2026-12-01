@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.capture import CaptureStatus, CaptureSupervisor
 from api.pipeline import (
+    ArchiveInfo,
     PipelineHistory,
     PipelineRun,
     PipelineRunner,
@@ -13,6 +14,7 @@ from api.pipeline import (
     RunInProgressError,
     RunnerShutDownError,
 )
+from api.state import AppState
 from api.settings import CollectionSettings, SettingsError, SettingsStore
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
@@ -38,10 +40,22 @@ def _require_json(request: Request) -> None:
         raise HTTPException(status_code=415, detail="Content-Type must be application/json")
 
 
+def _archive_info(state: AppState) -> ArchiveInfo | None:
+    if not state.archive_loaded or state.export_dir is None:
+        return None
+    folder = state.export_dir.resolve()
+    # parsed_data/ sits inside the snapshot folder, which carries the useful name.
+    if folder.name == "parsed_data" and folder.parent.name:
+        folder = folder.parent
+    return ArchiveInfo(name=folder.name, parsed_at=state.parsed_at)
+
+
 @router.get("/pipeline/status", response_model=PipelineStatus)
 def pipeline_status(request: Request) -> PipelineStatus:
+    state = request.app.state.app_state
     return PipelineStatus(
-        archive_loaded=request.app.state.app_state.archive_loaded,
+        archive_loaded=state.archive_loaded,
+        archive=_archive_info(state),
         run=_runner(request).current(),
         capture=_capture(request).status(),
     )

@@ -1,6 +1,32 @@
 {
   "components": {
     "schemas": {
+      "ArchiveInfo": {
+        "description": "The loaded archive, for the header caption. Paths stay server-side.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parsed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parsed At"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ArchiveInfo",
+        "type": "object"
+      },
       "CaptureState": {
         "enum": [
           "stopped",
@@ -1191,6 +1217,16 @@
       },
       "PipelineStatus": {
         "properties": {
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "archive_loaded": {
             "title": "Archive Loaded",
             "type": "boolean"
