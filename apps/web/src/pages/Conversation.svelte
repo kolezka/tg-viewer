@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import ConversationPicker from "../components/ConversationPicker.svelte";
   import Icon from "../components/Icon.svelte";
   import MediaTile from "../components/MediaTile.svelte";
   import { api, ApiError } from "../api/client";
@@ -159,8 +160,7 @@
   }
 
   // Jump to another conversation; the origin travels along so the breadcrumb still leads back.
-  function switchTo(e: Event) {
-    const next = (e.currentTarget as HTMLSelectElement).value;
+  function switchTo(next: string) {
     if (next && next !== chatId) location.hash = conversationHref(next, undefined, origin);
   }
 
@@ -197,11 +197,7 @@
     <div class="chathead">
       <Icon name={chatIcon(chat?.type ?? "")} />
       {#if chat && chats.length > 1}
-        <select class="switch" aria-label="Choose conversation" value={chat.id} onchange={switchTo}>
-          {#each chats as c (c.id)}
-            <option value={c.id}>{c.name || c.id} · {typeLabel[c.type] ?? "Conversation"}</option>
-          {/each}
-        </select>
+        <ConversationPicker {chats} current={chat} onpick={switchTo} />
       {:else}
         <strong>{chat?.name ?? "Loading…"}</strong>
       {/if}
@@ -277,14 +273,6 @@
   }
   .chathead strong {
     font-size: 16px;
-  }
-  .switch {
-    font: 600 16px system-ui;
-    color: var(--ink);
-    background: var(--paper);
-    max-width: min(65%, 420px);
-    border: 0;
-    padding: 2px 4px;
   }
   .chathead small {
     color: var(--sub);
