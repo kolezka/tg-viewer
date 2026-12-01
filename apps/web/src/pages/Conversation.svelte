@@ -4,6 +4,7 @@
   import MediaTile from "../components/MediaTile.svelte";
   import { api, ApiError } from "../api/client";
   import { utcDate, utcTime } from "../lib/format";
+  import { profileHref } from "../lib/profileLink";
   import { router } from "../lib/router.svelte";
   import {
     accountOf,
@@ -39,6 +40,8 @@
   // Group and channel rows carry no sender; only a direct chat implies one.
   const direct = $derived(chat ? !["group", "channel"].includes(chat.type) : false);
   const atEnd = $derived(first + rows.length >= total);
+  // The person on the other side of a direct or secret chat, when recorded.
+  let partnerId = $state("");
 
   async function init() {
     try {
@@ -49,6 +52,8 @@
         return;
       }
       peers = chat.all_peer_ids.join(",");
+      const partner = base.users.find((u) => (u.memberships ?? []).some((m) => m.chat_id === chatId));
+      if (direct && partner) partnerId = String(partner.id);
       let page = null;
       if (anchor) {
         try {
@@ -195,7 +200,7 @@
           {/if}
           <div class="bubble {row.outgoing ? 'sent' : 'received'}" class:marked={row.key === anchor}>
             {#if row.key === anchor}<small class="selLabel">Selected message</small>{/if}
-            <strong>{row.outgoing ? "You" : isRecovered(row) ? "Recovered text" : direct ? chat?.name : "Sender not recorded"}</strong>
+            <strong>{#if !row.outgoing && !isRecovered(row) && partnerId}<a class="sender" href={profileHref(partnerId)}>{chat?.name}</a>{:else}{row.outgoing ? "You" : isRecovered(row) ? "Recovered text" : direct ? chat?.name : "Sender not recorded"}{/if}</strong>
             {#each mediaOf(row) as item, j (j)}
               <MediaTile {item} account={accountOf(row)} />
             {/each}
@@ -303,6 +308,9 @@
   }
   .bubble strong {
     color: var(--accent);
+  }
+  .sender {
+    color: inherit;
   }
   .bubble time {
     text-align: right;
