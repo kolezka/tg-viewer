@@ -1,0 +1,2 @@
+# Synthetic redaction fixture (key=00112233445566778899aabbccddeeff), not a credential.
+24d666ab987fa3caa2e0cc13a6d96d110ff198d7:apps/api/tests/test_pipeline_api.py:generic-api-key:152
