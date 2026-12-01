@@ -2,8 +2,12 @@
   import { onDestroy, tick, untrack } from "svelte";
   import Icon from "../components/Icon.svelte";
   import SearchFilters, { type Criterion } from "../components/SearchFilters.svelte";
+  import MediaViewer from "../components/MediaViewer.svelte";
   import { api } from "../api/client";
-  import { formatTimestamp, utcDate, utcTime } from "../lib/format";
+  import { archive } from "../api/archive";
+  import { extension, mediaKey, type MediaItem } from "../components/mediaKind";
+  import { formatBytes, formatTimestamp, utcDate, utcTime } from "../lib/format";
+  import { hashHref } from "../lib/hashQuery.svelte";
   import { profileHref } from "../lib/profileLink";
   import { router } from "../lib/router.svelte";
   import {
@@ -46,6 +50,10 @@
   let msgs = $state<Row[]>([]);
   let msgTotal = $state(0);
   let peerTotals = $state<Record<string, number>>({});
+  // Files come from the media catalogue in one batch; the rest stay in Media.
+  let files = $state<MediaItem[]>([]);
+  let fileTotal = $state(0);
+  let viewing = $state<number | undefined>(undefined);
   let limit = $state(STEP);
   let fetchingMore = false;
   // Message query of the current results, reused when scrolling loads more.
@@ -107,6 +115,8 @@
       const query = serializeFilters(f);
       if (session.cameFromSearch && snap && snap.query === query) {
         ({ people, convs, msgs, msgTotal, peerTotals, limit } = snap);
+        files = snap.files ?? [];
+        fileTotal = snap.fileTotal ?? 0;
         lastPeers = snap.peers;
         lastBounds = snap.bounds;
         loading = false;
@@ -124,6 +134,8 @@
       const showConvs = anyKind || wantedConv.length > 0;
       // Conversation types narrow which conversations messages come from.
       const showMsgs = anyKind || kinds.has("message") || wantedConv.length > 0;
+      // Files only when asked for, or alongside everything else once there is a term.
+      const showFiles = kinds.has("file") || (anyKind && f.q.trim() !== "");
       const bounds = rangeBounds(f, b.latest);
       const needle = f.q.trim().toLowerCase();
 
@@ -148,7 +160,12 @@
         ? api.messages({ search: f.q.trim(), peer_id: peers?.join(","), per_page: PAGE, offset: 0, order: "desc", ...bounds })
         : Promise.resolve(null);
 
-      const [c, m] = await Promise.all([convReq, msgReq]);
+      const filePeers = restricted ? b.chats.filter((c) => scoped.includes(c.id)).flatMap((c) => c.all_peer_ids) : null;
+      const fileReq = showFiles && !(filePeers && !filePeers.length)
+        ? archive.media({ search: f.q.trim(), peer_id: filePeers?.join(","), per_page: PAGE, ...bounds })
+        : Promise.resolve(null);
+
+      const [c, m, fl] = await Promise.all([convReq, msgReq, fileReq]);
       if (mine !== seq) return;
       people = showPeople
         ? b.users.filter(
@@ -161,6 +178,8 @@
       msgs = m?.messages ?? [];
       msgTotal = m?.total ?? 0;
       peerTotals = m?.peer_totals ?? {};
+      files = fl?.media ?? [];
+      fileTotal = fl?.total ?? 0;
       limit = STEP;
       lastPeers = peers;
       lastBounds = bounds;
@@ -172,7 +191,7 @@
   }
 
   async function more() {
-    const shown = people.length + convs.length + msgs.length;
+    const shown = people.length + convs.length + files.length + msgs.length;
     if (limit < shown) {
       limit += STEP;
       return;
@@ -242,6 +261,7 @@
   type Entry =
     | { kind: "person"; key: string; user: User }
     | { kind: "conv"; key: string; chat: Chat; children: Row[] }
+    | { kind: "file"; key: string; item: MediaItem; index: number }
     | { kind: "message"; key: string; row: Row };
 
   const resolveChat = $derived(peerIndex(base?.chats ?? []));
@@ -269,6 +289,10 @@
       if (budget-- <= 0) return out;
       group(chat);
     }
+    for (const [index, item] of files.entries()) {
+      if (budget-- <= 0) return out;
+      out.push({ kind: "file", key: `f:${mediaKey(item)}`, item, index });
+    }
     for (const row of msgs) {
       if (budget-- <= 0) return out;
       const chat = resolveChat(row.peer_id);
@@ -278,8 +302,8 @@
     return out;
   });
 
-  const total = $derived(people.length + convs.length + msgTotal);
-  const shown = $derived(people.length + convs.length + msgs.length);
+  const total = $derived(people.length + convs.length + fileTotal + msgTotal);
+  const shown = $derived(people.length + convs.length + files.length + msgs.length);
   const exhausted = $derived(limit >= shown && msgs.length >= msgTotal);
 
   function matches(chat: Chat): number {
@@ -299,7 +323,20 @@
       scroll: window.scrollY,
       peers: lastPeers,
       bounds: lastBounds,
+      files: $state.snapshot(files),
+      fileTotal,
     };
+  }
+
+  function fileSub(item: MediaItem): string {
+    const l = (item.linked_message ?? null) as { peer_name?: string; timestamp?: number } | null;
+    const parts = [
+      item.media_type === "deleted" ? "Purged" : extension(item),
+      item.size != null ? formatBytes(item.size) : "",
+      l?.peer_name ?? "Unlinked",
+      l?.timestamp ? `${utcDate(l.timestamp)} · ${utcTime(l.timestamp)}` : "",
+    ];
+    return parts.filter(Boolean).join(" · ");
   }
 
   function when(row: Row): string {
@@ -326,8 +363,8 @@
 <div class="searchbar">
   <input
     type="search"
-    aria-label="Search people, conversations or messages"
-    placeholder="Search people, conversations or messages…"
+    aria-label="Search people, conversations, messages or files"
+    placeholder="Search people, conversations, messages or files…"
     bind:value={text}
     {oninput}
   />
@@ -380,6 +417,20 @@
             {/each}
           </div>
         </div>
+      {:else if entry.kind === "file"}
+        <button type="button" class="entry" onclick={() => (viewing = entry.index)}>
+          <span class="glyph"><Icon name="media" /></span>
+          <span class="body">
+            <strong>{entry.item.filename}</strong>
+            <small>{fileSub(entry.item)}</small>
+          </span>
+          <em>File</em>
+        </button>
+        {#if entry.index === files.length - 1 && fileTotal > files.length}
+          <a class="entry more" href={hashHref("/media", { q: filters.q.trim() })}>
+            <span class="body"><small>{fileTotal - files.length} more matching files in Media</small></span>
+          </a>
+        {/if}
       {:else}
         <div class="entry plain">
           <span class="glyph message"><Icon name="message" /></span>
@@ -392,6 +443,14 @@
       {/if}
     {/each}
   </div>
+  {#if viewing !== undefined && files[viewing]}
+    <MediaViewer
+      item={files[viewing]}
+      onclose={() => (viewing = undefined)}
+      onprev={viewing > 0 ? () => (viewing = viewing! - 1) : undefined}
+      onnext={viewing < files.length - 1 ? () => (viewing = viewing! + 1) : undefined}
+    />
+  {/if}
   <p class="streamnote" role="status" bind:this={sentinel}>
     {#if !entries.length}
       No matches. Try another term or clear filters.
@@ -437,7 +496,18 @@
     color: inherit;
     text-decoration: none;
   }
-  a.entry:hover {
+  button.entry {
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+  }
+  .entry.more {
+    padding-left: 60px;
+  }
+  a.entry:hover,
+  button.entry:hover {
     background: var(--wash);
   }
   .body {

@@ -35,6 +35,8 @@ export interface Snapshot {
   scroll: number;
   peers: string[] | null;
   bounds: { since?: number; until?: number };
+  files?: Schemas["MediaItem"][];
+  fileTotal?: number;
 }
 
 export const session: { snapshot: Snapshot | null; cameFromSearch: boolean } = {
