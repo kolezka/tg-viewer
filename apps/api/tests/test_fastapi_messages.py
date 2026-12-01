@@ -54,3 +54,24 @@ def test_messages_does_not_mutate_loaded_data(fastapi_client):
     for m in raw_msgs:
         assert "_database" not in m
         assert "_account" not in m
+
+
+def test_message_pages_reuse_source_scan_until_reload(fastapi_client):
+    class CountReads(list):
+        reads = 0
+
+        def __iter__(self):
+            self.reads += 1
+            return super().__iter__()
+
+    state = fastapi_client.app.state.app_state
+    db = state.databases['account-1000000001']
+    rows = db['messages'] = CountReads(db['messages'])
+    first = fastapi_client.get('/api/messages?per_page=1').json()
+    second = fastapi_client.get('/api/messages?per_page=1&page=2').json()
+    assert first['total'] == second['total'] == 4
+    assert first['messages'] != second['messages']
+    assert fastapi_client.get('/api/messages?search=bob').json()['total'] == 2
+    assert rows.reads == 1
+    state.telegram_data = {'databases': {}}
+    assert fastapi_client.get('/api/messages').json()['total'] == 0
