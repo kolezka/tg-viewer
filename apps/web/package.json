@@ -3,24 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --hot ./serve.ts",
-    "build": "bun ./build.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "codegen": "bun ./codegen.ts",
-    "typecheck": "tsc --noEmit",
-    "css:watch": "bunx tailwindcss -i ./src/styles.css -o ./src/styles.generated.css --watch",
-    "css:build": "bunx tailwindcss -i ./src/styles.css -o ./src/styles.generated.css --minify"
-  },
-  "dependencies": {
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "@tanstack/react-query": "^5.59.0"
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@tsconfig/svelte": "^5.0.9",
     "@types/bun": "^1.4.5",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
     "openapi-typescript": "^7.4.1",
-    "tailwindcss": "^3.4.14",
-    "typescript": "^5.6.3"
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "^5.6.3",
+    "vite": "^8.4.0"
   }
 }

@@ -67,7 +67,7 @@ webui:  ## Start web UI (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
 	$(TG) webui '$(DATA)' $(TG_OPTS)
 
-dev:  ## FastAPI + Bun HMR dev stack (DATA=./tg_.../parsed_data required)
+dev:  ## FastAPI + Vite HMR dev stack (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
 	$(TG) dev '$(DATA)' $(TG_OPTS)
 
@@ -123,7 +123,7 @@ launchd-status:  ## Show state of both launchd agents
 test:  ## Run backend pytest suite
 	pytest
 
-typecheck:  ## Frontend TypeScript check
+typecheck:  ## Frontend type check (svelte-check)
 	cd apps/web && bun run typecheck
 
 codegen:  ## Regenerate TypeScript types from committed openapi.json

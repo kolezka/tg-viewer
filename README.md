@@ -46,7 +46,7 @@ A rare or absent substring can require scanning the whole selected conversation 
 The pipeline has two stages:
 
 1. **Extract** (`apps/tool/`) — copy Telegram's data, decrypt the SQLCipher databases, parse the Postbox binary format into JSON.
-2. **View** (`apps/api/` + `apps/web/`) — a FastAPI backend serves the parsed JSON; a React + Bun frontend renders it in the browser.
+2. **View** (`apps/api/` + `apps/web/`) — a FastAPI backend serves the parsed JSON; a Svelte frontend (built with Vite and Bun) renders it in the browser.
 
 ```mermaid
 flowchart LR
@@ -109,7 +109,7 @@ source .venv/bin/activate
 
 `./tg-viewer setup` handles everything: a project-local `.venv/` for the
 Python backend (`apps/api`) and extraction tool (`apps/tool`), plus
-`bun install && bun run build` for the React frontend (`apps/web`).
+`bun install && bun run build` for the Svelte frontend (`apps/web`).
 On a fresh clone you only need Python 3.11+, Bun, and a working Telegram
 install — `setup` does the rest.
 
@@ -128,7 +128,7 @@ install — `setup` does the rest.
 ## Web UI
 
 Served at `http://127.0.0.1:5000`. The FastAPI app at `apps/api/` mounts the
-React bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
+Svelte bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
 `/api/*`.
 
 | Tab | What it shows |
@@ -162,7 +162,7 @@ Contributions welcome — see [docs/architecture.md](docs/architecture.md) for t
 - macOS with Telegram installed
 - Python 3.7+
 - Dependencies: `sqlcipher3`, `cryptography`, `fastapi`, `uvicorn`, `pydantic`
-- Bun (for the React frontend) — install from [bun.sh](https://bun.sh)
+- Bun (for the Svelte frontend) — install from [bun.sh](https://bun.sh)
 
 ## Documentation
 

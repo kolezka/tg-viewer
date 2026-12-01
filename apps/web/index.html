@@ -3,12 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230088cc'/%3E%3Ctext x='16' y='22' font-family='system-ui' font-size='18' font-weight='bold' text-anchor='middle' fill='white'%3ETG%3C/text%3E%3C/svg%3E" />
-    <title>Telegram Data Viewer</title>
-    <link rel="stylesheet" href="./src/styles.generated.css" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232659ca'/%3E%3Ctext x='16' y='22' font-family='system-ui' font-size='18' font-weight='bold' text-anchor='middle' fill='white'%3ETG%3C/text%3E%3C/svg%3E" />
+    <title>tg-viewer</title>
+    <script>
+      // Apply stored preferences before first paint to avoid a theme flash.
+      try {
+        var p = JSON.parse(localStorage.getItem("tg-viewer:prefs") || "{}");
+        if (p.theme === "dark" || (p.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
+        if (p.compactSidebar) document.documentElement.classList.add("rail");
+      } catch (e) {}
+    </script>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="./src/main.tsx"></script>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

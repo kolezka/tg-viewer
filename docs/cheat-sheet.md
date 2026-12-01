@@ -443,4 +443,4 @@ Useful flags:
 - `--host` / `--port` — webui binding (default `127.0.0.1:5000`)
 - `apps/tool/tg-backup.sh --batch` — non-interactive mode for scripted runs
 
-API: FastAPI mounted at `/api/*`, React bundle from `apps/web/dist/`, OpenAPI schema at `/openapi.json`. See [`docs/api.md`](api.md).
+API: FastAPI mounted at `/api/*`, Svelte bundle from `apps/web/dist/`, OpenAPI schema at `/openapi.json`. See [`docs/api.md`](api.md).

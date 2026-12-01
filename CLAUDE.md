@@ -31,7 +31,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 
 **Continuous capture.** `tg_daemon.py` runs backup, decrypt and parse every 5 minutes with `rsync --link-dest` so a snapshot costs only delta bytes, and prunes by a tiered retention policy. `tg_watcher.py` listens to FSEvents and copies new media into a content-addressed vault (`objects/<sha256>` + `index.jsonl`) to catch upload-then-purge files the daemon would miss. `launchd_install.py` wraps both in code-signed `.app` bundles so TCC remembers consent across restarts.
 
-**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is React + Bun with TanStack Query and Tailwind; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
+**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is Svelte 5 + TypeScript built with Vite (Bun as package manager and runner), plain CSS with design tokens, and hash routing; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
 
 
 ## Commands
@@ -44,7 +44,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 ./tg-viewer decrypt ./data/tg_*/
 ./tg-viewer parse ./data/tg_*/
 ./tg-viewer webui ./data/tg_*/parsed_data        # builds apps/web/dist/ if missing
-./tg-viewer dev ./data/tg_*/parsed_data          # FastAPI :5000 + Bun HMR :5173 proxying /api, /docs, /openapi.json
+./tg-viewer dev ./data/tg_*/parsed_data          # FastAPI :5000 + Vite HMR :5173 proxying /api, /docs, /openapi.json
 
 ./tg-viewer ghosts [OLD NEW]                     # diff two parsed_data snapshots (defaults: two newest)
 ./tg-viewer daemon [DEST] [SECONDS]              # foreground capture loop, default ./tg_continuous every 300 s
@@ -63,7 +63,7 @@ Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id
 pytest                                            # backend suite, testpaths = apps/api/tests
 pytest apps/api/tests/test_fastapi_media.py       # one file
 pytest apps/api/tests/test_ghost_detector.py -k diff   # one test by name
-cd apps/web && bun run typecheck                  # tsc --noEmit
+cd apps/web && bun run typecheck                  # svelte-check
 cd apps/web && bun run codegen                    # regenerate src/api/types.ts from committed openapi.json
 cd apps/web && bun run build                      # production bundle -> apps/web/dist/
 ```

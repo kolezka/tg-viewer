@@ -92,7 +92,7 @@ COMMANDS:
     decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
-    dev DIR             Start dev stack (FastAPI on 5000 + Bun on 5173 with proxy)
+    dev DIR             Start dev stack (FastAPI on 5000 + Vite on 5173 with proxy)
     full [DIR]          Run complete workflow: backup → decrypt → parse → webui
     ghosts [OLD NEW]    Diff two parsed_data snapshots; surface deleted messages.
                         Without args: auto-picks the two newest parsed_data dirs.
@@ -319,7 +319,7 @@ run_webui() {
         die "Data directory not found: $data_dir"
     fi
 
-    # Build the React frontend if it hasn't been built yet
+    # Build the Svelte frontend if it hasn't been built yet
     if [[ ! -d "$SCRIPT_DIR/apps/web/dist" ]]; then
         log "Building frontend (apps/web/dist/ not found)..."
         if ! command -v bun >/dev/null 2>&1; then
@@ -349,7 +349,7 @@ run_webui() {
 run_dev() {
     local data_dir="$1"
 
-    title "Dev stack: FastAPI (5000) + Bun (5173)"
+    title "Dev stack: FastAPI (5000) + Vite (5173)"
 
     [[ -d "$data_dir" ]] || die "Data directory not found: $data_dir"
     [[ -d "$SCRIPT_DIR/apps/web" ]] || die "apps/web/ workspace not found at $SCRIPT_DIR/apps/web"
@@ -367,7 +367,7 @@ run_dev() {
     abs_data_dir="$(cd "$data_dir" && pwd)"
 
     log "FastAPI:  http://127.0.0.1:5000"
-    log "Bun dev:  http://127.0.0.1:5173 (proxies API to FastAPI)"
+    log "Vite dev: http://127.0.0.1:5173 (proxies API to FastAPI)"
     log "Press Ctrl+C to stop both"
 
     local account_arg=()
@@ -382,13 +382,9 @@ run_dev() {
     (cd "$SCRIPT_DIR/apps" && python3 -m api "$abs_data_dir" --port 5000 "${account_arg[@]+"${account_arg[@]}"}") &
     local api_pid=$!
 
-    # Start Tailwind watcher in background
-    (cd "$SCRIPT_DIR/apps/web" && bun run css:watch) &
-    local css_pid=$!
-
-    # Foreground: Bun dev server (Ctrl+C kills group). EXIT covers normal/set -e
-    # exit too, so the background api + css watchers don't get orphaned.
-    trap "kill $api_pid $css_pid 2>/dev/null" INT TERM EXIT
+    # Foreground: Vite dev server via Bun (Ctrl+C kills group). EXIT covers
+    # normal/set -e exit too, so the background API doesn't get orphaned.
+    trap "kill $api_pid 2>/dev/null" INT TERM EXIT
     (cd "$SCRIPT_DIR/apps/web" && bun run dev)
 }
 
