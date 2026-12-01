@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-import api.pipeline  # noqa: F401 - must load before api.capture (circular import)
 from api import capture
 from api.capture import CaptureSupervisor, _PopenHandle
 from api.tests._procs import SLEEPER, kill_all, wait_gone

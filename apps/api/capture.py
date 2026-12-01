@@ -21,19 +21,9 @@ from typing import Callable, Protocol
 
 from pydantic import BaseModel
 
-from api.pipeline import APPS_DIR, redact_reason
 
-WATCHER_LAUNCHD_LABEL = "com.tg-viewer.watcher"  # matches tool.launchd_install.WATCHER_LABEL
-VAULT_ENV = "TG_VIEWER_VAULT"
-# Test-only: selects an in-process fake launcher so browser checks never start
-# the real watcher. Values: "ok", "fail", "launchd". Never set it for real use.
-FAKE_LAUNCHER_ENV = "TG_VIEWER_TEST_FAKE_CAPTURE"
-# Contract with tool.tg_watcher: the watcher holds an flock on this file in the
-# vault for its whole life and exits with this status when it is already held.
-WATCHER_LOCK_NAME = ".tg_watcher.lock"
-WATCHER_LOCKED_EXIT = 75
-
-
+# Defined before the api.pipeline import below: pipeline imports CaptureStatus
+# at its end, so importing this module first must already find these names.
 class CaptureState(str, Enum):
     STOPPED = "stopped"
     STARTING = "starting"
@@ -48,6 +38,19 @@ class CaptureStatus(BaseModel):
     started_at: datetime | None = None
     last_event_at: datetime | None = None
     failure_reason: str | None = None
+
+
+from api.pipeline import APPS_DIR, redact_reason  # noqa: E402 - see the comment above
+
+WATCHER_LAUNCHD_LABEL = "com.tg-viewer.watcher"  # matches tool.launchd_install.WATCHER_LABEL
+VAULT_ENV = "TG_VIEWER_VAULT"
+# Test-only: selects an in-process fake launcher so browser checks never start
+# the real watcher. Values: "ok", "fail", "launchd", "elsewhere". Never set it for real use.
+FAKE_LAUNCHER_ENV = "TG_VIEWER_TEST_FAKE_CAPTURE"
+# Contract with tool.tg_watcher: the watcher holds an flock on this file in the
+# vault for its whole life and exits with this status when it is already held.
+WATCHER_LOCK_NAME = ".tg_watcher.lock"
+WATCHER_LOCKED_EXIT = 75
 
 
 class CaptureHandle(Protocol):
