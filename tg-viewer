@@ -524,7 +524,7 @@ run_ghosts() {
     (cd "$SCRIPT_DIR/apps" && OLD_PARSED="$old_parsed" NEW_PARSED="$new_parsed" OUT="$out" python3 -c "
 import json, os, sys
 sys.path.insert(0, '.')
-from tool import ghost_detector
+from tg_core import ghost_detector
 from pathlib import Path
 result = ghost_detector.compare_snapshots(Path(os.environ['OLD_PARSED']), Path(os.environ['NEW_PARSED']))
 with open(os.environ['OUT'], 'w') as f:

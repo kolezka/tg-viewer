@@ -26,10 +26,10 @@ from . import log_parser, redact
 from .postbox.export import (  # noqa: F401
     export_account,
 )
-from .postbox.fts import (  # noqa: F401
+from tg_core.postbox.fts import (  # noqa: F401
     parse_messages_from_fts,
 )
-from .postbox.media import (  # noqa: F401
+from tg_core.postbox.media import (  # noqa: F401
     MIME_SIGNATURES,
     build_media_catalog,
     build_media_index,
@@ -38,7 +38,7 @@ from .postbox.media import (  # noqa: F401
     extract_media_refs,
     resolve_media_files,
 )
-from .postbox.messages import (  # noqa: F401
+from tg_core.postbox.messages import (  # noqa: F401
     _MESSAGE_OPTIONAL_FIELDS,
     _METADATA_SUBSTRINGS,
     MESSAGE_FLAG_INCOMING,
@@ -50,7 +50,7 @@ from .postbox.messages import (  # noqa: F401
     parse_message_key,
     parse_messages_from_t7,
 )
-from .postbox.peers import (  # noqa: F401
+from tg_core.postbox.peers import (  # noqa: F401
     parse_peer_from_t2,
 )
 from .snapshot_copy import database_copy

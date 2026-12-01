@@ -8,7 +8,7 @@ from tool.postbox_parser import (
     parse_message_key,
     parse_peer_from_t2,
 )
-from tool.storage_db_parser import decode_t15_value
+from tg_core.storage_db_parser import decode_t15_value
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'postbox-synthetic'

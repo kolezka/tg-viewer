@@ -1,9 +1,9 @@
-"""Unit tests for tool/forensics.py — filename → file_id + the 3-way join."""
+"""Unit tests for tg_core/forensics.py — filename → file_id + the 3-way join."""
 from __future__ import annotations
 
 import pytest
 
-from tool.forensics import build_forensic_index, extract_file_id_from_filename
+from tg_core.forensics import build_forensic_index, extract_file_id_from_filename
 
 
 @pytest.mark.parametrize("name, expected", [
