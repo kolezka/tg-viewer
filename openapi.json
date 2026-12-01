@@ -2408,6 +2408,9 @@
           },
           "415": {
             "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
           }
         },
         "summary": "Start Pipeline Run",

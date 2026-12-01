@@ -1368,6 +1368,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     pipeline_status_api_pipeline_status_get: {

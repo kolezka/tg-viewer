@@ -173,6 +173,8 @@ def create_app(
         try:
             yield
         finally:
+            # Stop children before the process exits so none is orphaned.
+            app.state.pipeline_runner.shutdown()
             app.state.capture_supervisor.stop()
 
     app = FastAPI(

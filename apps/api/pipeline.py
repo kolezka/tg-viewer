@@ -8,7 +8,9 @@ paths, ids, message content or keys.
 """
 from __future__ import annotations
 
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -96,6 +98,35 @@ class RunInProgressError(Exception):
     pass
 
 
+class RunnerShutDownError(RuntimeError):
+    """start() after shutdown(): the server is stopping."""
+
+
+def stop_process_group(proc: subprocess.Popen, timeout: float) -> None:
+    """SIGTERM the child's process group, wait, then SIGKILL it.
+
+    The child must have been started with start_new_session=True so its pid is
+    also its group id; the group covers grandchildren (rsync, sqlcipher...).
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return  # leader and every group member already gone
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        pass
+    # Grandchildren can outlive a leader that exited on SIGTERM; kill what is left.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 @dataclass
 class RunContext:
     """Mutable per-run paths. Never exposed through the API."""
@@ -108,7 +139,11 @@ class RunContext:
 
 class StageExecutor(Protocol):
     def run(self, stage: StageName, context: RunContext) -> None:
-        """Run one subprocess stage; raise StageFailed on failure."""
+        """Run one subprocess stage; raise StageFailed on failure.
+
+        An executor may also define cancel(): stop the running stage and make
+        later run() calls fail. PipelineRunner.shutdown() calls it if present.
+        """
 
 
 _PATH_TOKEN = re.compile(r"\S*[/\\]\S*")
@@ -141,12 +176,34 @@ def find_inner_backup_dir(dest: Path) -> Path:
 
 
 class SubprocessStageExecutor:
-    """Runs the real tg-backup.sh, decrypt and parse commands."""
+    """Runs the real tg-backup.sh, decrypt and parse commands.
 
-    def __init__(self, apps_dir: Path = APPS_DIR, python: str = sys.executable, timeout: float | None = None):
+    Each command runs in its own session (process group) so cancel() and a
+    timeout stop the command and everything it spawned.
+    """
+
+    def __init__(
+        self,
+        apps_dir: Path = APPS_DIR,
+        python: str = sys.executable,
+        timeout: float | None = None,
+        terminate_timeout: float = 5.0,
+    ):
         self.apps_dir = apps_dir
         self.python = python
         self.timeout = timeout
+        self.terminate_timeout = terminate_timeout
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        """Stop the running command, if any, and refuse to start new ones."""
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+        if proc is not None:
+            stop_process_group(proc, self.terminate_timeout)
 
     def run(self, stage: StageName, context: RunContext) -> None:
         if stage is StageName.BACKUP:
@@ -174,16 +231,27 @@ class SubprocessStageExecutor:
 
     def _call(self, stage: StageName, cmd: list[str]) -> None:
         label = STAGE_LABELS[stage]
+        with self._lock:
+            if self._cancelled:
+                raise StageFailed(f"{label} cancelled") from None
+            try:
+                # Output goes to the server console like the CLI; stdin is closed so
+                # an unexpected prompt fails fast instead of hanging the run.
+                proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL, start_new_session=True)
+            except OSError as exc:
+                raise StageFailed(f"{label} command could not be started ({type(exc).__name__})") from None
+            self._proc = proc
         try:
-            # Output goes to the server console like the CLI; stdin is closed so
-            # an unexpected prompt fails fast instead of hanging the run.
-            result = subprocess.run(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL, timeout=self.timeout, check=False)
-        except subprocess.TimeoutExpired:
-            raise StageFailed(f"{label} command timed out") from None
-        except OSError as exc:
-            raise StageFailed(f"{label} command could not be started ({type(exc).__name__})") from None
-        if result.returncode != 0:
-            raise StageFailed(f"{label} command exited with status {result.returncode}")
+            try:
+                returncode = proc.wait(self.timeout)
+            except subprocess.TimeoutExpired:
+                stop_process_group(proc, self.terminate_timeout)
+                raise StageFailed(f"{label} command timed out") from None
+        finally:
+            with self._lock:
+                self._proc = None
+        if returncode != 0:
+            raise StageFailed(f"{label} command exited with status {returncode}")
 
 
 def _archive_has_content(state: AppState) -> bool:
@@ -216,9 +284,12 @@ class PipelineRunner:
         self._runs: deque[PipelineRun] = deque(maxlen=history_limit)
         self._active: PipelineRun | None = None
         self._thread: threading.Thread | None = None
+        self._shutting_down = False
 
     def start(self) -> PipelineRun:
         with self._lock:
+            if self._shutting_down:
+                raise RunnerShutDownError("The server is shutting down")
             if self._active is not None:
                 raise RunInProgressError("A pipeline run is already in progress")
             run = PipelineRun(
@@ -254,6 +325,17 @@ class PipelineRunner:
         thread.join(timeout)
         return not thread.is_alive()
 
+    def shutdown(self, timeout: float = 15.0) -> bool:
+        """Cancel the active run (terminate, wait, kill its process group) and
+        refuse new runs. The run ends failed with a cancellation reason.
+        True when the run thread has exited."""
+        with self._lock:
+            self._shutting_down = True
+        cancel = getattr(self.executor, "cancel", None)
+        if cancel is not None:
+            cancel()
+        return self.wait(timeout)
+
     def _set(self, run: PipelineRun, index: int, **changes) -> None:
         with self._lock:
             stage = run.stages[index]
@@ -280,6 +362,8 @@ class PipelineRunner:
                 except Exception as exc:  # noqa: BLE001 - recorded as a redacted stage failure
                     reason = f"Unexpected error in {STAGE_LABELS[stage]} stage ({type(exc).__name__})"
                     failed = True
+                if failed and self._shutting_down:
+                    reason = f"{STAGE_LABELS[stage]} cancelled because the server is shutting down"
                 if failed:
                     self._set(run, index, state=StageState.FAILED, finished_at=_now(), failure_reason=redact_reason(reason))
                 else:
