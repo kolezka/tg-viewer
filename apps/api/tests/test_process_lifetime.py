@@ -158,3 +158,99 @@ def test_app_shutdown_stops_pipeline_child(fake_apps, tmp_path, reaper, monkeypa
     run = app.state.pipeline_runner.current()
     assert run.state.value == "failed"
     assert run.stages[1].failure_reason == "Decrypt cancelled because the server is shutting down"
+
+
+# ── capture: _PopenHandle and SubprocessCaptureLauncher ─────────────────────
+
+
+def test_popen_handle_stop_ends_real_child(reaper):
+    proc = subprocess.Popen(SLEEPER, stdin=subprocess.DEVNULL)
+    reaper.append(proc.pid)
+    handle = _PopenHandle(proc)
+    assert handle.poll() is None
+    handle.stop(5.0)
+    assert proc.poll() is not None
+    assert _wait_gone([proc.pid]) == []
+
+
+def test_popen_handle_kills_child_that_ignores_sigterm(reaper):
+    stubborn = [
+        sys.executable,
+        "-c",
+        "import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)",
+    ]
+    proc = subprocess.Popen(stubborn, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    reaper.append(proc.pid)
+    assert proc.stdout.readline().strip() == "ready"
+    _PopenHandle(proc).stop(0.5)
+    assert proc.poll() == -signal.SIGKILL
+
+
+class _SleeperLauncher(SubprocessCaptureLauncher):
+    """Real launcher code path with the watcher command swapped for a sleeper."""
+
+    def watcher_command(self) -> list[str]:
+        return list(SLEEPER)
+
+    def launchd_running(self) -> bool:
+        return False
+
+
+def _real_launcher(tmp_path) -> _SleeperLauncher:
+    # Safety: without the injection seam start() would build the real watcher command.
+    assert "watcher_command" in vars(SubprocessCaptureLauncher), "launcher has no command seam; refusing to start"
+    return _SleeperLauncher(tmp_path / "vault")
+
+
+def test_supervisor_stop_ends_real_capture_process(tmp_path, reaper):
+    launcher = _real_launcher(tmp_path)
+    sup = CaptureSupervisor(launcher, startup_grace=0.2, poll_interval=0.02, stop_timeout=5.0)
+    sup.start()
+    assert sup.wait_settled().state is CaptureState.RUNNING
+    pid = sup._handle.proc.pid
+    reaper.append(pid)
+    assert sup.stop().state is CaptureState.STOPPED
+    assert _wait_gone([pid]) == []
+
+
+def test_app_shutdown_ends_real_capture_process(tmp_path, reaper, monkeypatch):
+    monkeypatch.delenv("TG_VIEWER_WEB_DIST", raising=False)
+    app = create_app(
+        None,
+        webui_first=True,
+        backup_root=tmp_path / "runs",
+        settings_path=tmp_path / "cfg" / "settings.json",
+        capture_launcher=_real_launcher(tmp_path),
+    )
+    app.state.capture_supervisor.startup_grace = 0.2
+    app.state.capture_supervisor.poll_interval = 0.02
+    with TestClient(app) as client:
+        put = client.put("/api/settings/collection", headers=JSON, json={"local_change_capture": True, "telegram_account_sync": False})
+        assert put.status_code == 200
+        assert app.state.capture_supervisor.wait_settled().state is CaptureState.RUNNING
+        pid = app.state.capture_supervisor._handle.proc.pid
+        reaper.append(pid)
+    assert _wait_gone([pid]) == []
+
+
+def test_real_capture_process_exit_is_reported(tmp_path, reaper):
+    class _Exiting(_SleeperLauncher):
+        def watcher_command(self):
+            return [sys.executable, "-c", "import sys, time; time.sleep(0.3); sys.exit(4)"]
+
+    _real_launcher(tmp_path)  # same safety guard
+    sup = CaptureSupervisor(_Exiting(tmp_path / "vault"), startup_grace=0.05, poll_interval=0.02)
+    sup.start()
+    reaper.append(sup._handle.proc.pid)
+    deadline = time.monotonic() + 10
+    while sup.status().state is not CaptureState.FAILED and time.monotonic() < deadline:
+        time.sleep(0.02)
+    status = sup.status()
+    assert status.state is CaptureState.FAILED
+    assert status.failure_reason == "Capture process exited unexpectedly (status 4)"
+
+
+def test_default_watcher_command_is_the_real_watcher(tmp_path):
+    # Built only, never started: the seam must not change what production runs.
+    cmd = SubprocessCaptureLauncher(tmp_path / "vault", python="/py").watcher_command()
+    assert cmd == ["/py", "-m", "tool.tg_watcher", "--vault", str((tmp_path / "vault").resolve())]

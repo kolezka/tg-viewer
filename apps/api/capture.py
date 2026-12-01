@@ -147,11 +147,14 @@ class SubprocessCaptureLauncher:
     def lock_held_elsewhere(self) -> bool:
         return vault_lock_held(self.vault_dir)
 
+    def watcher_command(self) -> list[str]:
+        """Command for the capture process; tests override it with a harmless child."""
+        return [self.python, "-m", "tool.tg_watcher", "--vault", str(self.vault_dir.resolve())]
+
     def start(self) -> CaptureHandle:
         if not (self.apps_dir / "tool" / "tg_watcher.py").is_file():
             raise RuntimeError("Watcher is not available in this installation")
-        cmd = [self.python, "-m", "tool.tg_watcher", "--vault", str(self.vault_dir.resolve())]
-        proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL)
+        proc = subprocess.Popen(self.watcher_command(), cwd=self.apps_dir, stdin=subprocess.DEVNULL)
         return _PopenHandle(proc)
 
     def last_event_at(self) -> datetime | None:
