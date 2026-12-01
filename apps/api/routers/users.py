@@ -19,7 +19,9 @@ def list_users(
         "", description="Matches display name, @username, phone or a recorded membership name"
     ),
     conversation: str = Query(
-        "", description="Only people recorded in this conversation id (from /api/chats)"
+        "",
+        pattern=r"^(-?\d+(,-?\d+)*)?$",
+        description="Only people recorded in any of these comma-separated conversation ids (from /api/chats)",
     ),
     page: int = Query(1, ge=1),
     per_page: int = Query(100, ge=1, le=1000),

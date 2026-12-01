@@ -58,3 +58,17 @@ def test_search_matches_membership_kind(ui_client):
 
 def test_profile_missing_user_is_404(ui_client):
     assert ui_client.get("/api/users/999999").status_code == 404
+
+
+def test_filter_by_several_conversations(ui_client):
+    data = ui_client.get("/api/users", params={"conversation": f"101,{SECRET_CHAT}"}).json()
+    assert _names(data) == ["Ada Fernsby", "Eun Park"]
+
+
+def test_empty_conversation_filter_is_the_default(ui_client):
+    assert ui_client.get("/api/users", params={"conversation": ""}).json() == ui_client.get("/api/users").json()
+
+
+def test_invalid_conversation_filter_is_rejected(ui_client):
+    for bad in ("abc", "101,", "101;102", ",101"):
+        assert ui_client.get("/api/users", params={"conversation": bad}).status_code == 422

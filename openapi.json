@@ -2101,6 +2101,55 @@
             }
           },
           {
+            "description": "Comma-separated conversation peer ids; matches the linked message's peer",
+            "in": "query",
+            "name": "peer_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated conversation peer ids; matches the linked message's peer",
+              "pattern": "^(-?\\d+(,-?\\d+)*)?$",
+              "title": "Peer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files.",
+              "title": "Until"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
@@ -2627,13 +2676,14 @@
             }
           },
           {
-            "description": "Only people recorded in this conversation id (from /api/chats)",
+            "description": "Only people recorded in any of these comma-separated conversation ids (from /api/chats)",
             "in": "query",
             "name": "conversation",
             "required": false,
             "schema": {
               "default": "",
-              "description": "Only people recorded in this conversation id (from /api/chats)",
+              "description": "Only people recorded in any of these comma-separated conversation ids (from /api/chats)",
+              "pattern": "^(-?\\d+(,-?\\d+)*)?$",
               "title": "Conversation",
               "type": "string"
             }

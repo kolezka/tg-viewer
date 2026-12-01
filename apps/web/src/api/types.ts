@@ -1210,6 +1210,12 @@ export interface operations {
                 search?: string;
                 type?: string;
                 account?: string;
+                /** @description Comma-separated conversation peer ids; matches the linked message's peer */
+                peer_id?: string;
+                /** @description Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files. */
+                since?: number | null;
+                /** @description Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files. */
+                until?: number | null;
                 page?: number;
                 per_page?: number;
             };
@@ -1517,7 +1523,7 @@ export interface operations {
             query?: {
                 /** @description Matches display name, @username, phone or a recorded membership name */
                 search?: string;
-                /** @description Only people recorded in this conversation id (from /api/chats) */
+                /** @description Only people recorded in any of these comma-separated conversation ids (from /api/chats) */
                 conversation?: string;
                 page?: number;
                 per_page?: number;
