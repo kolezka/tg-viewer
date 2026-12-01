@@ -23,7 +23,7 @@ For combined hosting, `./tg-viewer webui DIR` from the repo root builds the fron
 - `src/pages/`: one component per route.
 - `src/lib/pipeline.svelte.ts`: pipeline store. Polls `GET /api/pipeline/status` every 1.5 s while a run is active and every 15 s otherwise; feeds the header Pipeline button, `src/components/PipelinePanel.svelte` on the Dashboard and the Settings run button. `POST /api/pipeline/runs` answering 409 becomes a message, not an error page.
 - `src/components/ArchiveNotLoaded.svelte`: shown on every page except Dashboard and Settings while the archive is not loaded. `src/api/client.ts` and `src/api/archive.ts` report any 503 `archive_not_loaded` to the store through `onArchiveNotLoaded`.
-- Settings reads and writes `GET/PUT /api/settings/collection`. Each switch sends the full object so the two flags stay independent; saving starts nothing.
+- Settings reads and writes `GET/PUT /api/settings/collection`. Each switch sends the full object so the two flags stay independent. Turning Local change capture on starts the file watcher on the server and off stops it; Telegram account sync is labelled "Not available yet" and only persists. `src/components/CaptureStatus.svelte` shows the `capture` field of `/api/pipeline/status` (Stopped, Starting, Running, Failed with a redacted reason, Managed by launchd) on the Dashboard panel and in Settings.
 - `src/api/client.ts`: typed fetch wrapper over the generated `src/api/types.ts`.
 
 ## WebUI-first without real data
@@ -36,6 +36,12 @@ cd apps && TG_VIEWER_SETTINGS=/tmp/tgv-settings.json TG_VIEWER_WEB_DIST=$PWD/web
 ```
 
 Running, done, failed and skipped stage states need a stubbed `/api/pipeline/status` (mocked fetch or a stub server); there is no env-gated fake executor.
+
+Flipping Local change capture in that setup would start the real `tool.tg_watcher`. For UI checks, add the test-only `TG_VIEWER_TEST_FAKE_CAPTURE` variable: `ok` reports a running watcher, `fail` reports a start failure, `launchd` reports "Managed by launchd". It starts no process and never reads Telegram data. Do not set it for real use:
+
+```sh
+cd apps && TG_VIEWER_TEST_FAKE_CAPTURE=ok TG_VIEWER_SETTINGS=/tmp/tgv-settings.json TG_VIEWER_WEB_DIST=$PWD/web/dist uv run python -m api /tmp/tgv-empty --webui-first --port 5180
+```
 
 ## Separate static host and API
 

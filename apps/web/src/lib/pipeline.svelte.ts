@@ -2,14 +2,16 @@ import { api, ApiError, onArchiveNotLoaded, type Schemas } from "../api/client";
 
 export type PipelineRun = Schemas["PipelineRun"];
 export type StageStatus = Schemas["StageStatus"];
+export type CaptureStatus = Schemas["CaptureStatus"];
 
 const RUNNING_POLL_MS = 1500;
 const IDLE_POLL_MS = 15000;
 
-// Single source of pipeline state for the header button, the Dashboard panel,
+// Single source of pipeline and capture state for the header button, the Dashboard panel,
 // Settings and the "Archive not loaded" gate. Polls fast while a run is active.
 class PipelineStore {
   run = $state<PipelineRun | null>(null);
+  capture = $state<CaptureStatus | null>(null);
   // null until the first status answer, so pages are not gated on a guess.
   archiveLoaded = $state<boolean | null>(null);
   error = $state<string | undefined>(undefined);
@@ -54,13 +56,14 @@ class PipelineStore {
     try {
       const status = await api.pipelineStatus();
       this.run = status.run;
+      this.capture = status.capture;
       this.archiveLoaded = status.archive_loaded;
       this.error = undefined;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }
     this.#syncTicker();
-    this.#timer = setTimeout(() => void this.refresh(), this.running ? RUNNING_POLL_MS : IDLE_POLL_MS);
+    this.#timer = setTimeout(() => void this.refresh(), this.running || this.capture?.state === "starting" ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }
 
   // Resolves to a message for the UI; a 409 means another run is active.
@@ -99,6 +102,14 @@ export function stageDuration(stage: StageStatus, now: number): string {
   if (seconds < 60) return `${seconds} s`;
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
+
+export const captureStateLabel: Record<CaptureStatus["state"], string> = {
+  stopped: "Stopped",
+  starting: "Starting",
+  running: "Running",
+  failed: "Failed",
+  managed_by_launchd: "Managed by launchd",
+};
 
 export function clockTime(iso: string | null | undefined): string {
   if (!iso) return "";

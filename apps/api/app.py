@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 
 from api.loader import load_telegram_data
 from api.pipeline import PipelineRunner, StageExecutor, SubprocessStageExecutor
-from api.settings import SettingsStore, default_settings_path
+from api.capture import CaptureLauncher, CaptureSupervisor, default_vault_dir, launcher_from_env
+from api.settings import SettingsError, SettingsStore, default_settings_path
 from api.state import AppState
 
 
@@ -35,6 +36,8 @@ def create_app(
     backup_root: str | Path | None = None,
     stage_executor: StageExecutor | None = None,
     settings_path: str | Path | None = None,
+    capture_launcher: CaptureLauncher | None = None,
+    restore_capture: bool = False,
 ) -> FastAPI:
     """Build the FastAPI app, loading data_dir into app.state at startup.
 
@@ -46,7 +49,22 @@ def create_app(
     `webui_first` starts without an archive when data_dir is None, missing or
     empty; data endpoints answer 503 until a pipeline run loads one. Without
     it, startup behaves exactly as before.
+
+    `restore_capture` (the CLI sets it) starts local change capture at boot
+    when the persisted `local_change_capture` flag is true. Off by default so
+    importing the app, exporting OpenAPI or a test client never starts it.
     """
+
+    def _restore_capture(app: FastAPI) -> None:
+        if not restore_capture:
+            return
+        try:
+            enabled = app.state.settings_store.load().local_change_capture
+        except SettingsError as exc:
+            app.state.capture_supervisor.mark_failed(f"Settings could not be read at startup: {exc}")
+            return
+        if enabled:
+            app.state.capture_supervisor.start()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -56,7 +74,11 @@ def create_app(
             app.state.app_state = load_telegram_data(data_dir, account=account)
         else:
             app.state.app_state = getattr(app.state, "app_state", AppState())
-        yield
+        _restore_capture(app)
+        try:
+            yield
+        finally:
+            app.state.capture_supervisor.stop()
 
     app = FastAPI(
         title="tg-viewer",
@@ -103,6 +125,7 @@ def create_app(
         account=account,
     )
     app.state.settings_store = SettingsStore(Path(settings_path) if settings_path else default_settings_path())
+    app.state.capture_supervisor = CaptureSupervisor(capture_launcher or launcher_from_env(default_vault_dir()))
 
     web_dist = os.environ.get("TG_VIEWER_WEB_DIST")
     if web_dist:

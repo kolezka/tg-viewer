@@ -57,6 +57,7 @@ def main() -> None:
         account=args.account,
         webui_first=args.webui_first,
         backup_root=args.backup_root,
+        restore_capture=True,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

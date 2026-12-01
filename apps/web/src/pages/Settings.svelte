@@ -2,16 +2,22 @@
   import { prefs, type Theme } from "../lib/prefs.svelte";
   import { api, type Schemas } from "../api/client";
   import { pipeline } from "../lib/pipeline.svelte";
+  import CaptureStatus from "../components/CaptureStatus.svelte";
 
   type Collection = Schemas["CollectionSettings"];
   type Key = keyof Collection;
 
-  const switches: { key: Key; label: string; help: string }[] = [
-    { key: "local_change_capture", label: "Local change capture", help: "Watch local file changes on this Mac." },
+  const switches: { key: Key; label: string; help: string; unavailable?: string }[] = [
+    {
+      key: "local_change_capture",
+      label: "Local change capture",
+      help: "Watch local file changes on this Mac. Turning it on starts the file watcher; turning it off stops it.",
+    },
     {
       key: "telegram_account_sync",
       label: "Telegram account sync",
       help: "Separate opt-in for your own authorized account.",
+      unavailable: "Not available yet: this build has no Telegram network client. The choice is saved and does nothing.",
     },
   ];
 
@@ -38,7 +44,14 @@
     try {
       collection = await api.saveCollectionSettings(next);
       const label = switches.find((s) => s.key === key)?.label ?? key;
-      saveMessage = { ok: true, text: `${label} saved as ${value ? "on" : "off"}. Saving starts nothing.` };
+      saveMessage = {
+        ok: true,
+        text:
+          key === "local_change_capture"
+            ? `${label} turned ${value ? "on: the file watcher is starting" : "off: the file watcher was stopped"}.`
+            : `${label} saved as ${value ? "on" : "off"}. Not available yet, so nothing starts.`,
+      };
+      void pipeline.refresh();
     } catch (err) {
       collection = previous;
       saveMessage = { ok: false, text: `Could not save: ${err instanceof Error ? err.message : String(err)}` };
@@ -83,8 +96,9 @@
   <section class="card" aria-labelledby="collection-heading">
     <h2 id="collection-heading">Collection and processing</h2>
     <p class="muted">
-      Both modes are off by default and independent. Saving a switch only stores the preference on this server: it does
-      not start the daemon, the file watcher or a Telegram connection.
+      Both modes are off by default and independent. Local change capture runs the file watcher while it is on and
+      starts again with the server. If the launchd watcher agent is installed and running, the server does not start a
+      second watcher. Telegram account sync is stored only.
     </p>
     {#if loadError}
       <p class="error" role="alert">Could not load /api/settings/collection: {loadError}</p>
@@ -96,6 +110,9 @@
           <span>
             <strong id="{sw.key}-label">{sw.label}</strong>
             <small class="muted">{sw.help}</small>
+            {#if sw.unavailable}
+              <small class="unavailable" data-testid="{sw.key}-unavailable">{sw.unavailable}</small>
+            {/if}
           </span>
           <label class="switch">
             <input
@@ -111,6 +128,9 @@
           </label>
         </div>
       {/each}
+      <div class="capture-status">
+        <CaptureStatus />
+      </div>
       {#if saveMessage}
         <p class={saveMessage.ok ? "status" : "error"} role={saveMessage.ok ? "status" : "alert"}>{saveMessage.text}</p>
       {/if}
@@ -162,6 +182,14 @@
   .switch .state {
     min-width: 2em;
     font-weight: 650;
+  }
+  .unavailable {
+    font-weight: 650;
+    color: var(--sub);
+  }
+  .capture-status {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
   }
   .run {
     display: flex;

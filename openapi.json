@@ -1,6 +1,64 @@
 {
   "components": {
     "schemas": {
+      "CaptureState": {
+        "enum": [
+          "stopped",
+          "starting",
+          "running",
+          "failed",
+          "managed_by_launchd"
+        ],
+        "title": "CaptureState",
+        "type": "string"
+      },
+      "CaptureStatus": {
+        "properties": {
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaptureState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CaptureStatus",
+        "type": "object"
+      },
       "Chat": {
         "properties": {
           "all_peer_ids": {
@@ -1094,6 +1152,9 @@
             "title": "Archive Loaded",
             "type": "boolean"
           },
+          "capture": {
+            "$ref": "#/components/schemas/CaptureStatus"
+          },
           "run": {
             "anyOf": [
               {
@@ -1107,7 +1168,8 @@
         },
         "required": [
           "archive_loaded",
-          "run"
+          "run",
+          "capture"
         ],
         "title": "PipelineStatus",
         "type": "object"
@@ -1470,6 +1532,27 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/capture/status": {
+      "get": {
+        "operationId": "capture_status_api_capture_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Capture Status",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/api/chats": {
       "get": {
         "operationId": "list_chats_api_chats_get",

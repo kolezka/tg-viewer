@@ -77,6 +77,7 @@ class PipelineRun(BaseModel):
 class PipelineStatus(BaseModel):
     archive_loaded: bool
     run: PipelineRun | None
+    capture: "CaptureStatus"
 
 
 class PipelineHistory(BaseModel):
@@ -299,3 +300,8 @@ class PipelineRunner:
         if not _archive_has_content(state):
             raise StageFailed("Parsed data contains no accounts")
         self.on_archive_loaded(state)
+
+
+from api.capture import CaptureStatus  # noqa: E402 - capture imports helpers from this module
+
+PipelineStatus.model_rebuild()

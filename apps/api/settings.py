@@ -1,7 +1,8 @@
 """Persisted collection settings, stored outside backup data.
 
-In this phase the flags only persist. Nothing here starts the daemon, the
-watcher or a Telegram connection.
+This module only persists the flags. The router applies
+`local_change_capture` to api.capture; `telegram_account_sync` has no
+behavior behind it yet.
 """
 from __future__ import annotations
 

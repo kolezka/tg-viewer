@@ -17,6 +17,7 @@ from api.app import create_app
 from api.pipeline import RunContext, StageFailed, StageName, redact_reason
 
 JSON = {"Content-Type": "application/json"}
+STOPPED = {"state": "stopped", "started_at": None, "last_event_at": None, "failure_reason": None}
 DATA_ENDPOINTS = [
     "/api/databases",
     "/api/users",
@@ -213,7 +214,7 @@ def test_status_transitions_observed_through_api(make_client, mini_data_dir):
     client = make_client(executor)
 
     idle = client.get("/api/pipeline/status").json()
-    assert idle == {"archive_loaded": False, "run": None}
+    assert idle == {"archive_loaded": False, "run": None, "capture": STOPPED}
 
     client.post("/api/pipeline/runs", headers=JSON, json={})
     expected = {
@@ -330,7 +331,7 @@ def test_loaded_archive_behavior_unchanged(fastapi_client):
     assert fastapi_client.app.state.app_state.archive_loaded is True
     assert fastapi_client.get("/api/stats").status_code == 200
     status = fastapi_client.get("/api/pipeline/status").json()
-    assert status == {"archive_loaded": True, "run": None}
+    assert status == {"archive_loaded": True, "run": None, "capture": STOPPED}
 
 
 def test_default_app_without_data_keeps_empty_success(monkeypatch):
@@ -419,16 +420,18 @@ def test_malformed_settings_file_is_explicit_error(make_client, tmp_path, conten
     assert path.read_text() == content
 
 
-def test_settings_do_not_start_collection(make_client, tmp_path, monkeypatch):
+def test_telegram_sync_setting_starts_nothing(make_client, tmp_path, monkeypatch):
     import subprocess
 
     def forbidden(*args, **kwargs):
-        raise AssertionError("settings must not start any process")
+        raise AssertionError("telegram_account_sync must not start any process")
 
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     executor = FakeExecutor()
     client = make_client(executor, settings_path=tmp_path / "s.json")
-    response = client.put("/api/settings/collection", json={"local_change_capture": True, "telegram_account_sync": True})
+    response = client.put("/api/settings/collection", json={"local_change_capture": False, "telegram_account_sync": True})
     assert response.status_code == 200
     assert executor.calls == []
-    assert client.get("/api/pipeline/status").json()["run"] is None
+    status = client.get("/api/pipeline/status").json()
+    assert status["run"] is None
+    assert status["capture"]["state"] == "stopped"

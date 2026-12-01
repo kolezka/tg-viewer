@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/capture/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Capture Status */
+        get: operations["capture_status_api_capture_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chats": {
         parameters: {
             query?: never;
@@ -299,6 +316,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * CaptureState
+         * @enum {string}
+         */
+        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd";
+        /** CaptureStatus */
+        CaptureStatus: {
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Last Event At */
+            last_event_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            state: components["schemas"]["CaptureState"];
+        };
         /** Chat */
         Chat: {
             /** All Peer Ids */
@@ -769,6 +801,7 @@ export interface components {
         PipelineStatus: {
             /** Archive Loaded */
             archive_loaded: boolean;
+            capture: components["schemas"]["CaptureStatus"];
             run: components["schemas"]["PipelineRun"] | null;
         };
         /**
@@ -926,6 +959,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    capture_status_api_capture_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureStatus"];
+                };
+            };
+        };
+    };
     list_chats_api_chats_get: {
         parameters: {
             query?: {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { clockTime, pipeline, stageDuration } from "../lib/pipeline.svelte";
+  import CaptureStatus from "./CaptureStatus.svelte";
 
   // Shown before any run exists, so the four stages are visible as Waiting.
   const placeholder = ["Backup", "Decrypt", "Parse", "Load archive"];
@@ -64,6 +65,9 @@
     Failure reasons are redacted by the server: no paths, ids, keys or message text.
     Start a run from <a href="#/settings">Settings</a>.
   </small>
+  <div class="capture-block">
+    <CaptureStatus />
+  </div>
 </section>
 
 <style>
@@ -75,6 +79,11 @@
   }
   .head h2 {
     margin: 0;
+  }
+  .capture-block {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
   .badge.danger {
     background: var(--danger);

@@ -1,9 +1,10 @@
-"""Pipeline run status/start and collection settings endpoints."""
+"""Pipeline run status/start, capture status and collection settings endpoints."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
+from api.capture import CaptureStatus, CaptureSupervisor
 from api.pipeline import PipelineHistory, PipelineRun, PipelineRunner, PipelineStatus, RunInProgressError
 from api.settings import CollectionSettings, SettingsError, SettingsStore
 
@@ -16,6 +17,10 @@ def _runner(request: Request) -> PipelineRunner:
 
 def _settings(request: Request) -> SettingsStore:
     return request.app.state.settings_store
+
+
+def _capture(request: Request) -> CaptureSupervisor:
+    return request.app.state.capture_supervisor
 
 
 def _require_json(request: Request) -> None:
@@ -31,7 +36,13 @@ def pipeline_status(request: Request) -> PipelineStatus:
     return PipelineStatus(
         archive_loaded=request.app.state.app_state.archive_loaded,
         run=_runner(request).current(),
+        capture=_capture(request).status(),
     )
+
+
+@router.get("/capture/status", response_model=CaptureStatus)
+def capture_status(request: Request) -> CaptureStatus:
+    return _capture(request).status()
 
 
 @router.get("/pipeline/runs", response_model=PipelineHistory)
@@ -72,5 +83,8 @@ def get_collection_settings(request: Request) -> CollectionSettings:
 )
 def put_collection_settings(settings: CollectionSettings, request: Request) -> CollectionSettings:
     _require_json(request)
-    # Persist only: nothing here starts the daemon, watcher or Telegram sync.
-    return _settings(request).save(settings)
+    saved = _settings(request).save(settings)
+    # Only local_change_capture drives a process (the file watcher).
+    # telegram_account_sync is persisted only: there is no network code behind it.
+    _capture(request).apply(saved.local_change_capture)
+    return saved

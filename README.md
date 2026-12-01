@@ -142,7 +142,14 @@ archive) as Waiting, Running, Done, Failed or Skipped with start time, duration
 and a redacted failure reason. Settings has "Run full pipeline again" (disabled
 while a run is active; a second start gets 409 and a message) and two
 independent switches, Local change capture and Telegram account sync. Both are
-off by default, and saving them only stores the preference: it starts nothing.
+off by default. Turning Local change capture on starts the FSEvents file watcher
+(`tool.tg_watcher`, vault in `./tg_vault` or `$TG_VIEWER_VAULT`) under the
+server; turning it off stops it. With the flag on, `python -m api` starts the
+watcher again at boot. If the launchd watcher agent from `install-launchd` is
+already running, the server starts nothing and shows "Managed by launchd". The
+Dashboard and Settings show the capture state, start time, last captured event
+and a redacted failure reason. Telegram account sync is "Not available yet": the
+choice is saved and nothing else happens.
 
 | Tab | What it shows |
 |-----|---------------|

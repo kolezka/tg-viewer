@@ -55,3 +55,25 @@ def ui_client():
     with TestClient(app) as client:
         client.app.state.app_state.backup_dir = UI_FIXTURE_DIR
         yield client
+
+
+class _InertCaptureLauncher:
+    """Default for every test app: reports no launchd agent and refuses to start."""
+
+    def launchd_running(self) -> bool:
+        return False
+
+    def start(self):
+        raise AssertionError("a test reached the default capture launcher; inject a fake")
+
+    def last_event_at(self):
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _no_real_capture(monkeypatch):
+    """No test may query launchctl or start tool.tg_watcher through the default launcher."""
+    import api.app
+
+    monkeypatch.delenv("TG_VIEWER_TEST_FAKE_CAPTURE", raising=False)
+    monkeypatch.setattr(api.app, "launcher_from_env", lambda vault_dir: _InertCaptureLauncher())
