@@ -14,7 +14,7 @@ field-`f` extraction fix landed. Remaining gaps, each quantified before fixing:
 """
 from __future__ import annotations
 
-from tool.postbox_parser import build_media_catalog, resolve_media_files
+from tg_core.postbox.media import build_media_catalog, resolve_media_files
 
 
 # ── resolution ──────────────────────────────────────────────────────────────
