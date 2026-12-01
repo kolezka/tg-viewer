@@ -101,7 +101,7 @@ PRAGMA key = "x'<96-hex-chars>'";   -- hex(dbKey ‖ dbSalt), 48 bytes → 96 he
 PRAGMA cipher_memory_security = OFF;
 ```
 
-No PBKDF2: raw key mode. Refs: `open_database` in `apps/tool/tg_appstore_decrypt.py:135-155` and `apps/tool/postbox_parser.py:59-70`.
+No PBKDF2: raw key mode. Ref: `open_database` in `apps/tg_core/postbox/database.py:6-36`.
 
 ---
 

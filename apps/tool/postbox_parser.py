@@ -53,26 +53,9 @@ from tg_core.postbox.messages import (  # noqa: F401
 from tg_core.postbox.peers import (  # noqa: F401
     parse_peer_from_t2,
 )
+from tg_core.postbox.database import open_database  # noqa: F401
+
 from .snapshot_copy import database_copy
-
-
-def open_database(db_path: str, db_key: bytes, db_salt: bytes):
-    """Open SQLCipher database with Telegram settings."""
-    try:
-        import sqlcipher3
-    except ImportError:
-        print("ERROR: sqlcipher3 required. Install with: pip install sqlcipher3")
-        sys.exit(1)
-
-    hex_key = (db_key + db_salt).hex()
-    conn = sqlcipher3.connect(db_path)
-    conn.execute("PRAGMA cipher_default_plaintext_header_size = 32")
-    conn.execute(f'PRAGMA key = "x\'{hex_key}\'"')
-
-    # Verify
-    count = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
-    print(f"  Database opened: {count} schema objects")
-    return conn
 
 
 def main():

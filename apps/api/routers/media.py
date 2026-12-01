@@ -7,7 +7,7 @@ import re
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
-from api.mime import detect_mime
+from tg_core.postbox.media import detect_mime_type
 from api.models import MediaPage
 from api.services import media
 
@@ -96,6 +96,6 @@ def serve_media(account_id: str, filename: str, request: Request):
 
     return FileResponse(
         str(filepath),
-        media_type=detect_mime(filepath),
+        media_type=detect_mime_type(filepath),
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
