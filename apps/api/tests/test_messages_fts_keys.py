@@ -45,6 +45,16 @@ def test_fts_key_does_not_follow_reused_rowid(fts_archive):
         assert client.get("/api/messages", params={"anchor": key}).status_code == 404
 
 
+def test_fts_key_does_not_follow_reused_rowid_with_same_msg_ref(fts_archive):
+    first = [{"peer_ref": "p222", "text": "draft one", "fts_id": 7, "msg_ref": "a"}]
+    with fts_archive(first) as client:
+        key = _fts_key(client, "draft one")
+    # Same rowid and msg_ref, different text: the key must not resolve to it.
+    edited = [{"peer_ref": "p222", "text": "something else", "fts_id": 7, "msg_ref": "a"}]
+    with fts_archive(edited) as client:
+        assert client.get("/api/messages", params={"anchor": key}).status_code == 404
+
+
 def test_fts_key_survives_rowid_renumbering(fts_archive):
     row = {"peer_ref": "p222", "text": "draft one", "msg_ref": "a"}
     with fts_archive([dict(row, fts_id=7)]) as client:
