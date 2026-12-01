@@ -174,6 +174,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pipeline/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pipeline History */
+        get: operations["pipeline_history_api_pipeline_runs_get"];
+        put?: never;
+        /** Start Pipeline Run */
+        post: operations["start_pipeline_run_api_pipeline_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pipeline/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pipeline Status */
+        get: operations["pipeline_status_api_pipeline_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collection Settings */
+        get: operations["get_collection_settings_api_settings_collection_get"];
+        /** Put Collection Settings */
+        put: operations["put_collection_settings_api_settings_collection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats": {
         parameters: {
             query?: never;
@@ -269,6 +322,19 @@ export interface components {
              * @default
              */
             username: string;
+        };
+        /** CollectionSettings */
+        CollectionSettings: {
+            /**
+             * Local Change Capture
+             * @default false
+             */
+            local_change_capture: boolean;
+            /**
+             * Telegram Account Sync
+             * @default false
+             */
+            telegram_account_sync: boolean;
         };
         /** DatabaseDetail */
         DatabaseDetail: {
@@ -678,6 +744,61 @@ export interface components {
             total: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /** PipelineHistory */
+        PipelineHistory: {
+            /** Runs */
+            runs: components["schemas"]["PipelineRun"][];
+        };
+        /** PipelineRun */
+        PipelineRun: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Stages */
+            stages: components["schemas"]["StageStatus"][];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            state: components["schemas"]["RunState"];
+        };
+        /** PipelineStatus */
+        PipelineStatus: {
+            /** Archive Loaded */
+            archive_loaded: boolean;
+            run: components["schemas"]["PipelineRun"] | null;
+        };
+        /**
+         * RunState
+         * @enum {string}
+         */
+        RunState: "running" | "succeeded" | "failed";
+        /**
+         * StageName
+         * @enum {string}
+         */
+        StageName: "backup" | "decrypt" | "parse" | "load_archive";
+        /**
+         * StageState
+         * @enum {string}
+         */
+        StageState: "waiting" | "running" | "done" | "failed" | "skipped";
+        /** StageStatus */
+        StageStatus: {
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Label */
+            label: string;
+            name: components["schemas"]["StageName"];
+            /** Started At */
+            started_at?: string | null;
+            /** @default waiting */
+            state: components["schemas"]["StageState"];
         };
         /** Stats */
         Stats: {
@@ -1130,6 +1251,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MessagesPage"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pipeline_history_api_pipeline_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineHistory"];
+                };
+            };
+        };
+    };
+    start_pipeline_run_api_pipeline_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRun"];
+                };
+            };
+            /** @description A pipeline run is already in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    pipeline_status_api_pipeline_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStatus"];
+                };
+            };
+        };
+    };
+    get_collection_settings_api_settings_collection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionSettings"];
+                };
+            };
+            /** @description Settings file is malformed or unreadable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_collection_settings_api_settings_collection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionSettings"];
+                };
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -72,6 +72,23 @@
         "title": "Chat",
         "type": "object"
       },
+      "CollectionSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "local_change_capture": {
+            "default": false,
+            "title": "Local Change Capture",
+            "type": "boolean"
+          },
+          "telegram_account_sync": {
+            "default": false,
+            "title": "Telegram Account Sync",
+            "type": "boolean"
+          }
+        },
+        "title": "CollectionSettings",
+        "type": "object"
+      },
       "DatabaseDetail": {
         "additionalProperties": true,
         "properties": {
@@ -1010,6 +1027,175 @@
           "total_pages"
         ],
         "title": "MessagesPage",
+        "type": "object"
+      },
+      "PipelineHistory": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "PipelineHistory",
+        "type": "object"
+      },
+      "PipelineRun": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageStatus"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "started_at",
+          "stages"
+        ],
+        "title": "PipelineRun",
+        "type": "object"
+      },
+      "PipelineStatus": {
+        "properties": {
+          "archive_loaded": {
+            "title": "Archive Loaded",
+            "type": "boolean"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "archive_loaded",
+          "run"
+        ],
+        "title": "PipelineStatus",
+        "type": "object"
+      },
+      "RunState": {
+        "enum": [
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "title": "RunState",
+        "type": "string"
+      },
+      "StageName": {
+        "enum": [
+          "backup",
+          "decrypt",
+          "parse",
+          "load_archive"
+        ],
+        "title": "StageName",
+        "type": "string"
+      },
+      "StageState": {
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed",
+          "skipped"
+        ],
+        "title": "StageState",
+        "type": "string"
+      },
+      "StageStatus": {
+        "properties": {
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/StageName"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/StageState",
+            "default": "waiting"
+          }
+        },
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "StageStatus",
         "type": "object"
       },
       "Stats": {
@@ -2098,6 +2284,139 @@
         "summary": "List Messages",
         "tags": [
           "messages"
+        ]
+      }
+    },
+    "/api/pipeline/runs": {
+      "get": {
+        "operationId": "pipeline_history_api_pipeline_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pipeline History",
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "post": {
+        "operationId": "start_pipeline_run_api_pipeline_runs_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "A pipeline run is already in progress"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          }
+        },
+        "summary": "Start Pipeline Run",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/pipeline/status": {
+      "get": {
+        "operationId": "pipeline_status_api_pipeline_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pipeline Status",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/settings/collection": {
+      "get": {
+        "operationId": "get_collection_settings_api_settings_collection_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "description": "Settings file is malformed or unreadable"
+          }
+        },
+        "summary": "Get Collection Settings",
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "put": {
+        "operationId": "put_collection_settings_api_settings_collection_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Collection Settings",
+        "tags": [
+          "pipeline"
         ]
       }
     },
