@@ -3,8 +3,12 @@
   import MediaTile from "../components/MediaTile.svelte";
   import MediaViewer from "../components/MediaViewer.svelte";
   import ScopedSearchBar from "../components/ScopedSearchBar.svelte";
-  import { api } from "../api/client";
+  import SearchFilters, { type Criterion } from "../components/SearchFilters.svelte";
+  import { archive } from "../api/archive";
   import { mediaKey, type MediaItem } from "../components/mediaKind";
+  import { rangeBounds, rangeLabel } from "../lib/searchFilters";
+  import { chatIcon, loadBase, type Base } from "../lib/searchSession";
+  import { ToolbarState } from "../lib/toolbarState.svelte";
 
   const PER_PAGE = 24;
   // Avatars and purged files are hidden from "All" by the API; they keep their own filters.
@@ -20,9 +24,22 @@
     { key: "deleted", label: "Purged" },
   ];
 
-  let search = $state("");
-  let debounced = $state("");
-  let type = $state("");
+  // Query, conversation and date scope and the type chip all live in the URL.
+  const bar = new ToolbarState(["kind"]);
+  let base = $state<Base | null>(null);
+  let type = $derived(bar.extra.kind);
+  // Messages map to a conversation by peer id; media links carry the same id.
+  let peerIds = $derived(
+    bar.filters.chats.flatMap((id) => base?.chats.find((c) => c.id === id)?.all_peer_ids ?? [id]).join(","),
+  );
+  let bounds = $derived(rangeBounds(bar.filters, base?.latest ?? null));
+  let scopeKey = $derived(JSON.stringify([bar.filters.q, type, peerIds, bounds]));
+  // Relative ranges need the newest message time before the first request.
+  let ready = $state(false);
+  loadBase().then(
+    (b) => (base = b),
+    () => {},
+  ).finally(() => (ready = true));
 
   let items = $state<MediaItem[]>([]);
   let total = $state(0);
@@ -37,18 +54,23 @@
   let seen = new Set<string>();
   let generation = 0;
 
-  $effect(() => {
-    const value = search;
-    const timer = setTimeout(() => (debounced = value), 250);
-    return () => clearTimeout(timer);
-  });
-
   // A filter change starts a new generation; responses from older ones are dropped.
   $effect(() => {
-    void debounced;
-    void type;
+    void scopeKey;
+    if (!ready) return;
     untrack(reset);
   });
+
+  const options = $derived<Criterion[]>(
+    (base?.chats ?? []).map((c) => ({
+      kind: "chat",
+      value: c.id,
+      label: `${c.name}${c.type === "secret" ? " (secret)" : ""}`,
+      icon: chatIcon(c.type),
+    })),
+  );
+  const chatName = (id: string) => base?.chats.find((c) => c.id === id)?.name ?? id;
+  const scoped = $derived(bar.filters.chats.length > 0 || bar.filters.range !== "any");
 
   function reset() {
     generation++;
@@ -64,11 +86,18 @@
   }
 
   async function loadMore() {
-    if (loading || done) return;
+    if (loading || done || !ready) return;
     const gen = generation;
     loading = true;
     try {
-      const page = await api.media({ search: debounced, type, page: nextPage, per_page: PER_PAGE });
+      const page = await archive.media({
+        search: bar.filters.q,
+        type,
+        peer_id: peerIds,
+        ...bounds,
+        page: nextPage,
+        per_page: PER_PAGE,
+      });
       if (gen !== generation) return;
       const fresh = page.media.filter((m) => {
         const key = mediaKey(m);
@@ -111,11 +140,35 @@
 </script>
 
 <div class="stack">
-  <ScopedSearchBar bind:value={search} label="Search media" placeholder="Search files by name, type or conversation…" />
+  <div class="toolbar">
+    <ScopedSearchBar
+      bind:value={bar.text}
+      oninput={bar.oninput}
+      label="Search media"
+      placeholder="Search files by name, type or conversation…"
+    />
+    <SearchFilters
+      filters={bar.filters}
+      {options}
+      latest={base?.latest ?? null}
+      placeholder="Find a conversation…"
+      hint="Conversation and date come from the message a file is linked to; unlinked files drop out of a date range."
+      onapply={(f) => bar.commit({ ...f, q: bar.text, types: [], users: [] })}
+    />
+  </div>
+
+  {#if scoped}
+    <p class="scope">
+      {[bar.filters.chats.map(chatName).join(" / "), bar.filters.range === "any" ? "" : rangeLabel(bar.filters)]
+        .filter(Boolean)
+        .join(" · ")}
+      <button type="button" class="linkish" onclick={() => bar.commit({ ...bar.filters, chats: [], range: "any", start: "", end: "" })}>Clear</button>
+    </p>
+  {/if}
 
   <div class="chips" role="group" aria-label="Media type">
     {#each TYPES as t (t.key)}
-      <button type="button" class:on={type === t.key} aria-pressed={type === t.key} onclick={() => (type = t.key)}>
+      <button type="button" class:on={type === t.key} aria-pressed={type === t.key} onclick={() => bar.commit(bar.filters, { kind: t.key })}>
         {t.label}
         <span>{counts[t.key || "all"] ?? 0}</span>
       </button>
@@ -155,6 +208,29 @@
 {/if}
 
 <style>
+  .toolbar {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .toolbar > :global(form) {
+    flex: 1;
+  }
+  .scope {
+    margin: 0;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .linkish {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+  }
   .chips {
     display: flex;
     flex-wrap: wrap;

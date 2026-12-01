@@ -22,6 +22,16 @@ export type Membership = Schemas["Membership"];
 export const archive = {
   people: (params: { search?: string; conversation?: string; page?: number; per_page?: number }) =>
     get<Schemas["UsersPage"]>("/api/users", params),
+  // Media gallery and Search files, with the conversation and date scope.
+  media: (params: {
+    search?: string;
+    type?: string;
+    peer_id?: string;
+    since?: number;
+    until?: number;
+    page?: number;
+    per_page?: number;
+  }) => get<Schemas["MediaPage"]>("/api/media", params),
   person: (id: string) => get<Person>(`/api/users/${encodeURIComponent(id)}`),
   chats: (params: { search?: string; type?: string } = {}) => get<Schemas["Chat"][]>("/api/chats", params),
   ghosts: (params: { kind?: string; search?: string; page?: number; per_page?: number }) =>

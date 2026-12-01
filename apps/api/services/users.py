@@ -82,10 +82,11 @@ def list_users(
     state: AppState, *, search: str, page: int, per_page: int, conversation: str = ""
 ) -> UsersPage:
     needle = search.lower().lstrip("@")
+    wanted = {c for c in conversation.split(",") if c}
     users: list[User] = []
 
     for user in _collect_users(state):
-        if conversation and not any(m.chat_id == conversation for m in user.memberships):
+        if wanted and not any(m.chat_id in wanted for m in user.memberships):
             continue
         if needle:
             haystack = " ".join(

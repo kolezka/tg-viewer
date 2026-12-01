@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "../api/client";
   import { formatBytes, formatDuration, formatTimestamp } from "../lib/format";
+  import { conversationHref, loadBase, mediaOf, peerIndex } from "../lib/searchSession";
   import { mediaKind, type MediaItem } from "./mediaKind";
 
   let {
@@ -14,7 +15,37 @@
   let kind = $derived(mediaKind(item));
   let deleted = $derived(item.media_type === "deleted");
   let src = $derived(api.mediaUrl(item.account, item.filename));
-  const linked = $derived((item.linked_message ?? null) as { peer_name?: string; timestamp?: number } | null);
+  const linked = $derived(
+    (item.linked_message ?? null) as { peer_id?: number | string; peer_name?: string; timestamp?: number } | null,
+  );
+
+  // The catalogue links a file by peer and time only; find that message's key
+  // so the conversation opens centered on it.
+  let linkHref = $state("");
+  $effect(() => {
+    const l = linked;
+    const names = [item.filename, item.deleted_target].filter(Boolean);
+    linkHref = "";
+    if (l?.peer_id == null) return;
+    let live = true;
+    void (async () => {
+      const chat = peerIndex((await loadBase()).chats)(l.peer_id);
+      if (!chat) return;
+      let key: string | undefined;
+      if (typeof l.timestamp === "number") {
+        const page = await api.messages({
+          peer_id: chat.all_peer_ids.join(","),
+          since: l.timestamp,
+          until: l.timestamp,
+          per_page: 50,
+        });
+        const rows = page.messages;
+        key = (rows.find((r) => mediaOf(r).some((m) => names.includes(m.filename ?? ""))) ?? rows[0])?.key;
+      }
+      if (live) linkHref = conversationHref(chat.id, key);
+    })().catch(() => {});
+    return () => (live = false);
+  });
 
   $effect(() => {
     dialog.showModal();
@@ -73,7 +104,9 @@
       {#if item.width && item.height}<div><dt>Dimensions</dt><dd>{item.width} × {item.height}</dd></div>{/if}
       <div>
         <dt>Linked message</dt>
-        <dd>{linked?.peer_name ?? "Unlinked"}{linked?.timestamp ? ` · ${formatTimestamp(linked.timestamp)}` : ""}</dd>
+        <dd>
+          {#if linkHref}<a href={linkHref} onclick={onclose}>{linked?.peer_name ?? "Open message"}</a>{:else}{linked?.peer_name ?? "Unlinked"}{/if}{linked?.timestamp ? ` · ${formatTimestamp(linked.timestamp)}` : ""}
+        </dd>
       </div>
       <div><dt>Account</dt><dd><code>{item.account}</code></dd></div>
     </dl>

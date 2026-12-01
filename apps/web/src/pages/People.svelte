@@ -1,35 +1,45 @@
 <script lang="ts">
   import Pagination from "../components/Pagination.svelte";
+  import SearchFilters, { type Criterion } from "../components/SearchFilters.svelte";
   import ScopedSearchBar from "../components/ScopedSearchBar.svelte";
   import PersonProfile from "./PeopleProfile.svelte";
   import { archive, type Person } from "../api/archive";
-  import { hashHref, hashQuery } from "../lib/hashQuery.svelte";
+  import { hashQuery } from "../lib/hashQuery.svelte";
+  import { profileHref } from "../lib/profileLink";
   import { Resource } from "../lib/resource.svelte";
+  import { chatIcon, loadBase, type Base } from "../lib/searchSession";
+  import { ToolbarState } from "../lib/toolbarState.svelte";
 
   const PER_PAGE = 50;
+  // Only direct and secret chats record who is in them.
+  const DIRECT = new Set(["user", "bot", "secret"]);
 
-  let search = $state("");
-  let debounced = $state("");
-  let page = $state(1);
+  // `in` is the older single-conversation link (profiles used it); it joins the chat filter.
+  const bar = new ToolbarState(["page", "in"]);
+  let base = $state<Base | null>(null);
+  loadBase().then((b) => (base = b), () => {});
 
   let profileId = $derived(hashQuery.get("id"));
-  let conversation = $derived(hashQuery.get("in"));
-
-  $effect(() => {
-    const value = search;
-    const timer = setTimeout(() => (debounced = value), 250);
-    return () => clearTimeout(timer);
-  });
+  let page = $derived(Math.max(1, Number(bar.extra.page) || 1));
+  let chats = $derived([...new Set([...bar.filters.chats, ...(bar.extra.in ? [bar.extra.in] : [])])]);
 
   const people = new Resource(() =>
     profileId
       ? Promise.resolve(undefined)
-      : archive.people({ search: debounced, conversation, page, per_page: PER_PAGE }),
+      : archive.people({ search: bar.filters.q, conversation: chats.join(","), page, per_page: PER_PAGE }),
   );
 
-  const scope = new Resource(() =>
-    conversation ? archive.chats().then((all) => all.find((c) => c.id === conversation)) : Promise.resolve(undefined),
+  const options = $derived<Criterion[]>(
+    (base?.chats ?? [])
+      .filter((c) => DIRECT.has(c.type))
+      .map((c) => ({
+        kind: "chat",
+        value: c.id,
+        label: `${c.name}${c.type === "secret" ? " (secret)" : ""}`,
+        icon: chatIcon(c.type),
+      })),
   );
+  const chatName = (id: string) => base?.chats.find((c) => c.id === id)?.name ?? `conversation ${id}`;
 
   function initial(p: Person): string {
     return (p.name.trim()[0] ?? "?").toUpperCase();
@@ -40,17 +50,28 @@
   <PersonProfile id={profileId} />
 {:else}
   <div class="stack">
-    <ScopedSearchBar
-      bind:value={search}
-      oninput={() => (page = 1)}
-      label="Search people"
-      placeholder="Search by name, @username or conversation…"
-    />
+    <div class="toolbar">
+      <ScopedSearchBar
+        bind:value={bar.text}
+        oninput={bar.oninput}
+        label="Search people"
+        placeholder="Search by name, @username or conversation…"
+      />
+      <SearchFilters
+        filters={bar.filters}
+        {options}
+        latest={null}
+        dates={false}
+        placeholder="Find a conversation…"
+        hint="Only direct and secret chats record who is in them; group membership is not recorded."
+        onapply={(f) => bar.commit({ ...f, q: bar.text, types: [], users: [], range: "any", start: "", end: "" }, { page: "", in: "" })}
+      />
+    </div>
 
-    {#if conversation}
+    {#if chats.length}
       <p class="scope">
-        Recorded in <b>{scope.data?.name ?? `conversation ${conversation}`}</b>
-        <a href={hashHref("/people")}>Clear</a>
+        Recorded in <b>{chats.map(chatName).join(" / ")}</b>
+        <button type="button" class="linkish" onclick={() => bar.commit({ ...bar.filters, chats: [] }, { page: "", in: "" })}>Clear</button>
       </p>
     {/if}
 
@@ -64,7 +85,7 @@
       </p>
       <div class="list" class:stale={people.loading}>
         {#each people.data.users as p (p.id)}
-          <a class="personrow" href={hashHref("/people", { id: p.id })}>
+          <a class="personrow" href={profileHref(p.id)}>
             <span class="avatar" aria-hidden="true">{initial(p)}</span>
             <span class="who">
               <strong>{p.name}</strong>
@@ -85,7 +106,7 @@
           <p class="muted empty">No people match. Try a different name, username or conversation.</p>
         {/each}
       </div>
-      <Pagination {page} totalPages={people.data.total_pages} onchange={(p) => (page = p)} />
+      <Pagination {page} totalPages={people.data.total_pages} onchange={(p) => bar.commit(bar.filters, { ...bar.extra, page: p > 1 ? String(p) : "" })} />
       <p class="muted note">
         Memberships list the private and secret conversations this snapshot records with each person. Group membership
         is not recorded in this archive.
@@ -99,6 +120,23 @@
     margin: 0;
     color: var(--sub);
     font-size: 13px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .toolbar > :global(form) {
+    flex: 1;
+  }
+  .linkish {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
   }
   .scope {
     margin: 0;

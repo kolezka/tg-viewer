@@ -16,6 +16,8 @@ from api.account_scope import checked_state
 router = APIRouter(prefix="/api", tags=["media"])
 
 ACCOUNT_RE = re.compile(r"^account-\d+$")
+# Empty, or comma-separated integers.
+PEER_IDS = r"^(-?\d+(,-?\d+)*)?$"
 
 
 @router.get("/media", response_model=MediaPage)
@@ -24,9 +26,22 @@ def list_media(
     search: str = Query(""),
     type: str = Query(""),
     account: str = Query(""),
+    peer_id: str = Query(
+        "",
+        pattern=PEER_IDS,
+        description="Comma-separated conversation peer ids; matches the linked message's peer",
+    ),
+    since: int | None = Query(
+        None, description="Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files."
+    ),
+    until: int | None = Query(
+        None, description="Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files."
+    ),
     page: int = Query(1, ge=1),
     per_page: int = Query(60, ge=1, le=1000),
 ) -> MediaPage:
+    if since is not None and until is not None and since > until:
+        raise HTTPException(status_code=422, detail="since must not be after until")
     return media.list_media(
         checked_state(request, account),
         search=search,
@@ -34,6 +49,9 @@ def list_media(
         account=account,
         page=page,
         per_page=per_page,
+        peer_ids={p for p in peer_id.split(",") if p},
+        since=since,
+        until=until,
     )
 
 

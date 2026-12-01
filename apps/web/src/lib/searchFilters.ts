@@ -1,8 +1,8 @@
 import type { IconName } from "./icons";
 
 // Result kinds and conversation types a search can be narrowed to.
-export type TypeToken = "person" | "user" | "bot" | "secret" | "group" | "channel" | "fts" | "message";
-export type ConvType = Exclude<TypeToken, "person" | "message">;
+export type TypeToken = "person" | "user" | "bot" | "secret" | "group" | "channel" | "fts" | "message" | "file";
+export type ConvType = Exclude<TypeToken, "person" | "message" | "file">;
 export type RangeKey = "any" | "24h" | "7d" | "14d" | "30d" | "custom";
 
 export const typeTokens: { value: TypeToken; label: string; icon: IconName }[] = [
@@ -14,6 +14,7 @@ export const typeTokens: { value: TypeToken; label: string; icon: IconName }[] =
   { value: "channel", label: "Channels", icon: "channel" },
   { value: "fts", label: "Has recovered text", icon: "recover" },
   { value: "message", label: "Messages", icon: "message" },
+  { value: "file", label: "Files", icon: "media" },
 ];
 
 export const convTypes: ConvType[] = ["user", "bot", "secret", "group", "channel", "fts"];

@@ -127,7 +127,7 @@ def main() -> None:
                 media=[{"file_id": file_id, "dc_id": 2, "width": 48, "height": 32, "filename": name}])
         media_catalog.append({"filename": name, "mime_type": "image/png", "media_type": "photo",
                               "width": 48, "height": 32, "size": (MEDIA_DIR / name).stat().st_size,
-                              "linked_message": {"peer_name": full_name(owner), "timestamp": ts}})
+                              "linked_message": {"peer_id": owner["id"], "peer_name": full_name(owner), "timestamp": ts}})
 
     # One sample of each other kind.
     extras = [
@@ -142,13 +142,14 @@ def main() -> None:
         ts = BASE_TS + 140000 + i * 60
         media_catalog.append({"filename": name, "mime_type": mime, "media_type": kind, "duration": 2.0,
                               "size": (MEDIA_DIR / name).stat().st_size,
-                              "linked_message": {"peer_name": "Garden Club", "timestamp": ts}})
+                              "linked_message": {"peer_id": GROUP, "peer_name": "Garden Club", "timestamp": ts}})
 
     doc = MEDIA_DIR / "harbour-schedule.txt"
     doc.write_text("Synthetic harbour schedule\nPier 1: 06:00\nPier 2: 07:30\n")
     media_catalog.append({"filename": doc.name, "mime_type": "text/plain", "media_type": "document",
                           "size": doc.stat().st_size,
-                          "linked_message": {"peer_name": "Harbour Notices", "timestamp": BASE_TS + 141000}})
+                          "linked_message": {"peer_id": CHANNEL, "peer_name": "Harbour Notices",
+                                             "timestamp": BASE_TS + 141000}})
 
     sticker = MEDIA_DIR / "sample-sticker.webp.png"
     sticker.write_bytes(png(24, 24, (240, 180, 40)))
@@ -162,7 +163,8 @@ def main() -> None:
 
     media_catalog.append({"filename": "telegram-cloud-document-2-880001", "mime_type": "video/mp4",
                           "media_type": "deleted", "deleted_target": "cache/880001.mp4",
-                          "linked_message": {"peer_name": full_name(person(102)), "timestamp": BASE_TS + 142000}})
+                          "linked_message": {"peer_id": 102, "peer_name": full_name(person(102)),
+                                             "timestamp": BASE_TS + 142000}})
 
     # File traces: storage rows, log envelopes and message references.
     traces = [
