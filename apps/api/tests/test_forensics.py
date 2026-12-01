@@ -1,4 +1,4 @@
-"""Unit tests for tg_core/forensics.py — filename → file_id + the 3-way join."""
+"""Unit tests for tg_core/forensics.py: filename → file_id + the 3-way join."""
 from __future__ import annotations
 
 import pytest
@@ -65,7 +65,7 @@ def test_build_forensic_index_joins_three_sources():
     idx = build_forensic_index(storage, logs, msgs, account_id="account-1")
     by_id = {e["file_id"]: e for e in idx}
 
-    # Triple-source row — the tombstone with peer + log metadata
+    # Triple-source row: the tombstone with peer + log metadata
     secret = by_id[100]
     assert set(secret["sources"]) == {"storage", "log", "message"}
     assert secret["tombstone"] is True
@@ -96,7 +96,7 @@ def test_build_forensic_index_log_only_entry():
     assert e["file_id"] == 999
     assert e["sources"] == ["log"]
     assert e["on_disk"] is False
-    assert e["tombstone"] is False  # we can't tell — storage never saw it
+    assert e["tombstone"] is False  # we can't tell: storage never saw it
     assert e["size_bytes"] == 50    # inherited from the log
 
 
