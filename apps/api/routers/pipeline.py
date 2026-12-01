@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.capture import CaptureStatus, CaptureSupervisor
 from api.pipeline import (
@@ -93,9 +93,11 @@ def get_collection_settings(request: Request) -> CollectionSettings:
     "/settings/collection",
     response_model=CollectionSettings,
     responses={415: {"description": "Body must be JSON"}},
+    # A dependency, so the content type is checked before the body is parsed
+    # (otherwise a text/plain body fails validation first and answers 422).
+    dependencies=[Depends(_require_json)],
 )
 def put_collection_settings(settings: CollectionSettings, request: Request) -> CollectionSettings:
-    _require_json(request)
     saved = _settings(request).save(settings)
     # Only local_change_capture drives a process (the file watcher).
     # telegram_account_sync is persisted only: there is no network code behind it.
