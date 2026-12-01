@@ -107,11 +107,12 @@ source .venv/bin/activate
 
 > Quit Telegram before running backup to avoid database locks.
 
-`./tg-viewer setup` handles everything: a project-local `.venv/` for the
-Python backend (`apps/api`) and extraction tool (`apps/tool`), plus
-`bun install && bun run build` for the Svelte frontend (`apps/web`).
-On a fresh clone you only need Python 3.11+, Bun, and a working Telegram
-install — `setup` does the rest.
+`./tg-viewer setup` handles everything: `uv sync --locked` builds a
+project-local `.venv/` from `uv.lock` for the Python backend (`apps/api`)
+and extraction tool (`apps/tool`), plus `bun install && bun run build`
+for the Svelte frontend (`apps/web`). On a fresh clone you only need
+Python 3.11+, [uv](https://docs.astral.sh/uv/), Bun, and a working
+Telegram install. Setup stops with an install hint if uv is missing.
 
 ## Commands
 

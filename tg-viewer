@@ -10,7 +10,7 @@ BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
-REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
+LOCK_FILE="$SCRIPT_DIR/uv.lock"
 
 # ── Colors ────────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -179,28 +179,18 @@ setup_dependencies() {
         die "Python 3 is required. Please install Python 3 first."
     fi
 
-    # Install Python packages. Prefer a project-local virtualenv so PEP 668
-    # (Homebrew / Linux distro externally-managed environments) doesn't block
-    # the install. If a venv already exists or the user has a different
-    # workflow active (e.g. conda), respect it.
-    if [[ -f "$REQUIREMENTS_FILE" ]]; then
-        local pip_target=("python3" "-m" "pip" "install" "-r" "$REQUIREMENTS_FILE")
-        if [[ -n "${VIRTUAL_ENV:-}" || -n "${CONDA_PREFIX:-}" ]]; then
-            log "Installing Python deps into active env: ${VIRTUAL_ENV:-$CONDA_PREFIX}"
-            "${pip_target[@]}"
-        else
-            if [[ ! -d "$SCRIPT_DIR/.venv" ]]; then
-                log "Creating project virtualenv at .venv/"
-                python3 -m venv "$SCRIPT_DIR/.venv" || die "Could not create .venv (install python3-venv?)"
-            fi
-            log "Installing Python (api + tool) dependencies into .venv/"
-            "$SCRIPT_DIR/.venv/bin/python" -m pip install --upgrade pip >/dev/null
-            "$SCRIPT_DIR/.venv/bin/python" -m pip install -r "$REQUIREMENTS_FILE"
-            ok "Python deps installed in .venv/ — activate with: source .venv/bin/activate"
-        fi
-    else
-        warn "Requirements file not found: $REQUIREMENTS_FILE"
+    # Install Python packages from uv.lock into the project .venv/. uv is
+    # required: a pip fallback would install unpinned versions.
+    local uv_bin
+    uv_bin="$(command -v uv || true)"
+    [[ -n "$uv_bin" ]] || die "uv is required to install Python deps from uv.lock.\nInstall it with: brew install uv  (or: curl -LsSf https://astral.sh/uv/install.sh | sh), then re-run ./tg-viewer setup"
+    [[ -f "$LOCK_FILE" ]] || die "Lock file not found: $LOCK_FILE"
+    if [[ -n "${VIRTUAL_ENV:-}" && "$VIRTUAL_ENV" != "$SCRIPT_DIR/.venv" ]]; then
+        warn "Ignoring active env $VIRTUAL_ENV; installing into $SCRIPT_DIR/.venv/"
     fi
+    log "Installing Python (api + tool) dependencies from uv.lock into .venv/"
+    (cd "$SCRIPT_DIR" && VIRTUAL_ENV= "$uv_bin" sync --locked) || die "uv sync --locked failed"
+    ok "Python deps installed in .venv/ (activate with: source .venv/bin/activate)"
 
     # Make scripts executable
     for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do

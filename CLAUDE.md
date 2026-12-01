@@ -39,7 +39,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 ## Commands
 
 ```bash
-./tg-viewer setup && source .venv/bin/activate   # venv, Python deps, bun install + build
+./tg-viewer setup && source .venv/bin/activate   # uv sync --locked into .venv, bun install + build
 
 ./tg-viewer full                                 # backup -> decrypt -> parse -> webui
 ./tg-viewer backup ./data
