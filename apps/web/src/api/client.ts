@@ -57,6 +57,17 @@ export const api = {
   collectionSettings: () => request<Schemas["CollectionSettings"]>("/api/settings/collection"),
   saveCollectionSettings: (settings: Schemas["CollectionSettings"]) =>
     request<Schemas["CollectionSettings"]>("/api/settings/collection", json("PUT", settings)),
+  // Telegram account sync: login steps never echo the submitted secrets.
+  accountSyncStatus: () => request<Schemas["AccountSyncStatus"]>("/api/account-sync/status"),
+  accountSyncLogin: (body: Schemas["LoginStart"]) =>
+    request<Schemas["AccountSyncStatus"]>("/api/account-sync/login", json("POST", body)),
+  accountSyncCode: (code: string) =>
+    request<Schemas["AccountSyncStatus"]>("/api/account-sync/login/code", json("POST", { code })),
+  accountSyncPassword: (password: string) =>
+    request<Schemas["AccountSyncStatus"]>("/api/account-sync/login/password", json("POST", { password })),
+  accountSyncCancelLogin: () => request<Schemas["AccountSyncStatus"]>("/api/account-sync/login/cancel", json("POST", {})),
+  accountSyncLogout: () => request<Schemas["AccountSyncStatus"]>("/api/account-sync/logout", json("POST", {})),
+  accountSyncStart: () => request<Schemas["AccountSyncStatus"]>("/api/account-sync/runs", json("POST", {})),
   databases: () => request<Schemas["DatabaseSummary"][]>("/api/databases"),
   database: (name: string) =>
     request<Schemas["DatabaseDetail"]>(`/api/database/${encodeURIComponent(name)}`),

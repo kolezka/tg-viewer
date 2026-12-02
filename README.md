@@ -149,8 +149,9 @@ server; turning it off stops it. With the flag on, `python -m api` starts the
 watcher again at boot. If the launchd watcher agent from `install-launchd` is
 already running, the server starts nothing and shows "Managed by launchd". The
 Dashboard and Settings show the capture state, start time, last captured event
-and a redacted failure reason. Telegram account sync is "Not available yet": the
-choice is saved and nothing else happens.
+and a redacted failure reason. Telegram account sync logs in to
+your own account through a new session this app creates and copies your chats
+into a local archive store; see [docs/usage.md](docs/usage.md#telegram-account-sync).
 
 | Tab | What it shows |
 |-----|---------------|

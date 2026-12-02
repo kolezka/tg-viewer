@@ -3,11 +3,12 @@
   import { api, type Schemas } from "../api/client";
   import { pipeline } from "../lib/pipeline.svelte";
   import CaptureStatus from "../components/CaptureStatus.svelte";
+  import AccountSync from "../components/AccountSync.svelte";
 
   type Collection = Schemas["CollectionSettings"];
   type Key = keyof Collection;
 
-  const switches: { key: Key; label: string; help: string; unavailable?: string }[] = [
+  const switches: { key: Key; label: string; help: string }[] = [
     {
       key: "local_change_capture",
       label: "Local change capture",
@@ -16,8 +17,7 @@
     {
       key: "telegram_account_sync",
       label: "Telegram account sync",
-      help: "Separate opt-in for your own authorized account.",
-      unavailable: "Not available yet: this build has no Telegram network client. The choice is saved and does nothing.",
+      help: "Sync your own Telegram account into the local archive through a new session this app creates. Turning it off cancels a running sync.",
     },
   ];
 
@@ -49,7 +49,7 @@
         text:
           key === "local_change_capture"
             ? `${label} turned ${value ? "on: the file watcher is starting" : "off: the file watcher was stopped"}.`
-            : `${label} saved as ${value ? "on" : "off"}. Not available yet, so nothing starts.`,
+            : `${label} turned ${value ? "on: a sync starts when you are logged in" : "off: any running sync was cancelled"}.`,
       };
       void pipeline.refresh();
     } catch (err) {
@@ -98,7 +98,8 @@
     <p class="muted">
       Both modes are off by default and independent. Local change capture runs the file watcher while it is on and
       starts again with the server. If the launchd watcher agent is installed and running, the server does not start a
-      second watcher. Telegram account sync is stored only.
+      second watcher. Telegram account sync logs in with your own api_id and api_hash and copies your chats into a
+      separate local archive; it also resumes with the server.
     </p>
     {#if loadError}
       <p class="error" role="alert">Could not load /api/settings/collection: {loadError}</p>
@@ -110,9 +111,6 @@
           <span>
             <strong id="{sw.key}-label">{sw.label}</strong>
             <small class="muted">{sw.help}</small>
-            {#if sw.unavailable}
-              <small class="unavailable" data-testid="{sw.key}-unavailable">{sw.unavailable}</small>
-            {/if}
           </span>
           <label class="switch">
             <input
@@ -130,6 +128,9 @@
       {/each}
       <div class="capture-status">
         <CaptureStatus />
+      </div>
+      <div class="capture-status">
+        <AccountSync enabled={collection.telegram_account_sync} />
       </div>
       {#if saveMessage}
         <p class={saveMessage.ok ? "status" : "error"} role={saveMessage.ok ? "status" : "alert"}>{saveMessage.text}</p>
@@ -182,10 +183,6 @@
   .switch .state {
     min-width: 2em;
     font-weight: 650;
-  }
-  .unavailable {
-    font-weight: 650;
-    color: var(--sub);
   }
   .capture-status {
     padding: 10px 0;
