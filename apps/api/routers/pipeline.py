@@ -116,7 +116,7 @@ def put_collection_settings(settings: CollectionSettings, request: Request) -> C
     # in one order and apply in the other, leaving disk and process disagreeing.
     with request.app.state.settings_apply_lock:
         saved = _settings(request).save(settings)
-        # Only local_change_capture drives a process (the file watcher).
-        # telegram_account_sync is persisted only: there is no network code behind it.
         _capture(request).apply(saved.local_change_capture)
+        # On: start a sync when logged in. Off: cancel a running sync.
+        request.app.state.account_sync.apply(saved.telegram_account_sync)
     return saved

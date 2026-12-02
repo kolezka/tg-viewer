@@ -4,6 +4,134 @@
  */
 
 export interface paths {
+    "/api/account-sync/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Login
+         * @description Save api_id/api_hash, create a new session and ask Telegram to send a login code.
+         */
+        post: operations["account_sync_login_api_account_sync_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Cancel */
+        post: operations["account_sync_login_cancel_api_account_sync_login_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Code */
+        post: operations["account_sync_login_code_api_account_sync_login_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Password */
+        post: operations["account_sync_login_password_api_account_sync_login_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Logout
+         * @description Stop sync, revoke the session at Telegram (log_out), delete the session and credentials files.
+         */
+        post: operations["account_sync_logout_api_account_sync_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Start
+         * @description Start one sync run now. 409 while one is running or before login.
+         */
+        post: operations["account_sync_start_api_account_sync_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Sync Status */
+        get: operations["account_sync_status_api_account_sync_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capture/status": {
         parameters: {
             query?: never;
@@ -317,6 +445,56 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AccountSyncState
+         * @enum {string}
+         */
+        AccountSyncState: "idle" | "needs_login" | "syncing" | "error";
+        /** AccountSyncStatus */
+        AccountSyncStatus: {
+            /** Account Name */
+            account_name?: string | null;
+            /**
+             * Archived Conversations
+             * @default 0
+             */
+            archived_conversations: number;
+            /**
+             * Archived Messages
+             * @default 0
+             */
+            archived_messages: number;
+            /**
+             * Dialogs
+             * @default []
+             */
+            dialogs: components["schemas"]["DialogProgress"][];
+            /**
+             * Dialogs Done
+             * @default 0
+             */
+            dialogs_done: number;
+            /**
+             * Dialogs Total
+             * @default 0
+             */
+            dialogs_total: number;
+            /**
+             * Fake Client
+             * @default false
+             */
+            fake_client: boolean;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Logged In */
+            logged_in: boolean;
+            login_step?: components["schemas"]["LoginStep"] | null;
+            /** Started At */
+            started_at?: string | null;
+            state: components["schemas"]["AccountSyncState"];
+        };
+        /**
          * ArchiveInfo
          * @description The loaded archive, for the header caption. Paths stay server-side.
          */
@@ -411,6 +589,23 @@ export interface components {
             name: string;
             /** Tables */
             tables: string[];
+        };
+        /** DialogProgress */
+        DialogProgress: {
+            /** Error */
+            error?: string | null;
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "syncing" | "done" | "error";
+            /** Title */
+            title: string;
         };
         /** ExportData */
         ExportData: {
@@ -655,6 +850,30 @@ export interface components {
             /** Total Pages */
             total_pages: number;
         };
+        /** LoginCode */
+        LoginCode: {
+            /** Code */
+            code: string;
+        };
+        /** LoginPassword */
+        LoginPassword: {
+            /** Password */
+            password: string;
+        };
+        /** LoginStart */
+        LoginStart: {
+            /** Api Hash */
+            api_hash: string;
+            /** Api Id */
+            api_id: string;
+            /** Phone */
+            phone: string;
+        };
+        /**
+         * LoginStep
+         * @enum {string}
+         */
+        LoginStep: "credentials" | "code" | "password";
         /** MediaItem */
         MediaItem: {
             /**
@@ -1016,6 +1235,353 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    account_sync_login_api_account_sync_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_cancel_api_account_sync_login_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_code_api_account_sync_login_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginCode"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_password_api_account_sync_login_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_logout_api_account_sync_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_start_api_account_sync_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_status_api_account_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+        };
+    };
     capture_status_api_capture_status_get: {
         parameters: {
             query?: never;

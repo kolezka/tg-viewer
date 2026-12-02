@@ -1,6 +1,122 @@
 {
   "components": {
     "schemas": {
+      "AccountSyncState": {
+        "enum": [
+          "idle",
+          "needs_login",
+          "syncing",
+          "error"
+        ],
+        "title": "AccountSyncState",
+        "type": "string"
+      },
+      "AccountSyncStatus": {
+        "properties": {
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "archived_conversations": {
+            "default": 0,
+            "title": "Archived Conversations",
+            "type": "integer"
+          },
+          "archived_messages": {
+            "default": 0,
+            "title": "Archived Messages",
+            "type": "integer"
+          },
+          "dialogs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DialogProgress"
+            },
+            "title": "Dialogs",
+            "type": "array"
+          },
+          "dialogs_done": {
+            "default": 0,
+            "title": "Dialogs Done",
+            "type": "integer"
+          },
+          "dialogs_total": {
+            "default": 0,
+            "title": "Dialogs Total",
+            "type": "integer"
+          },
+          "fake_client": {
+            "default": false,
+            "title": "Fake Client",
+            "type": "boolean"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "logged_in": {
+            "title": "Logged In",
+            "type": "boolean"
+          },
+          "login_step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountSyncState"
+          }
+        },
+        "required": [
+          "state",
+          "logged_in"
+        ],
+        "title": "AccountSyncStatus",
+        "type": "object"
+      },
       "ArchiveInfo": {
         "description": "The loaded archive, for the header caption. Paths stay server-side.",
         "properties": {
@@ -253,6 +369,46 @@
           "tables"
         ],
         "title": "DatabaseSummary",
+        "type": "object"
+      },
+      "DialogProgress": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "messages": {
+            "default": 0,
+            "title": "Messages",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "syncing",
+              "done",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "state"
+        ],
+        "title": "DialogProgress",
         "type": "object"
       },
       "ExportData": {
@@ -801,6 +957,67 @@
         ],
         "title": "LogEventPage",
         "type": "object"
+      },
+      "LoginCode": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "LoginCode",
+        "type": "object"
+      },
+      "LoginPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "LoginPassword",
+        "type": "object"
+      },
+      "LoginStart": {
+        "additionalProperties": false,
+        "properties": {
+          "api_hash": {
+            "title": "Api Hash",
+            "type": "string"
+          },
+          "api_id": {
+            "title": "Api Id",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_id",
+          "api_hash",
+          "phone"
+        ],
+        "title": "LoginStart",
+        "type": "object"
+      },
+      "LoginStep": {
+        "enum": [
+          "credentials",
+          "code",
+          "password"
+        ],
+        "title": "LoginStep",
+        "type": "string"
       },
       "MediaItem": {
         "properties": {
@@ -1659,6 +1876,288 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account-sync/login": {
+      "post": {
+        "description": "Save api_id/api_hash, create a new session and ask Telegram to send a login code.",
+        "operationId": "account_sync_login_api_account_sync_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/cancel": {
+      "post": {
+        "operationId": "account_sync_login_cancel_api_account_sync_login_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Cancel",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/code": {
+      "post": {
+        "operationId": "account_sync_login_code_api_account_sync_login_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Code",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/password": {
+      "post": {
+        "operationId": "account_sync_login_password_api_account_sync_login_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Password",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/logout": {
+      "post": {
+        "description": "Stop sync, revoke the session at Telegram (log_out), delete the session and credentials files.",
+        "operationId": "account_sync_logout_api_account_sync_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Logout",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/runs": {
+      "post": {
+        "description": "Start one sync run now. 409 while one is running or before login.",
+        "operationId": "account_sync_start_api_account_sync_runs_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Start",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/status": {
+      "get": {
+        "operationId": "account_sync_status_api_account_sync_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Account Sync Status",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
     "/api/capture/status": {
       "get": {
         "operationId": "capture_status_api_capture_status_get",

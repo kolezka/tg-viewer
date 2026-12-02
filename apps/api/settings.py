@@ -1,8 +1,8 @@
 """Persisted collection settings, stored outside backup data.
 
 This module only persists the flags. The router applies
-`local_change_capture` to api.capture; `telegram_account_sync` has no
-behavior behind it yet.
+`local_change_capture` to api.capture and `telegram_account_sync` to
+api.account_sync.
 """
 from __future__ import annotations
 

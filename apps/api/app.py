@@ -9,7 +9,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
@@ -17,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware, parse_host_h
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from api.account_sync import ACCOUNT_DIR_NAME, AccountSyncManager, ClientFactory, client_factory_from_env
 from api.loader import load_telegram_data
 from api.pipeline import PipelineRunner, StageExecutor, SubprocessStageExecutor
 from api.capture import CaptureLauncher, CaptureSupervisor, default_vault_dir, launcher_from_env
@@ -129,6 +133,8 @@ def create_app(
     settings_path: str | Path | None = None,
     capture_launcher: CaptureLauncher | None = None,
     restore_capture: bool = False,
+    telegram_client_factory: ClientFactory | None = None,
+    restore_account_sync: bool = False,
     allowed_hosts: Iterable[str] = (),
 ) -> FastAPI:
     """Build the FastAPI app, loading data_dir into app.state at startup.
@@ -146,6 +152,11 @@ def create_app(
     when the persisted `local_change_capture` flag is true. Off by default so
     importing the app, exporting OpenAPI or a test client never starts it.
 
+    `telegram_client_factory` builds the MTProto client for Telegram account
+    sync (Telethon by default; tests pass fakes). `restore_account_sync` (the
+    CLI sets it) starts a sync at boot when `telegram_account_sync` is on and a
+    session exists. Off by default for the same reason as restore_capture.
+
     `allowed_hosts` adds Host header names (the CLI passes its --host) to the
     loopback names and $TG_VIEWER_ALLOWED_HOSTS; see resolve_allowed_hosts.
     Every other Host gets 400, which blocks DNS rebinding.
@@ -162,6 +173,15 @@ def create_app(
         if enabled:
             app.state.capture_supervisor.start()
 
+    def _restore_account_sync(app: FastAPI) -> None:
+        if not restore_account_sync:
+            return
+        try:
+            enabled = app.state.settings_store.load().telegram_account_sync
+        except SettingsError:
+            return  # already reported through capture status
+        app.state.account_sync.apply(enabled)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if webui_first and (data_dir is None or not _has_parsed_data(Path(data_dir))):
@@ -171,12 +191,14 @@ def create_app(
         else:
             app.state.app_state = getattr(app.state, "app_state", AppState())
         _restore_capture(app)
+        _restore_account_sync(app)
         try:
             yield
         finally:
             # Stop children before the process exits so none is orphaned.
             app.state.pipeline_runner.shutdown()
             app.state.capture_supervisor.stop()
+            app.state.account_sync.shutdown()
 
     app = FastAPI(
         title="tg-viewer",
@@ -198,7 +220,10 @@ def create_app(
 
     # API routers FIRST. The order matters because StaticFiles(html=True) below
     # is a catch-all that swallows any unmatched path.
-    from api.routers import databases, users, chats, messages, media, stats, export_data, logs, storage, ghosts, forensics, pipeline
+    from api.routers import (
+        account_sync, databases, users, chats, messages, media, stats, export_data, logs, storage, ghosts, forensics,
+        pipeline,
+    )
     app.include_router(databases.router)
     app.include_router(users.router)
     app.include_router(chats.router)
@@ -211,6 +236,15 @@ def create_app(
     app.include_router(ghosts.router)
     app.include_router(forensics.router)
     app.include_router(pipeline.router)
+    app.include_router(account_sync.router)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_errors(request: Request, exc: RequestValidationError):
+        # Login bodies carry api_hash, codes and passwords: never echo submitted input.
+        if request.url.path.startswith("/api/account-sync/"):
+            errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+            return JSONResponse({"detail": jsonable_encoder(errors)}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     def _install_archive(state: AppState) -> None:
         # A single attribute swap: requests already holding the old state finish on it.
@@ -226,6 +260,14 @@ def create_app(
         account=account,
     )
     app.state.settings_store = SettingsStore(Path(settings_path) if settings_path else default_settings_path())
+    if telegram_client_factory is not None:
+        factory, fake_client = telegram_client_factory, False
+    else:
+        factory, fake_client = client_factory_from_env()
+    # Secrets live next to the settings file, never in the repo or the backup data.
+    app.state.account_sync = AccountSyncManager(
+        app.state.settings_store.path.parent / ACCOUNT_DIR_NAME, factory, fake_client=fake_client
+    )
     app.state.capture_supervisor = CaptureSupervisor(capture_launcher or launcher_from_env(default_vault_dir()))
     # Serializes settings PUTs so the persisted value and the applied capture state agree.
     app.state.settings_apply_lock = threading.Lock()

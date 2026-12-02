@@ -84,3 +84,18 @@ def _allow_testclient_host(monkeypatch):
     """TestClient sends Host: testserver. Allow it in tests through the same env
     knob users have, so the production default (loopback only) stays strict."""
     monkeypatch.setenv("TG_VIEWER_ALLOWED_HOSTS", "testserver")
+
+
+def _refusing_telegram_factory(session_path, api_id, api_hash):
+    raise AssertionError("a test reached the default Telegram client factory; inject a fake")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_telegram(monkeypatch, tmp_path_factory):
+    """No test may build a real Telethon client or read the user's account-sync files."""
+    import api.app
+
+    monkeypatch.delenv("TG_VIEWER_TEST_FAKE_TELEGRAM", raising=False)
+    monkeypatch.setattr(api.app, "client_factory_from_env", lambda: (_refusing_telegram_factory, False))
+    # Apps built without settings_path would otherwise read ~/.config/tg-viewer.
+    monkeypatch.setenv("TG_VIEWER_SETTINGS", str(tmp_path_factory.mktemp("settings") / "settings.json"))

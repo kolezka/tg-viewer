@@ -58,6 +58,7 @@ def main() -> None:
         webui_first=args.webui_first,
         backup_root=args.backup_root,
         restore_capture=True,
+        restore_account_sync=True,
         # A specific --host is a name clients use; loopback names and
         # $TG_VIEWER_ALLOWED_HOSTS are always added (see resolve_allowed_hosts).
         allowed_hosts=[args.host],
