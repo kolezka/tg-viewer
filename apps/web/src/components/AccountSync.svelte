@@ -8,6 +8,8 @@
   let { enabled }: { enabled: boolean } = $props();
 
   let status = $state<Status | null>(null);
+  // What the viewer reads from the archive; independent of login, so logged-out archives stay reachable.
+  let online = $state<Schemas["OnlineStatus"] | null>(null);
   let loadError = $state<string | undefined>(undefined);
   let busy = $state(false);
   let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -47,6 +49,12 @@
       loadError = undefined;
     } catch (err) {
       loadError = errorText(err);
+    }
+    try {
+      // One-row page: cheap, and it carries online_status without failing on a broken archive.
+      online = (await api.messages({ per_page: 1 })).online_status ?? null;
+    } catch {
+      online = null; // no local archive loaded yet (503): nothing to link to
     }
     timer = setTimeout(() => void refresh(), status?.state === "syncing" ? 1000 : 10000);
   }
@@ -108,6 +116,15 @@
       {status ? stateLabel[status.state] : "Unknown"}
     </span>
   </div>
+  {#if online?.state === "error"}
+    <p class="error" role="alert" data-testid="online-archive-error">Online archive error: {online.error}</p>
+  {:else if online?.messages}
+    <p class="muted" data-testid="online-view-summary">
+      <strong data-testid="online-message-count">{online.messages.toLocaleString()}</strong> online messages in
+      {online.conversations.toLocaleString()} conversations are shown next to the local export.
+      <a href="#/search?source=online" data-testid="view-online-messages">View online messages</a>
+    </p>
+  {/if}
   {#if status?.fake_client}
     <p class="fake" data-testid="account-sync-fake">Test mode: synthetic Telegram client, no network.</p>
   {/if}
@@ -121,7 +138,6 @@
         Logged in{status.account_name ? ` as ${status.account_name}` : ""}. Archive holds
         <strong data-testid="account-sync-count">{status.archived_messages}</strong> messages in
         {status.archived_conversations} fully synced conversations.
-        {#if status.archived_messages}<a href="#/search?source=online" data-testid="view-online-messages">View online messages</a>{/if}
         {#if !enabled && status.state !== "syncing"}Turn the switch on to sync.{/if}
       </p>
     {:else if status.login_step === "code"}
