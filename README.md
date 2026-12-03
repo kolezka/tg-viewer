@@ -46,7 +46,7 @@ A rare or absent substring can require scanning the whole selected conversation 
 The pipeline has two stages:
 
 1. **Extract** (`apps/tool/`) — copy Telegram's data, decrypt the SQLCipher databases, parse the Postbox binary format into JSON.
-2. **View** (`apps/api/` + `apps/web/`) — a FastAPI backend serves the parsed JSON; a React + Bun frontend renders it in the browser.
+2. **View** (`apps/api/` + `apps/web/`): a FastAPI backend serves the parsed JSON; a Svelte frontend (built with Vite and Bun) renders it in the browser.
 
 ```mermaid
 flowchart LR
@@ -107,11 +107,12 @@ source .venv/bin/activate
 
 > Quit Telegram before running backup to avoid database locks.
 
-`./tg-viewer setup` handles everything: a project-local `.venv/` for the
-Python backend (`apps/api`) and extraction tool (`apps/tool`), plus
-`bun install && bun run build` for the React frontend (`apps/web`).
-On a fresh clone you only need Python 3.11+, Bun, and a working Telegram
-install — `setup` does the rest.
+`./tg-viewer setup` handles everything: `uv sync --locked` builds a
+project-local `.venv/` from `uv.lock` for the Python backend (`apps/api`)
+and extraction tool (`apps/tool`), plus `bun install && bun run build`
+for the Svelte frontend (`apps/web`). On a fresh clone you only need
+Python 3.11+, [uv](https://docs.astral.sh/uv/), Bun, and a working
+Telegram install. Setup stops with an install hint if uv is missing.
 
 ## Commands
 
@@ -122,14 +123,35 @@ install — `setup` does the rest.
 | `./tg-viewer decrypt DIR` | Decrypt databases (App Store `.tempkeyEncrypted`) |
 | `./tg-viewer parse DIR` | Parse Postbox binary format into messages/peers/conversations |
 | `./tg-viewer webui DIR` | Start web UI to browse parsed data |
+| `./tg-viewer webui --first [DIR]` | Start web UI before any archive exists; run Backup, Decrypt, Parse and Load archive from Settings and watch them on the Dashboard |
 | `./tg-viewer clean` | Remove all backup, decrypted, and parsed data |
 | `./tg-viewer setup` | Create `.venv/`, install Python + Bun deps, build the frontend |
 
 ## Web UI
 
 Served at `http://127.0.0.1:5000`. The FastAPI app at `apps/api/` mounts the
-React bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
+Svelte bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
 `/api/*`.
+
+### WebUI-first startup
+
+`./tg-viewer webui --first` (optionally with a `DIR` that may be missing or
+empty) starts the server with no archive. Every data page shows "Archive not
+loaded yet, see pipeline status" instead of errors. The header Pipeline button
+and the Dashboard pipeline panel show each stage (Backup, Decrypt, Parse, Load
+archive) as Waiting, Running, Done, Failed or Skipped with start time, duration
+and a redacted failure reason. Settings has "Run full pipeline again" (disabled
+while a run is active; a second start gets 409 and a message) and two
+independent switches, Local change capture and Telegram account sync. Both are
+off by default. Turning Local change capture on starts the FSEvents file watcher
+(`tool.tg_watcher`, vault in `./tg_vault` or `$TG_VIEWER_VAULT`) under the
+server; turning it off stops it. With the flag on, `python -m api` starts the
+watcher again at boot. If the launchd watcher agent from `install-launchd` is
+already running, the server starts nothing and shows "Managed by launchd". The
+Dashboard and Settings show the capture state, start time, last captured event
+and a redacted failure reason. Telegram account sync logs in to
+your own account through a new session this app creates and copies your chats
+into a local archive store; see [docs/usage.md](docs/usage.md#telegram-account-sync).
 
 | Tab | What it shows |
 |-----|---------------|
@@ -162,7 +184,7 @@ Contributions welcome — see [docs/architecture.md](docs/architecture.md) for t
 - macOS with Telegram installed
 - Python 3.7+
 - Dependencies: `sqlcipher3`, `cryptography`, `fastapi`, `uvicorn`, `pydantic`
-- Bun (for the React frontend) — install from [bun.sh](https://bun.sh)
+- Bun (for the Svelte frontend), install from [bun.sh](https://bun.sh)
 
 ## Documentation
 

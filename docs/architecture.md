@@ -4,11 +4,12 @@ How `tg-viewer` is laid out internally — subsystems, scripts, decryption flow,
 
 ## Subsystems
 
-The codebase is organised into three subsystems:
+The codebase is organised into four subsystems:
 
-- `apps/tool/` — backup + decryption + Postbox parsing (Python + bash)
+- `apps/tool/`: backup, decryption, the Postbox parse CLI, continuous capture (daemon, watcher, launchd) (Python + bash)
+- `apps/tg_core/`: read-only library with Postbox stage decoders (`tg_core.postbox`), forensics join, ghost diff, storage catalog, archive store and search. Installed with the wheel; `apps/tool/` and `apps/api/` import it
 - `apps/api/` — FastAPI backend package
-- `apps/web/` — React + Bun frontend (built to `apps/web/dist/`)
+- `apps/web/`: Svelte + Vite frontend (Bun as runner), built to `apps/web/dist/`
 
 ## Scripts
 
@@ -19,7 +20,7 @@ The codebase is organised into three subsystems:
 | `apps/tool/tg_appstore_decrypt.py` | Decrypts `.tempkeyEncrypted` and opens SQLCipher databases |
 | `apps/tool/postbox_parser.py` | Parses Postbox binary format — extracts messages, peers, conversations from t2/t7/ft41 |
 | `apps/api/` | FastAPI backend package for browsing messages (entrypoint: `python -m api`, run with `cwd=apps/`) |
-| `apps/web/` | React + Bun frontend — built to `apps/web/dist/` and served by FastAPI's StaticFiles |
+| `apps/web/` | Svelte + Vite frontend (Bun as runner), built to `apps/web/dist/` and served by FastAPI's StaticFiles |
 
 ## Decryption flow
 

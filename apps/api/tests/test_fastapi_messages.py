@@ -72,6 +72,10 @@ def test_message_pages_reuse_source_scan_until_reload(fastapi_client):
     assert first['total'] == second['total'] == 4
     assert first['messages'] != second['messages']
     assert fastapi_client.get('/api/messages?search=bob').json()['total'] == 2
+    # Window parameters from the Search and Conversation views filter the same index.
+    peer = first['messages'][0]['peer_id']
+    windowed = fastapi_client.get(f'/api/messages?peer_id={peer}&order=asc&since=1&database=account-1000000001')
+    assert windowed.status_code == 200 and windowed.json()['total'] >= 1
     assert rows.reads == 1
     state.telegram_data = {'databases': {}}
     assert fastapi_client.get('/api/messages').json()['total'] == 0

@@ -2,13 +2,9 @@
 import json
 from pathlib import Path
 
-from tool.postbox_parser import (
-    decode_message_flags,
-    message_is_outgoing,
-    parse_message_key,
-    parse_peer_from_t2,
-)
-from tool.storage_db_parser import decode_t15_value
+from tg_core.postbox.messages import decode_message_flags, message_is_outgoing, parse_message_key
+from tg_core.postbox.peers import parse_peer_from_t2
+from tg_core.storage_db_parser import decode_t15_value
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'postbox-synthetic'

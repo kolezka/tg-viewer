@@ -1,4 +1,4 @@
-"""Unit tests for tool/storage_db_parser.py.
+"""Unit tests for tg_core/storage_db_parser.py.
 
 Covers decode_t15_value (hand-crafted bytes) and read_storage_catalog /
 build_storage_catalog (against a tiny in-process SQLite). The fixture
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tool.storage_db_parser import (
+from tg_core.storage_db_parser import (
     build_storage_catalog,
     decode_t15_value,
     read_storage_catalog,

@@ -49,7 +49,7 @@ Legacy variants (backup-only support):
 - `~/Library/Application Support/Telegram Desktop/`
 - `~/Library/Application Support/Telegram/`
 
-Ref: `apps/tool/tg-backup.sh:51`.
+Ref: `apps/tool/tg-backup.sh:79-83` (`TG_PATHS`).
 
 ### `accounts-shared-data` JSON shape
 
@@ -59,7 +59,7 @@ Ref: `apps/tool/tg-backup.sh:51`.
 
 Folder name is derived as `account-{id % 2^64}` — i.e. raw user_id cast to unsigned 64-bit, **not** a hash. This is the only reliable account_id ↔ peerName map you get before decryption.
 
-Ref: `apps/tool/tg-backup.sh:140-152`.
+Ref: `apps/tool/tg-backup.sh:165-178`.
 
 ---
 
@@ -74,7 +74,7 @@ Ref: `apps/tool/tg-backup.sh:140-152`.
 | Key derivation | `SHA-512(password)` → first 32 bytes = AES key, last 16 bytes = IV |
 | Plaintext layout | `dbKey(32) ‖ dbSalt(16) ‖ hash(4) ‖ padding` |
 
-Refs: `apps/tool/tg_appstore_decrypt.py:85-86`.
+Refs: `apps/tool/tg_appstore_decrypt.py:96-98` (`decrypt_tempkey`).
 
 ### Key verification (MurmurHash3 x86 32-bit)
 
@@ -89,19 +89,19 @@ Refs: `apps/tool/tg_appstore_decrypt.py:85-86`.
 
 Input: `dbKey ‖ dbSalt` (48 bytes). Compare 32-bit output to the trailing 4 bytes of the decrypted tempkey.
 
-Ref: `apps/tool/tg_appstore_decrypt.py:33-78,109`.
+Ref: `apps/tool/tg_appstore_decrypt.py:35-80,121` (`murmurhash3_x86_32`, `decrypt_tempkey`).
 
 ### Opening SQLCipher
 
 Order matters — set the header pragma **before** the key.
 
 ```sql
-PRAGMA cipher_plaintext_header_size = 32;
-PRAGMA cipher_memory_security = OFF;
+PRAGMA cipher_default_plaintext_header_size = 32;
 PRAGMA key = "x'<96-hex-chars>'";   -- hex(dbKey ‖ dbSalt), 48 bytes → 96 hex
+PRAGMA cipher_memory_security = OFF;
 ```
 
-No PBKDF2 — raw key mode. Refs: `apps/tool/tg_appstore_decrypt.py:137-140`, `apps/tool/postbox_parser.py:849-850`.
+No PBKDF2: raw key mode. Ref: `open_database` in `apps/tg_core/postbox/database.py:6-36`.
 
 ---
 
@@ -118,9 +118,9 @@ No PBKDF2 — raw key mode. Refs: `apps/tool/tg_appstore_decrypt.py:137-140`, `a
 | `t62` | — | — | Global message index |
 | `ft41_content` | rowid | c0=peer_ref, c1=msg_ref, c2=text, c3=extra | FTS5 full-text index (also surfaces deleted rows) |
 
-Ref: `apps/tool/postbox_parser.py:1-15`.
+Ref: module docstring of `apps/tool/postbox_parser.py:1-15`.
 
-A live Postbox DB contains many additional `t*` tables (`t0`, `t1`, `t3`, …, `t80` and beyond) that this toolkit doesn't decode yet — `tg_appstore_decrypt.py` enumerates them via `sqlite_master` and dumps each as `tN.json` (`apps/tool/tg_appstore_decrypt.py:236-254`), but only `t2`, `t7`, and `ft41_content` are decoded end-to-end.
+A live Postbox DB contains many additional `t*` tables (`t0`, `t1`, `t3`, …, `t80` and beyond) that this toolkit doesn't decode yet. `tg_appstore_decrypt.py` enumerates them via `sqlite_master` and dumps each as `tN.json` (`extract_all_data`, `apps/tool/tg_appstore_decrypt.py:187-240`), but only `t2`, `t7`, and `ft41_content` are decoded end-to-end.
 
 **Schema is sparse:** the table set varies per account. A heavily-used account in the sample backup carries 53 `t*` tables; a less-used one only 41. Tables only materialise when their feature is touched — absence of `tN` for one account does not mean it's deprecated.
 
@@ -202,7 +202,7 @@ To map any unknown table: open the JSON dump in `decrypted_data/account-{id}/tN.
 | `02 62 69 05` | `bi` | bot_info struct present → peer is a bot |
 | `02 62 69 0b` | `bi` | bot_info nil → peer is a non-bot user |
 
-Ref: `apps/tool/postbox_parser.py:29-97`.
+Ref: `parse_peer_from_t2` in `apps/tg_core/postbox/peers.py:20-99`.
 
 #### Bot vs user — type tag on `bi`
 
@@ -216,7 +216,7 @@ Validated across 84,429 t2 records in one snapshot: 969 `bi=05`, 78,435 `bi=0b`,
 
 #### Known-but-unparsed peer field shortenings
 
-The parser's metadata-noise filter at `apps/tool/postbox_parser.py:100-106` lists short field names that appear inside `t2` values but are **not** currently decoded into peer records. They are Telegram premium / cosmetic fields — exact byte tags not yet mapped:
+The parser's metadata-noise filter (`METADATA_STRINGS`, `apps/tg_core/postbox/messages.py:12-18`) lists short field names that appear inside `t2` values but are **not** currently decoded into peer records. They are Telegram premium / cosmetic fields; exact byte tags are not yet mapped:
 
 | Shortening | Likely meaning |
 |------------|----------------|
@@ -242,7 +242,7 @@ Mapping any of these requires sampling t2 rows for accounts known to have that f
 [16..19 ] namespace      uint32 BE
 ```
 
-Ref: `apps/tool/postbox_parser.py:521-539`.
+Ref: `parse_message_key` in `apps/tg_core/postbox/messages.py:85-103`.
 
 ---
 
@@ -269,17 +269,18 @@ Ref: `apps/api/peer.py:5-22`.
 ## 6. Direction detection
 
 ```python
-if peer_hi == 0x02:                              # Channels — always incoming
+if peer_hi == 0x02:                              # Channels: always incoming
     is_outgoing = False
-elif peer_hi == 0x03:                            # Secret chats — read from KEY
-    is_outgoing = struct.unpack('>I', key[8:12])[0] == 1
-else:                                            # User / group / bot — read from VALUE
-    is_outgoing = not bool(value[10] & 0x04)     # 0x04 = Incoming bit
+else:                                            # Users, groups, bots, secret chats
+    flags = decode_message_flags(value)          # MessageFlags UInt32 LE
+    is_outgoing = flags is not None and not (flags & 0x04)   # 0x04 = Incoming bit
 ```
 
-Refs: `apps/tool/postbox_parser.py:584-606`.
+The value layout is `type(1) | stableId(4) | stableVersion(4) | dataFlags(1) | optional fields | flags(4) | tags(4)`. `MessageFlags` sits at offset 10 only when `dataFlags == 0`; each set `dataFlags` bit inserts an optional field first (`0x01` +8, `0x02` +4, `0x04` +8, `0x08` +4, `0x10` +4, `0x20` +8 bytes).
 
-**Gotcha:** for secret chats, byte 10 of the value is part of a random message ID, **not** a flags byte. Direction comes from the key only.
+Refs: `decode_message_flags` and `message_is_outgoing` in `apps/tg_core/postbox/messages.py:122-167`.
+
+**Gotcha:** older builds read a fixed byte 10 and used the key tag for secret chats. Byte 10 falls inside a random id whenever `dataFlags != 0`, which flipped about 8% of regular-chat messages (commit `72d9973`). The real offset also covers secret chats.
 
 ---
 
@@ -293,7 +294,7 @@ Refs: `apps/tool/postbox_parser.py:584-606`.
 | `telegram-cloud-document-{dc_id}-{file_id}` | Cloud documents |
 | `secret-file-{file_id}-{dc_id}[.ext]` | Secret chat media (note flipped order). ext ∈ `.jpg .mp4 .mp3 .webm .ogg .png` or none |
 
-Ref: `apps/tool/postbox_parser.py:378-406`.
+Ref: `resolve_media_files` in `apps/tg_core/postbox/media.py:254-338`.
 
 ### Media references inside `t7` values
 
@@ -313,7 +314,7 @@ Marker breakdown: `01 69` = field `i`, `0a` = BYTES type, `0c` = 12-byte payload
 
 **Don't miss Form 2** — older parsers skipped it and silently produced zero secret-chat media hits. Sanity check: `file_id > 1_000_000_000` to avoid false positives.
 
-Ref: `apps/tool/postbox_parser.py:273-372`.
+Ref: `extract_media_refs` in `apps/tg_core/postbox/media.py:111-251`.
 
 ### Adjacent media sub-tags
 
@@ -325,11 +326,11 @@ Ref: `apps/tool/postbox_parser.py:273-372`.
 
 The width/height markers live within ±80 bytes of the file_id marker — scan a window, don't assume fixed offset.
 
-Ref: `apps/tool/postbox_parser.py:308-335`.
+Ref: `_scan_dimensions` in `apps/tg_core/postbox/media.py:158-172`.
 
 #### Media type classification
 
-After resolving a file on disk, the parser sniffs MIME from header bytes (§7) and then buckets it (`apps/tool/postbox_parser.py:211-230`):
+After resolving a file on disk, the parser sniffs MIME from header bytes (§7) and then buckets it (`classify_media_type`, `apps/tg_core/postbox/media.py:89-108`):
 
 | Output type | Rule |
 |-------------|------|
@@ -348,7 +349,7 @@ These exist in `t6` / `t7` payloads but are **not** decoded today: `duration`, `
 
 Recognises gzip-wrapped Lottie/SVG/ICNS, RIFF/WebP, MP4 `ftyp`, PDF, OGG, MP3. Returns one of: `image/jpeg`, `image/png`, `image/webp`, `audio/mpeg`, `audio/ogg`, `video/webm`, `application/x-tgsticker`, `application/gzip`, …
 
-Ref: `apps/tool/postbox_parser.py:134-208`.
+Ref: `detect_mime_type` in `apps/tg_core/postbox/media.py:28-86`.
 
 ---
 
@@ -358,7 +359,7 @@ Ref: `apps/tool/postbox_parser.py:134-208`.
 - Validation range: `1_000_000_000 < ts < 2_000_000_000` (Sept 2001 – May 2033) — anything outside is parser noise.
 - JS convention: multiply by 1000 for `new Date(ts * 1000)`.
 
-Refs: `apps/tool/postbox_parser.py:534-536`, `apps/web/src/lib/format.ts:10`.
+Refs: `apps/tg_core/postbox/messages.py:97-100`, `apps/web/src/lib/format.ts:10`.
 
 ---
 
@@ -373,7 +374,7 @@ patternColor, textColor, innerColor, outerColor, patternFileId
 
 Heuristics: reject if length > 100 KB or printable-ratio < 50 %.
 
-Ref: `apps/tool/postbox_parser.py:100-131,243-270`.
+Ref: `_looks_like_metadata` and `extract_text_from_message` in `apps/tg_core/postbox/messages.py:12-82`.
 
 ---
 
@@ -392,7 +393,7 @@ messages, secret-chat tombstones, media refs) live in `db_sqlite-wal`
 until a checkpoint merges them. Dropping the WAL silently loses the last
 few megabytes of activity, including photos deleted seconds before backup.
 
-Ref: `apps/tool/tg-backup.sh:27-45`.
+Ref: `RSYNC_OPTS` in `apps/tool/tg-backup.sh:52-70`.
 
 ---
 
@@ -410,7 +411,7 @@ Ref: `apps/tool/tg-backup.sh:27-45`.
 
 ## 12. Parser output (per-account)
 
-After `./tg-viewer parse` runs, each `account-{id}/parsed_data/` contains:
+After `./tg-viewer parse` runs, each `parsed_data/account-{id}/` contains:
 
 | File | Contents |
 |------|----------|
@@ -419,9 +420,13 @@ After `./tg-viewer parse` runs, each `account-{id}/parsed_data/` contains:
 | `conversations_index.json` | `[{peer_id, all_peer_ids, peer_name, peer_username, message_count, messages: [...]}]` |
 | `messages_fts.json` | Rows from `ft41_content` (often the only place deleted messages survive) |
 | `media_catalog.json` | File inventory with `linked_message: {peer_id, peer_name, timestamp, date, width?, height?, thumbnail?}` (null when uncorrelated) |
-| `summary.json` | `{ "backup_dir": <str>, ... }` plus per-account counts |
+| `storage_catalog.json` | Rows from the plaintext storage sidecar DBs, including tombstones (`on_disk=false`) |
+| `log_events.json` | MTProto log events cross-referenced against `t7` |
+| `ghosts_history.json` | Run-vs-run diff against the previous snapshot |
 
-Refs: `apps/api/loader.py:15-72`, `docs/output-format.md`.
+`parsed_data/summary.json` sits one level up: `{ "backup_dir": <str>, ... }` plus per-account counts.
+
+Refs: `apps/api/loader.py:68-116`, `docs/output-format.md`.
 
 ---
 
@@ -443,4 +448,4 @@ Useful flags:
 - `--host` / `--port` — webui binding (default `127.0.0.1:5000`)
 - `apps/tool/tg-backup.sh --batch` — non-interactive mode for scripted runs
 
-API: FastAPI mounted at `/api/*`, React bundle from `apps/web/dist/`, OpenAPI schema at `/openapi.json`. See [`docs/api.md`](api.md).
+API: FastAPI mounted at `/api/*`, Svelte bundle from `apps/web/dist/`, OpenAPI schema at `/openapi.json`. See [`docs/api.md`](api.md).

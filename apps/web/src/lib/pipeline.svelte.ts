@@ -1,0 +1,132 @@
+import { api, ApiError, onArchiveNotLoaded, type Schemas } from "../api/client";
+
+export type PipelineRun = Schemas["PipelineRun"];
+export type StageStatus = Schemas["StageStatus"];
+export type CaptureStatus = Schemas["CaptureStatus"];
+export type ArchiveInfo = Schemas["ArchiveInfo"];
+
+const RUNNING_POLL_MS = 1500;
+const IDLE_POLL_MS = 15000;
+
+// Single source of pipeline and capture state for the header button, the Dashboard panel,
+// Settings and the "Archive not loaded" gate. Polls fast while a run is active.
+class PipelineStore {
+  run = $state<PipelineRun | null>(null);
+  capture = $state<CaptureStatus | null>(null);
+  // null until the first status answer, so pages are not gated on a guess.
+  archiveLoaded = $state<boolean | null>(null);
+  // Name and parser time of the loaded archive; null when none is loaded.
+  archive = $state<ArchiveInfo | null>(null);
+  error = $state<string | undefined>(undefined);
+  // Ticks while running so the active stage's duration counts up.
+  now = $state(Date.now());
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #ticker: ReturnType<typeof setInterval> | undefined;
+  #started = false;
+
+  get running(): boolean {
+    return this.run?.state === "running";
+  }
+
+  get label(): string {
+    const run = this.run;
+    if (!run) return "Idle";
+    if (run.state === "running") {
+      const stage = run.stages.find((s) => s.state === "running");
+      return stage ? `${stage.label} · Running` : "Running";
+    }
+    if (run.state === "failed") {
+      const stage = run.stages.find((s) => s.state === "failed");
+      return stage ? `Failed: ${stage.label}` : "Failed";
+    }
+    return "Done";
+  }
+
+  start() {
+    if (this.#started) return;
+    this.#started = true;
+    onArchiveNotLoaded(() => {
+      if (this.archiveLoaded !== false) {
+        this.archiveLoaded = false;
+        void this.refresh();
+      }
+    });
+    void this.refresh();
+  }
+
+  async refresh() {
+    clearTimeout(this.#timer);
+    try {
+      const status = await api.pipelineStatus();
+      this.run = status.run;
+      this.capture = status.capture;
+      this.archiveLoaded = status.archive_loaded;
+      this.archive = status.archive ?? null;
+      this.error = undefined;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    }
+    this.#syncTicker();
+    this.#timer = setTimeout(() => void this.refresh(), this.running || this.capture?.state === "starting" ? RUNNING_POLL_MS : IDLE_POLL_MS);
+  }
+
+  // Resolves to a message for the UI; a 409 means another run is active.
+  async startRun(): Promise<{ ok: boolean; message: string }> {
+    try {
+      this.run = await api.startPipelineRun();
+      this.#syncTicker();
+      void this.refresh();
+      return { ok: true, message: "Pipeline run started. Progress shows on the Dashboard and in the header." };
+    } catch (err) {
+      void this.refresh();
+      if (err instanceof ApiError && err.status === 409) {
+        return { ok: false, message: "A pipeline run is already in progress. Wait for it to finish, then try again." };
+      }
+      return { ok: false, message: `Could not start the pipeline: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+
+  #syncTicker() {
+    if (this.running && !this.#ticker) {
+      this.#ticker = setInterval(() => (this.now = Date.now()), 1000);
+    } else if (!this.running && this.#ticker) {
+      clearInterval(this.#ticker);
+      this.#ticker = undefined;
+      this.now = Date.now();
+    }
+  }
+}
+
+export const pipeline = new PipelineStore();
+
+export function stageDuration(stage: StageStatus, now: number): string {
+  if (!stage.started_at) return "";
+  const end = stage.finished_at ? Date.parse(stage.finished_at) : now;
+  const seconds = Math.max(0, Math.round((end - Date.parse(stage.started_at)) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+export const captureStateLabel: Record<CaptureStatus["state"], string> = {
+  stopped: "Stopped",
+  starting: "Starting",
+  running: "Running",
+  failed: "Failed",
+  managed_by_launchd: "Managed by launchd",
+  running_elsewhere: "Running elsewhere",
+};
+
+export function clockTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleTimeString("en-GB");
+}
+
+const snapshotDay = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+// Header caption: "<archive> / <date> snapshot", using only what the API recorded.
+export function archiveCaption(loaded: boolean | null, archive: ArchiveInfo | null): string {
+  if (loaded === null) return "";
+  if (!loaded || !archive) return "No archive loaded";
+  if (!archive.parsed_at) return `${archive.name} / snapshot date not recorded`;
+  return `${archive.name} / ${snapshotDay.format(new Date(archive.parsed_at))} snapshot (UTC)`;
+}

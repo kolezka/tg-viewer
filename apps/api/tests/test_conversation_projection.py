@@ -5,7 +5,7 @@ from contextlib import closing
 
 import pytest
 
-from tool.postbox_parser import export_account
+from tool.postbox.export import export_account
 
 
 @pytest.mark.parametrize('populated', [False, True])

@@ -1,18 +1,169 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Design tokens from the v23 workspace prototype. */
+:root {
+  --paper: #fff;
+  --bg: #f4f6fa;
+  --ink: #17243a;
+  --sub: #506079;
+  --line: #dce2eb;
+  --accent: #2659ca;
+  --wash: #eaf1ff;
+  --hot: #3d6aeb;
+  --danger: #b42318;
+  --danger-wash: #fdecea;
+  --nav-bg: #122039;
+  --nav-ink: #e5ebf5;
+  --nav-sub: #a6bad7;
+  --nav-hover: #1c2f52;
+  --nav-on: #28457b;
+  --nav-on-edge: #83abff;
+  --focus: #e8954d;
+  --console-bg: #101827;
+  --console-ink: #d7e3ef;
+  --console-sub: #acbdcf;
+  --console-line: #2a384b;
+  --console-field: #1c293d;
+  --console-field-line: #4d6178;
+  color-scheme: light;
+}
 
-@layer components {
-  .conv-bubble {
-    @apply px-3 py-2 mb-1 rounded-xl max-w-[80%] break-words shadow-sm;
-  }
-  .conv-bubble-incoming {
-    @apply bg-tg-incoming self-start rounded-bl-sm;
-  }
-  .conv-bubble-outgoing {
-    @apply bg-tg-outgoing self-end rounded-br-sm;
-  }
-  .conv-bubble-unknown {
-    @apply bg-tg-unknown self-center border border-dashed border-yellow-600 max-w-[70%];
-  }
+:root.dark {
+  --paper: #192132;
+  --bg: #111827;
+  --ink: #edf2fc;
+  --sub: #b1bed3;
+  --line: #344054;
+  --accent: #92b3ff;
+  --wash: #253757;
+  --hot: #81a9ff;
+  --danger: #ff9b8f;
+  --danger-wash: #3b2226;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 7px 10px;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+input,
+select {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 10px;
+}
+
+a {
+  color: var(--accent);
+}
+
+h1 {
+  font-size: clamp(23px, 2.4vw, 32px);
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  line-height: 1.07;
+  margin: 4px 0 15px;
+}
+
+h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0 0 10px;
+}
+
+p {
+  margin: 6px 0 12px;
+}
+
+code {
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.stack {
+  display: grid;
+  gap: 12px;
+}
+
+.muted {
+  color: var(--sub);
+}
+
+.status {
+  color: var(--sub);
+  margin: 12px 0;
+}
+
+.error {
+  color: var(--danger);
+  background: var(--danger-wash);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--wash);
+  color: var(--accent);
+}
+
+.badge.danger {
+  background: var(--danger);
+  color: var(--paper);
+}
+
+/* Rows and conversations from the synced Telegram account archive. */
+.badge.online {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.badge.deleted {
+  background: var(--danger-wash);
+  color: var(--danger);
 }

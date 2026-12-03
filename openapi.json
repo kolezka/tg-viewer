@@ -1,6 +1,252 @@
 {
   "components": {
     "schemas": {
+      "AccountSyncState": {
+        "enum": [
+          "idle",
+          "needs_login",
+          "syncing",
+          "listening",
+          "error"
+        ],
+        "title": "AccountSyncState",
+        "type": "string"
+      },
+      "AccountSyncStatus": {
+        "properties": {
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "archived_conversations": {
+            "default": 0,
+            "title": "Archived Conversations",
+            "type": "integer"
+          },
+          "archived_messages": {
+            "default": 0,
+            "title": "Archived Messages",
+            "type": "integer"
+          },
+          "dialogs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DialogProgress"
+            },
+            "title": "Dialogs",
+            "type": "array"
+          },
+          "dialogs_done": {
+            "default": 0,
+            "title": "Dialogs Done",
+            "type": "integer"
+          },
+          "dialogs_total": {
+            "default": 0,
+            "title": "Dialogs Total",
+            "type": "integer"
+          },
+          "fake_client": {
+            "default": false,
+            "title": "Fake Client",
+            "type": "boolean"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_update_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Update At"
+          },
+          "listening_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listening Since"
+          },
+          "live_updates": {
+            "default": 0,
+            "title": "Live Updates",
+            "type": "integer"
+          },
+          "logged_in": {
+            "title": "Logged In",
+            "type": "boolean"
+          },
+          "login_step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginStep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observation_gaps": {
+            "default": 0,
+            "title": "Observation Gaps",
+            "type": "integer"
+          },
+          "reconnecting": {
+            "default": false,
+            "title": "Reconnecting",
+            "type": "boolean"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountSyncState"
+          },
+          "unresolved_deletions": {
+            "default": 0,
+            "title": "Unresolved Deletions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "logged_in"
+        ],
+        "title": "AccountSyncStatus",
+        "type": "object"
+      },
+      "ArchiveInfo": {
+        "description": "The loaded archive, for the header caption. Paths stay server-side.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parsed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parsed At"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ArchiveInfo",
+        "type": "object"
+      },
+      "CaptureState": {
+        "enum": [
+          "stopped",
+          "starting",
+          "running",
+          "failed",
+          "managed_by_launchd",
+          "running_elsewhere"
+        ],
+        "title": "CaptureState",
+        "type": "string"
+      },
+      "CaptureStatus": {
+        "properties": {
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaptureState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CaptureStatus",
+        "type": "object"
+      },
       "Chat": {
         "properties": {
           "all_peer_ids": {
@@ -50,6 +296,21 @@
             "title": "Name",
             "type": "string"
           },
+          "online_count": {
+            "default": 0,
+            "title": "Online Count",
+            "type": "integer"
+          },
+          "origin": {
+            "default": "local",
+            "enum": [
+              "local",
+              "online",
+              "both"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -70,6 +331,23 @@
           "databases"
         ],
         "title": "Chat",
+        "type": "object"
+      },
+      "CollectionSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "local_change_capture": {
+            "default": false,
+            "title": "Local Change Capture",
+            "type": "boolean"
+          },
+          "telegram_account_sync": {
+            "default": false,
+            "title": "Telegram Account Sync",
+            "type": "boolean"
+          }
+        },
+        "title": "CollectionSettings",
         "type": "object"
       },
       "DatabaseDetail": {
@@ -151,6 +429,46 @@
           "tables"
         ],
         "title": "DatabaseSummary",
+        "type": "object"
+      },
+      "DialogProgress": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "messages": {
+            "default": 0,
+            "title": "Messages",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "syncing",
+              "done",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "state"
+        ],
+        "title": "DialogProgress",
         "type": "object"
       },
       "ExportData": {
@@ -700,6 +1018,67 @@
         "title": "LogEventPage",
         "type": "object"
       },
+      "LoginCode": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "LoginCode",
+        "type": "object"
+      },
+      "LoginPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "LoginPassword",
+        "type": "object"
+      },
+      "LoginStart": {
+        "additionalProperties": false,
+        "properties": {
+          "api_hash": {
+            "title": "Api Hash",
+            "type": "string"
+          },
+          "api_id": {
+            "title": "Api Id",
+            "type": "string"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_id",
+          "api_hash",
+          "phone"
+        ],
+        "title": "LoginStart",
+        "type": "object"
+      },
+      "LoginStep": {
+        "enum": [
+          "credentials",
+          "code",
+          "password"
+        ],
+        "title": "LoginStep",
+        "type": "string"
+      },
       "MediaItem": {
         "properties": {
           "account": {
@@ -848,9 +1227,120 @@
         "title": "MediaPage",
         "type": "object"
       },
-      "Message": {
+      "Membership": {
+        "description": "A conversation this archive records the person in.\n\n`source` names the evidence. Only \"direct_chat\" (a private or secret\nconversation whose peer is the person) exists today; group membership\nneeds sender data the parser does not emit yet.",
+        "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "message_count": {
+            "default": 0,
+            "title": "Message Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "default": "direct_chat",
+            "title": "Source",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat_id",
+          "name",
+          "type"
+        ],
+        "title": "Membership",
+        "type": "object"
+      },
+      "MessageFlow": {
+        "description": "Weekly sent/received counts over the parsed message rows.\n\nCovers the same rows as `Stats.total_messages` (recovered FTS text is not\nincluded). Only weeks holding at least one row are listed, oldest first, so\none stray timestamp cannot expand the series into thousands of empty weeks.\nRows without a positive numeric `timestamp` are not placed in any week;\nthey are counted in `undated_*` instead, so\nsum(week counts) + undated_total == total_messages.",
+        "properties": {
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "undated_received": {
+            "title": "Undated Received",
+            "type": "integer"
+          },
+          "undated_sent": {
+            "title": "Undated Sent",
+            "type": "integer"
+          },
+          "undated_total": {
+            "title": "Undated Total",
+            "type": "integer"
+          },
+          "undated_unknown_direction": {
+            "title": "Undated Unknown Direction",
+            "type": "integer"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/WeekFlow"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "weeks",
+          "undated_sent",
+          "undated_received",
+          "undated_unknown_direction",
+          "undated_total"
+        ],
+        "title": "MessageFlow",
+        "type": "object"
+      },
+      "MessageRow": {
         "additionalProperties": true,
         "properties": {
+          "deleted": {
+            "default": false,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "key": {
+            "default": "",
+            "title": "Key",
+            "type": "string"
+          },
+          "origin": {
+            "default": "local",
+            "enum": [
+              "local",
+              "online"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "outgoing": {
             "anyOf": [
               {
@@ -876,6 +1366,14 @@
             ],
             "title": "Peer Id"
           },
+          "prior_versions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PriorVersion"
+            },
+            "title": "Prior Versions",
+            "type": "array"
+          },
           "text": {
             "default": "",
             "title": "Text",
@@ -899,21 +1397,66 @@
             "title": "Timestamp"
           }
         },
-        "title": "Message",
+        "title": "MessageRow",
         "type": "object"
       },
       "MessagesPage": {
         "properties": {
+          "anchor_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Offset"
+          },
+          "latest_timestamp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Timestamp"
+          },
           "messages": {
             "items": {
-              "$ref": "#/components/schemas/Message"
+              "$ref": "#/components/schemas/MessageRow"
             },
             "title": "Messages",
             "type": "array"
           },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "online_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "page": {
             "title": "Page",
             "type": "integer"
+          },
+          "peer_totals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Peer Totals",
+            "type": "object"
           },
           "per_page": {
             "title": "Per Page",
@@ -938,6 +1481,259 @@
         "title": "MessagesPage",
         "type": "object"
       },
+      "OnlineStatus": {
+        "description": "State of the account sync archive as last read.",
+        "properties": {
+          "accounts": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "conversations": {
+            "default": 0,
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "deleted": {
+            "default": 0,
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "edited": {
+            "default": 0,
+            "title": "Edited",
+            "type": "integer"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "messages": {
+            "default": 0,
+            "title": "Messages",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "ok",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "OnlineStatus",
+        "type": "object"
+      },
+      "PipelineHistory": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "PipelineHistory",
+        "type": "object"
+      },
+      "PipelineRun": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageStatus"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "started_at",
+          "stages"
+        ],
+        "title": "PipelineRun",
+        "type": "object"
+      },
+      "PipelineStatus": {
+        "properties": {
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archive_loaded": {
+            "title": "Archive Loaded",
+            "type": "boolean"
+          },
+          "capture": {
+            "$ref": "#/components/schemas/CaptureStatus"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PipelineRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "archive_loaded",
+          "run",
+          "capture"
+        ],
+        "title": "PipelineStatus",
+        "type": "object"
+      },
+      "PriorVersion": {
+        "properties": {
+          "observed_at": {
+            "title": "Observed At",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "observed_at"
+        ],
+        "title": "PriorVersion",
+        "type": "object"
+      },
+      "RunState": {
+        "enum": [
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "title": "RunState",
+        "type": "string"
+      },
+      "StageName": {
+        "enum": [
+          "backup",
+          "decrypt",
+          "parse",
+          "load_archive"
+        ],
+        "title": "StageName",
+        "type": "string"
+      },
+      "StageState": {
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed",
+          "skipped"
+        ],
+        "title": "StageState",
+        "type": "string"
+      },
+      "StageStatus": {
+        "properties": {
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/components/schemas/StageName"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "$ref": "#/components/schemas/StageState",
+            "default": "waiting"
+          }
+        },
+        "required": [
+          "name",
+          "label"
+        ],
+        "title": "StageStatus",
+        "type": "object"
+      },
       "Stats": {
         "properties": {
           "databases": {
@@ -951,6 +1747,26 @@
             "title": "Decrypted Databases",
             "type": "integer"
           },
+          "online": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "online_chats": {
+            "default": 0,
+            "title": "Online Chats",
+            "type": "integer"
+          },
+          "online_messages": {
+            "default": 0,
+            "title": "Online Messages",
+            "type": "integer"
+          },
           "total_chats": {
             "title": "Total Chats",
             "type": "integer"
@@ -959,9 +1775,20 @@
             "title": "Total Databases",
             "type": "integer"
           },
+          "total_media": {
+            "title": "Total Media",
+            "type": "integer"
+          },
           "total_messages": {
             "title": "Total Messages",
             "type": "integer"
+          },
+          "total_people": {
+            "title": "Total People",
+            "type": "integer"
+          },
+          "weekly_flow": {
+            "$ref": "#/components/schemas/MessageFlow"
           }
         },
         "required": [
@@ -969,7 +1796,10 @@
           "decrypted_databases",
           "total_messages",
           "total_chats",
-          "databases"
+          "total_people",
+          "total_media",
+          "databases",
+          "weekly_flow"
         ],
         "title": "Stats",
         "type": "object"
@@ -1089,6 +1919,19 @@
             ],
             "title": "Id"
           },
+          "is_bot": {
+            "default": false,
+            "title": "Is Bot",
+            "type": "boolean"
+          },
+          "memberships": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -1187,6 +2030,40 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WeekFlow": {
+        "description": "Message counts for one ISO 8601 week (Monday to Sunday, UTC).",
+        "properties": {
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "unknown_direction": {
+            "title": "Unknown Direction",
+            "type": "integer"
+          },
+          "week": {
+            "title": "Week",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week",
+          "start",
+          "sent",
+          "received",
+          "unknown_direction"
+        ],
+        "title": "WeekFlow",
+        "type": "object"
       }
     }
   },
@@ -1197,6 +2074,309 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account-sync/login": {
+      "post": {
+        "description": "Save api_id/api_hash, create a new session and ask Telegram to send a login code.",
+        "operationId": "account_sync_login_api_account_sync_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/cancel": {
+      "post": {
+        "operationId": "account_sync_login_cancel_api_account_sync_login_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Cancel",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/code": {
+      "post": {
+        "operationId": "account_sync_login_code_api_account_sync_login_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Code",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/login/password": {
+      "post": {
+        "operationId": "account_sync_login_password_api_account_sync_login_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Login Password",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/logout": {
+      "post": {
+        "description": "Stop sync, revoke the session at Telegram (log_out), delete the session and credentials files.",
+        "operationId": "account_sync_logout_api_account_sync_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Logout",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/runs": {
+      "post": {
+        "description": "Start one sync run now. 409 while one is running or before login.",
+        "operationId": "account_sync_start_api_account_sync_runs_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid input or rejected by Telegram (detail.code, detail.message)"
+          },
+          "409": {
+            "description": "Wrong login step, a sync is already running, or login needed"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Account Sync Start",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/account-sync/status": {
+      "get": {
+        "operationId": "account_sync_status_api_account_sync_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Account Sync Status",
+        "tags": [
+          "account-sync"
+        ]
+      }
+    },
+    "/api/capture/status": {
+      "get": {
+        "operationId": "capture_status_api_capture_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Capture Status",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/api/chats": {
       "get": {
         "operationId": "list_chats_api_chats_get",
@@ -1212,11 +2392,13 @@
             }
           },
           {
+            "description": "Comma-separated: user, bot, group, channel, secret, fts",
             "in": "query",
             "name": "type",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Comma-separated: user, bot, group, channel, secret, fts",
               "title": "Type",
               "type": "string"
             }
@@ -1228,6 +2410,71 @@
             "schema": {
               "default": "",
               "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated chat ids to keep",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated chat ids to keep",
+              "title": "Ids",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keep chats with a message at or after this Unix time",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep chats with a message at or after this Unix time",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Keep chats with a message at or before this Unix time",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Keep chats with a message at or before this Unix time",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Keep chats with rows from this source",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Keep chats with rows from this source",
+              "enum": [
+                "",
+                "local",
+                "online"
+              ],
+              "title": "Source",
               "type": "string"
             }
           }
@@ -1695,6 +2942,55 @@
             }
           },
           {
+            "description": "Comma-separated conversation peer ids; matches the linked message's peer",
+            "in": "query",
+            "name": "peer_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Comma-separated conversation peer ids; matches the linked message's peer",
+              "pattern": "^(-?\\d+(,-?\\d+)*)?$",
+              "title": "Peer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files.",
+              "title": "Until"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
@@ -1843,12 +3139,112 @@
             }
           },
           {
+            "description": "Comma-separated conversation peer ids",
             "in": "query",
             "name": "peer_id",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Comma-separated conversation peer ids",
               "title": "Peer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower bound, Unix seconds. Excludes undated FTS rows.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive lower bound, Unix seconds. Excludes undated FTS rows.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Inclusive upper bound, Unix seconds. Excludes undated FTS rows.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inclusive upper bound, Unix seconds. Excludes undated FTS rows.",
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Start index; overrides page",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start index; overrides page",
+              "title": "Offset"
+            }
+          },
+          {
+            "description": "Message key to locate; 404 when unknown or stale",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Message key to locate; 404 when unknown or stale",
+              "title": "Anchor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only rows from the local export or the online archive",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only rows from the local export or the online archive",
+              "enum": [
+                "",
+                "local",
+                "online"
+              ],
+              "title": "Source",
               "type": "string"
             }
           }
@@ -1878,6 +3274,142 @@
         "summary": "List Messages",
         "tags": [
           "messages"
+        ]
+      }
+    },
+    "/api/pipeline/runs": {
+      "get": {
+        "operationId": "pipeline_history_api_pipeline_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pipeline History",
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "post": {
+        "operationId": "start_pipeline_run_api_pipeline_runs_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "A pipeline run is already in progress"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "503": {
+            "description": "The server is shutting down"
+          }
+        },
+        "summary": "Start Pipeline Run",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/pipeline/status": {
+      "get": {
+        "operationId": "pipeline_status_api_pipeline_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pipeline Status",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/settings/collection": {
+      "get": {
+        "operationId": "get_collection_settings_api_settings_collection_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "description": "Settings file is malformed or unreadable"
+          }
+        },
+        "summary": "Get Collection Settings",
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "put": {
+        "operationId": "put_collection_settings_api_settings_collection_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "415": {
+            "description": "Body must be JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Collection Settings",
+        "tags": [
+          "pipeline"
         ]
       }
     },
@@ -1993,12 +3525,27 @@
         "operationId": "list_users_api_users_get",
         "parameters": [
           {
+            "description": "Matches display name, @username, phone or a recorded membership name",
             "in": "query",
             "name": "search",
             "required": false,
             "schema": {
               "default": "",
+              "description": "Matches display name, @username, phone or a recorded membership name",
               "title": "Search",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only people recorded in any of these comma-separated conversation ids (from /api/chats)",
+            "in": "query",
+            "name": "conversation",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only people recorded in any of these comma-separated conversation ids (from /api/chats)",
+              "pattern": "^(-?\\d+(,-?\\d+)*)?$",
+              "title": "Conversation",
               "type": "string"
             }
           },
@@ -2049,6 +3596,48 @@
           }
         },
         "summary": "List Users",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}": {
+      "get": {
+        "operationId": "get_user_api_users__user_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get User",
         "tags": [
           "users"
         ]

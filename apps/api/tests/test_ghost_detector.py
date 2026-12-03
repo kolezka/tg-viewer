@@ -1,9 +1,9 @@
-"""Unit tests for tool/ghost_detector.py."""
+"""Unit tests for tg_core/ghost_detector.py."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from tool.ghost_detector import (
+from tg_core.ghost_detector import (
     compare_snapshots,
     diff_snapshots,
     find_previous_snapshot,

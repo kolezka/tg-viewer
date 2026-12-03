@@ -15,7 +15,7 @@ tg-backup.sh  ->  tg_appstore_decrypt.py  ->  postbox_parser.py  ->  python -m a
    backup            decrypt                     parse                  webui
 ```
 
-`./tg-viewer` (bash) orchestrates these steps. Python modules under `apps/tool/` and `apps/api/` are run as packages from `apps/` (`python -m tool.postbox_parser`, `python -m api`), so both `tool` and `api` are top-level imports.
+`./tg-viewer` (bash) orchestrates these steps. Python modules under `apps/tool/` and `apps/api/` are run as packages from `apps/` (`python -m tool.postbox_parser`, `python -m api`), so `tool`, `api` and `tg_core` are top-level imports. `apps/tg_core/` holds the read-only library code (Postbox stage decoders in `tg_core.postbox`, forensics, ghost diff, storage catalog, archive store); the wheel ships `api` and `tg_core` only, not `tool`.
 
 **Decrypt.** `.tempkeyEncrypted` is AES-CBC with a SHA-512 derived key (default password `no-matter-key` when no local passcode is set). The result is a 48-byte raw key + salt. Key correctness is checked with MurmurHash3 x86_32, seed `0xF7CA7FD2`. SQLCipher is opened in raw-key mode with `PRAGMA cipher_default_plaintext_header_size = 32`.
 
@@ -31,20 +31,23 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 
 **Continuous capture.** `tg_daemon.py` runs backup, decrypt and parse every 5 minutes with `rsync --link-dest` so a snapshot costs only delta bytes, and prunes by a tiered retention policy. `tg_watcher.py` listens to FSEvents and copies new media into a content-addressed vault (`objects/<sha256>` + `index.jsonl`) to catch upload-then-purge files the daemon would miss. `launchd_install.py` wraps both in code-signed `.app` bundles so TCC remembers consent across restarts.
 
-**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is React + Bun with TanStack Query and Tailwind; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
+**Web UI.** `apps/api/app.py` registers routers (`databases`, `users`, `chats`, `messages`, `media`, `storage`, `stats`, `export_data`, `logs`, `ghosts`, `forensics`, `pipeline`) before optionally mounting `TG_VIEWER_WEB_DIST` as `StaticFiles(html=True)` at `/` (off by default; the combined launcher supplies its built frontend); the order matters because the catch-all static mount would otherwise shadow the API. State lives on `app.state.app_state` (`AppState`), not module globals. The frontend is Svelte 5 + TypeScript built with Vite (Bun as package manager and runner), plain CSS with design tokens, and hash routing; `apps/web/src/api/types.ts` is generated from the committed `openapi.json`.
+
+**Pipeline runs.** `apps/api/pipeline.py` runs Backup, Decrypt, Parse and Load archive one run at a time (`POST /api/pipeline/runs`, 409 while busy; `GET /api/pipeline/status`, `GET /api/pipeline/runs`). Subprocess stages go through an injectable `StageExecutor`; tests use fakes. Load archive swaps `app.state.app_state` in place. `python -m api --webui-first [data_dir]` starts with no archive; data endpoints then answer 503 `archive_not_loaded`. `GET/PUT /api/settings/collection` persists `local_change_capture` and `telegram_account_sync` (default false) to `$TG_VIEWER_SETTINGS` or `~/.config/tg-viewer/settings.json`; `local_change_capture` controls a supervised `tool.tg_watcher` process through `apps/api/capture.py` (`CaptureSupervisor` + injectable `CaptureLauncher`; `PUT` applies it, `python -m api` restores it at boot when true, `create_app(restore_capture=False)` by default so tests and OpenAPI export never start it), skipped with state `managed_by_launchd` when the launchd watcher agent is running, and `running_elsewhere` when another process holds the watcher's vault lock (`<vault>/.tg_watcher.lock`, an flock the watcher holds for its lifetime; a second watcher on the same vault exits 75). Status: `capture` in `GET /api/pipeline/status` and `GET /api/capture/status`. `telegram_account_sync` drives `apps/api/account_sync.py` (`AccountSyncManager`, Telethon behind an injectable client factory): `/api/account-sync/{status,login,login/code,login/password,login/cancel,logout,runs}` log in with the user's own api_id/api_hash through a new session, then sync every dialog into `<settings dir>/telegram-account/archive.sqlite3` with `tg_core.archive_sync` (resumable cursors). Credentials and session live in that 0700 folder as 0600 files, never in responses or logs; logout calls `log_out` and deletes both. Switch off cancels a run; one run at a time (409). Tests use `api.account_sync_fake` (conftest refuses the real factory); `TG_VIEWER_TEST_FAKE_TELEGRAM=synthetic-no-network` plus an explicit `TG_VIEWER_SETTINGS` selects it for browser checks. Tests inject fake launchers (conftest makes the default launcher refuse to start); `TG_VIEWER_TEST_FAKE_CAPTURE=ok|fail|launchd|elsewhere` is a test-only fake for browser checks. `./tg-viewer webui --first [DIR]` wraps `--webui-first` with the built frontend. In the UI, `src/lib/pipeline.svelte.ts` polls `/api/pipeline/status` (1.5 s while running, 15 s idle) and feeds the header Pipeline button, the Dashboard pipeline panel and Settings (collection switches, "Run full pipeline again", 409 shown as a message); any 503 `archive_not_loaded` makes every page except Dashboard and Settings show "Archive not loaded yet, see pipeline status". There is no env-gated fake executor, so running-state UI checks use mocked fetch, never a real POST.
 
 
 ## Commands
 
 ```bash
-./tg-viewer setup && source .venv/bin/activate   # venv, Python deps, bun install + build
+./tg-viewer setup && source .venv/bin/activate   # uv sync --locked into .venv, bun install + build
 
 ./tg-viewer full                                 # backup -> decrypt -> parse -> webui
 ./tg-viewer backup ./data
 ./tg-viewer decrypt ./data/tg_*/
 ./tg-viewer parse ./data/tg_*/
 ./tg-viewer webui ./data/tg_*/parsed_data        # builds apps/web/dist/ if missing
-./tg-viewer dev ./data/tg_*/parsed_data          # FastAPI :5000 + Bun HMR :5173 proxying /api, /docs, /openapi.json
+./tg-viewer webui --first [DIR]                  # WebUI-first: start with no archive, run the pipeline from the UI
+./tg-viewer dev ./data/tg_*/parsed_data          # FastAPI :5000 + Vite HMR :5173 proxying /api, /docs, /openapi.json
 
 ./tg-viewer ghosts [OLD NEW]                     # diff two parsed_data snapshots (defaults: two newest)
 ./tg-viewer daemon [DEST] [SECONDS]              # foreground capture loop, default ./tg_continuous every 300 s
@@ -63,7 +66,7 @@ Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id
 pytest                                            # backend suite, testpaths = apps/api/tests
 pytest apps/api/tests/test_fastapi_media.py       # one file
 pytest apps/api/tests/test_ghost_detector.py -k diff   # one test by name
-cd apps/web && bun run typecheck                  # tsc --noEmit
+cd apps/web && bun run typecheck                  # svelte-check
 cd apps/web && bun run codegen                    # regenerate src/api/types.ts from committed openapi.json
 cd apps/web && bun run build                      # production bundle -> apps/web/dist/
 ```

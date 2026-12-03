@@ -48,6 +48,14 @@ If you've already run the pipeline and just want to open the web UI again, point
 ./tg-viewer webui ./tg_2026-04-26_01-26-40 --host 0.0.0.0   # bind all interfaces (LAN access)
 ```
 
+The server answers only to known `Host` header names, which blocks DNS rebinding from a web page you visit. Other names get `400 Invalid host header`. The allowed list is:
+
+- always `127.0.0.1`, `localhost` and `[::1]`, with any port;
+- the `--host` value when it names one address or host (`--host 192.168.1.5`);
+- every name in `TG_VIEWER_ALLOWED_HOSTS`, comma-separated, without ports.
+
+A wildcard bind such as `--host 0.0.0.0` does not say which name clients use, so it adds nothing. Set the names yourself, for example `TG_VIEWER_ALLOWED_HOSTS=192.168.1.5,mymac.local ./tg-viewer webui DIR --host 0.0.0.0`. Wildcard entries such as `*` are refused. Independently, `POST` and `PUT` requests whose `Origin` header is present and is not the server's own origin get `403`. The server still has no authentication: anyone who can reach an allowed name can read the archive.
+
 ### Re-parse without re-backing-up
 
 The parser is idempotent — re-running it overwrites `parsed_data/` in place. Useful after pulling parser updates or tweaking extraction logic:
@@ -155,6 +163,25 @@ The parser auto-discovers every `account-*/` directory under the backup root. If
 ```
 
 The web UI loads every account directory it finds in `parsed_data/`, so the Chats / Media / Users tabs aggregate across all accounts. Each result row carries the `_account` field so you can tell which account it came from.
+
+### Telegram account sync
+
+Settings, "Telegram account sync", copies your own account over the Telegram API into a local archive store. It never reads the Telegram app's own session or data: it logs in through a new session that only this app uses.
+
+1. Open <https://my.telegram.org/apps>, log in with your phone number and create an app under "API development tools". Copy `api_id` (a number) and `api_hash` (32 hex characters). Treat `api_hash` as a password.
+2. In Settings, enter `api_id`, `api_hash` and your phone number, then "Send login code". Telegram sends a code to your Telegram app or by SMS.
+3. Enter the code. If the account has two-step verification, enter its password next.
+4. Turn the switch on (or press "Sync now"). Each chat is fetched page by page from newest to oldest; progress shows per chat. A stopped run resumes where it left off. Turning the switch off cancels a running sync. With the switch on, `python -m api` starts a sync again at boot.
+
+Files live next to the settings file (`$TG_VIEWER_SETTINGS` or `~/.config/tg-viewer/settings.json`) in `telegram-account/`, a 0700 folder:
+
+| File | Contents |
+|------|----------|
+| `credentials.json` (0600) | api_id, api_hash, phone |
+| `account.session` (0600) | the Telethon session; anyone holding it can act as your account |
+| `archive.sqlite3` (0600) | synced messages in the v2 archive store (`tg_core.archive_store`) |
+
+These values never appear in API responses or logs, and error reasons are redacted. "Log out" stops any sync, asks Telegram to end the session (`log_out`) and deletes `credentials.json` and `account.session`, even when Telegram cannot be reached; the archive stays. You can also end the session from Telegram, Settings, Devices. The archive is not shown in the web UI yet; query it with the archive CLI tools (see "Compare one conversation in a v2 SQLite archive").
 
 ### Cleaning up
 

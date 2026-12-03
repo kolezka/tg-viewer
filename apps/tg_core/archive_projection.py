@@ -7,7 +7,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .archive_store import _APPLICATION_ID, _VERSION
+from .archive_store import _APPLICATION_ID, READABLE_VERSIONS
 
 
 def project(archive: Path, account: str, peer: str, output: Path) -> None:
@@ -15,7 +15,7 @@ def project(archive: Path, account: str, peer: str, output: Path) -> None:
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute('BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] != _VERSION):
+                db.execute('PRAGMA user_version').fetchone()[0] not in READABLE_VERSIONS):
             raise ValueError('unsupported archive database')
         history = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
         if history is None:

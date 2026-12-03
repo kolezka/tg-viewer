@@ -10,7 +10,7 @@ BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
-REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
+LOCK_FILE="$SCRIPT_DIR/uv.lock"
 
 # ── Colors ────────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; BLUE='\033[0;34m'; NC='\033[0m'
@@ -92,7 +92,11 @@ COMMANDS:
     decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
-    dev DIR             Start dev stack (FastAPI on 5000 + Bun on 5173 with proxy)
+    webui --first [DIR] Start web UI before any archive exists (WebUI-first).
+                        Pages show "Archive not loaded yet" until a pipeline
+                        run from the UI loads one. DIR is optional and may be
+                        missing or empty; an existing parsed_data loads as usual.
+    dev DIR             Start dev stack (FastAPI on 5000 + Vite on 5173 with proxy)
     full [DIR]          Run complete workflow: backup → decrypt → parse → webui
     ghosts [OLD NEW]    Diff two parsed_data snapshots; surface deleted messages.
                         Without args: auto-picks the two newest parsed_data dirs.
@@ -125,6 +129,9 @@ WORKFLOW EXAMPLES:
     # Just start web UI with existing data
     ./tg-viewer webui ./path/to/parsed_data
 
+    # Open the UI first, then run Backup, Decrypt, Parse and Load archive from it
+    ./tg-viewer webui --first
+
 OPTIONS:
     --port PORT         Web UI port (default: 5000)
     --host HOST         Web UI host (default: 127.0.0.1)
@@ -132,6 +139,7 @@ OPTIONS:
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
+    --first             With webui: start in WebUI-first mode (python -m api --webui-first)
     --help, -h          Show this help
 
 NOTES:
@@ -171,28 +179,18 @@ setup_dependencies() {
         die "Python 3 is required. Please install Python 3 first."
     fi
 
-    # Install Python packages. Prefer a project-local virtualenv so PEP 668
-    # (Homebrew / Linux distro externally-managed environments) doesn't block
-    # the install. If a venv already exists or the user has a different
-    # workflow active (e.g. conda), respect it.
-    if [[ -f "$REQUIREMENTS_FILE" ]]; then
-        local pip_target=("python3" "-m" "pip" "install" "-r" "$REQUIREMENTS_FILE")
-        if [[ -n "${VIRTUAL_ENV:-}" || -n "${CONDA_PREFIX:-}" ]]; then
-            log "Installing Python deps into active env: ${VIRTUAL_ENV:-$CONDA_PREFIX}"
-            "${pip_target[@]}"
-        else
-            if [[ ! -d "$SCRIPT_DIR/.venv" ]]; then
-                log "Creating project virtualenv at .venv/"
-                python3 -m venv "$SCRIPT_DIR/.venv" || die "Could not create .venv (install python3-venv?)"
-            fi
-            log "Installing Python (api + tool) dependencies into .venv/"
-            "$SCRIPT_DIR/.venv/bin/python" -m pip install --upgrade pip >/dev/null
-            "$SCRIPT_DIR/.venv/bin/python" -m pip install -r "$REQUIREMENTS_FILE"
-            ok "Python deps installed in .venv/ — activate with: source .venv/bin/activate"
-        fi
-    else
-        warn "Requirements file not found: $REQUIREMENTS_FILE"
+    # Install Python packages from uv.lock into the project .venv/. uv is
+    # required: a pip fallback would install unpinned versions.
+    local uv_bin
+    uv_bin="$(command -v uv || true)"
+    [[ -n "$uv_bin" ]] || die "uv is required to install Python deps from uv.lock.\nInstall it with: brew install uv  (or: curl -LsSf https://astral.sh/uv/install.sh | sh), then re-run ./tg-viewer setup"
+    [[ -f "$LOCK_FILE" ]] || die "Lock file not found: $LOCK_FILE"
+    if [[ -n "${VIRTUAL_ENV:-}" && "$VIRTUAL_ENV" != "$SCRIPT_DIR/.venv" ]]; then
+        warn "Ignoring active env $VIRTUAL_ENV; installing into $SCRIPT_DIR/.venv/"
     fi
+    log "Installing Python (api + tool) dependencies from uv.lock into .venv/"
+    (cd "$SCRIPT_DIR" && VIRTUAL_ENV= "$uv_bin" sync --locked) || die "uv sync --locked failed"
+    ok "Python deps installed in .venv/ (activate with: source .venv/bin/activate)"
 
     # Make scripts executable
     for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
@@ -308,6 +306,7 @@ run_webui() {
     local data_dir="$1"
     local port="${2:-5000}"
     local host="${3:-127.0.0.1}"
+    local first="${4:-false}"
     
     title "Step 4: Starting Web UI"
     
@@ -315,17 +314,35 @@ run_webui() {
         die "Web UI package not found: $WEBUI_SCRIPT_DIR"
     fi
 
-    if [[ ! -d "$data_dir" ]]; then
+    if [[ "$first" != true && ! -d "$data_dir" ]]; then
         die "Data directory not found: $data_dir"
     fi
 
-    # Build the React frontend if it hasn't been built yet
+    # Build the Svelte frontend if it hasn't been built yet
     if [[ ! -d "$SCRIPT_DIR/apps/web/dist" ]]; then
         log "Building frontend (apps/web/dist/ not found)..."
         if ! command -v bun >/dev/null 2>&1; then
             die "bun is required but not found in PATH. Install from https://bun.sh"
         fi
         (cd "$SCRIPT_DIR/apps/web" && bun install && bun run build) || die "Frontend build failed"
+    fi
+
+    if [[ "$first" == true ]]; then
+        # WebUI-first: the API starts with no archive (data endpoints answer 503
+        # archive_not_loaded) and the UI drives the pipeline. A missing or empty
+        # DIR is fine; an existing parsed_data still loads.
+        local first_args=(--webui-first)
+        if [[ -n "$data_dir" ]]; then
+            local abs_first="$data_dir"
+            [[ -d "$data_dir" ]] && abs_first="$(cd "$data_dir" && pwd)"
+            [[ "$abs_first" = /* ]] || abs_first="$PWD/$abs_first"
+            first_args=("$abs_first" --webui-first)
+            log "Data directory: $(_redact_path "$abs_first")"
+        fi
+        log "Starting web interface in WebUI-first mode..."
+        log "URL: http://$host:$port"
+        (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" python3 -m api "${first_args[@]}" --host "$host" --port "$port")
+        return
     fi
 
     # Resolve to absolute path so the subshell `cd "$SCRIPT_DIR"` doesn't break a relative data_dir
@@ -349,7 +366,7 @@ run_webui() {
 run_dev() {
     local data_dir="$1"
 
-    title "Dev stack: FastAPI (5000) + Bun (5173)"
+    title "Dev stack: FastAPI (5000) + Vite (5173)"
 
     [[ -d "$data_dir" ]] || die "Data directory not found: $data_dir"
     [[ -d "$SCRIPT_DIR/apps/web" ]] || die "apps/web/ workspace not found at $SCRIPT_DIR/apps/web"
@@ -367,7 +384,7 @@ run_dev() {
     abs_data_dir="$(cd "$data_dir" && pwd)"
 
     log "FastAPI:  http://127.0.0.1:5000"
-    log "Bun dev:  http://127.0.0.1:5173 (proxies API to FastAPI)"
+    log "Vite dev: http://127.0.0.1:5173 (proxies API to FastAPI)"
     log "Press Ctrl+C to stop both"
 
     local account_arg=()
@@ -382,13 +399,9 @@ run_dev() {
     (cd "$SCRIPT_DIR/apps" && python3 -m api "$abs_data_dir" --port 5000 "${account_arg[@]+"${account_arg[@]}"}") &
     local api_pid=$!
 
-    # Start Tailwind watcher in background
-    (cd "$SCRIPT_DIR/apps/web" && bun run css:watch) &
-    local css_pid=$!
-
-    # Foreground: Bun dev server (Ctrl+C kills group). EXIT covers normal/set -e
-    # exit too, so the background api + css watchers don't get orphaned.
-    trap "kill $api_pid $css_pid 2>/dev/null" INT TERM EXIT
+    # Foreground: Vite dev server via Bun (Ctrl+C kills group). EXIT covers
+    # normal/set -e exit too, so the background API doesn't get orphaned.
+    trap "kill $api_pid 2>/dev/null" INT TERM EXIT
     (cd "$SCRIPT_DIR/apps/web" && bun run dev)
 }
 
@@ -501,7 +514,7 @@ run_ghosts() {
     (cd "$SCRIPT_DIR/apps" && OLD_PARSED="$old_parsed" NEW_PARSED="$new_parsed" OUT="$out" python3 -c "
 import json, os, sys
 sys.path.insert(0, '.')
-from tool import ghost_detector
+from tg_core import ghost_detector
 from pathlib import Path
 result = ghost_detector.compare_snapshots(Path(os.environ['OLD_PARSED']), Path(os.environ['NEW_PARSED']))
 with open(os.environ['OUT'], 'w') as f:
@@ -589,6 +602,7 @@ main() {
     local port="5000"
     local host="127.0.0.1"
     local redact=false
+    local first=false
     local positionals=()
 
     # Parse global options from anywhere in the arg list. Both forms work:
@@ -601,6 +615,7 @@ main() {
             --host) host="$2"; shift 2 ;;
             --account) account_raw="$2"; shift 2 ;;
             --redact) redact=true; shift ;;
+            --first) first=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option: $1" ;;
             *) positionals+=("$1"); shift ;;
@@ -640,8 +655,12 @@ main() {
             ;;
         webui)
             check_dependencies
-            [[ -n "${2:-}" ]] || die "Usage: $0 webui <data_dir>"
-            run_webui "$2" "$port" "$host"
+            if [[ "$first" == true ]]; then
+                run_webui "${2:-}" "$port" "$host" true
+            else
+                [[ -n "${2:-}" ]] || die "Usage: $0 webui <data_dir> | $0 webui --first [data_dir]"
+                run_webui "$2" "$port" "$host"
+            fi
             ;;
         dev)
             check_dependencies

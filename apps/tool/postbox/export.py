@@ -6,12 +6,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from tg_core.postbox.conversations import ConversationProjection, project_conversations
+from tg_core.postbox.fts import parse_messages_from_fts
+from tg_core.postbox.media import build_media_catalog
+from tg_core.postbox.messages import parse_messages_from_t7
+from tg_core.postbox.peers import parse_peer_from_t2
 
 from .. import log_parser
-from .fts import parse_messages_from_fts
-from .media import build_media_catalog
-from .messages import parse_messages_from_t7
-from .peers import parse_peer_from_t2
 
 
 def export_account(
@@ -117,7 +117,7 @@ def export_account(
 
     # Step 3c: Build storage catalog (plaintext sidecar DBs — surfaces tombstones)
     if backup_dir is not None:
-        from ..storage_db_parser import build_storage_catalog
+        from tg_core.storage_db_parser import build_storage_catalog
         src_account_dir = backup_dir / f"account-{account_id}"
         try:
             storage_catalog = build_storage_catalog(src_account_dir, media_dir or Path())
@@ -136,7 +136,7 @@ def export_account(
     # Identifies messages that were in t7 last run but are gone now — independent
     # forensic signal alongside the in-process WAL detection.
     if backup_dir is not None:
-        from .. import ghost_detector
+        from tg_core import ghost_detector
         try:
             prev = ghost_detector.find_previous_snapshot(
                 output_dir.resolve(), backup_dir.parent.parent.resolve()

@@ -1,11 +1,19 @@
 """Gate requests on the accounts actually selected by the endpoint."""
 from fastapi import HTTPException, Request
 
+from api.online_archive import EMPTY, OnlineSnapshot
 from api.state import AppState
+
+ARCHIVE_NOT_LOADED = {
+    'code': 'archive_not_loaded',
+    'message': 'Archive not loaded yet. Start a pipeline run or wait for the current run to finish.',
+}
 
 
 def checked_state(request: Request, account: str = '') -> AppState:
     state = request.app.state.app_state
+    if not state.archive_loaded:
+        raise HTTPException(status_code=503, detail=ARCHIVE_NOT_LOADED)
     if state.invalid_legacy_master or (
         account in state.invalid_legacy_databases if account else bool(state.invalid_legacy_databases)
     ):
@@ -14,3 +22,17 @@ def checked_state(request: Request, account: str = '') -> AppState:
     if invalid:
         raise HTTPException(status_code=422, detail='Invalid or unreadable account export')
     return state
+
+
+def online_snapshot(request: Request, source: str = '') -> OnlineSnapshot:
+    """Current read of the account sync archive; EMPTY when no source is wired.
+
+    An unreadable archive is an error only when the request asks for the online
+    source alone; mixed requests still answer with local rows and report the
+    error in their `online_status` / `online` field.
+    """
+    holder = getattr(request.app.state, 'online_source', None)
+    online = holder.snapshot() if holder is not None else EMPTY
+    if source == 'online' and online.state == 'error':
+        raise HTTPException(status_code=503, detail={'code': 'online_archive_error', 'message': online.error})
+    return online

@@ -21,58 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from tg_core.postbox.database import open_database
+
 from . import log_parser, redact
-# Re-export the original parser interface for existing callers.
-from .postbox.export import (  # noqa: F401
-    export_account,
-)
-from .postbox.fts import (  # noqa: F401
-    parse_messages_from_fts,
-)
-from .postbox.media import (  # noqa: F401
-    MIME_SIGNATURES,
-    build_media_catalog,
-    build_media_index,
-    classify_media_type,
-    detect_mime_type,
-    extract_media_refs,
-    resolve_media_files,
-)
-from .postbox.messages import (  # noqa: F401
-    _MESSAGE_OPTIONAL_FIELDS,
-    _METADATA_SUBSTRINGS,
-    MESSAGE_FLAG_INCOMING,
-    METADATA_STRINGS,
-    _looks_like_metadata,
-    decode_message_flags,
-    extract_text_from_message,
-    message_is_outgoing,
-    parse_message_key,
-    parse_messages_from_t7,
-)
-from .postbox.peers import (  # noqa: F401
-    parse_peer_from_t2,
-)
+from .postbox.export import export_account
 from .snapshot_copy import database_copy
-
-
-def open_database(db_path: str, db_key: bytes, db_salt: bytes):
-    """Open SQLCipher database with Telegram settings."""
-    try:
-        import sqlcipher3
-    except ImportError:
-        print("ERROR: sqlcipher3 required. Install with: pip install sqlcipher3")
-        sys.exit(1)
-
-    hex_key = (db_key + db_salt).hex()
-    conn = sqlcipher3.connect(db_path)
-    conn.execute("PRAGMA cipher_default_plaintext_header_size = 32")
-    conn.execute(f'PRAGMA key = "x\'{hex_key}\'"')
-
-    # Verify
-    count = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
-    print(f"  Database opened: {count} schema objects")
-    return conn
 
 
 def main():

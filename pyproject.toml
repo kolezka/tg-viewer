@@ -7,7 +7,12 @@ name = "tg-viewer-api"
 version = "0.1.0"
 description = "Local read-only viewer API for parsed Telegram exports"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.110", "pydantic>=2.6", "uvicorn>=0.27"]
+dependencies = [
+    "fastapi>=0.110",
+    "pydantic>=2.6",
+    "telethon==1.46.0",
+    "uvicorn>=0.27",
+]
 
 [project.scripts]
 tg-viewer-archive-search = "tg_core.archive_search:main"

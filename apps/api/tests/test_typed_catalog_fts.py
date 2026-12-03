@@ -4,7 +4,7 @@ from contextlib import closing
 
 from tg_core.models import MediaItem
 from tg_core.postbox.fts import parse_messages_from_fts
-from tool.postbox_parser import build_media_catalog
+from tg_core.postbox.media import build_media_catalog
 
 
 def test_complete_sparse_media_output(tmp_path):

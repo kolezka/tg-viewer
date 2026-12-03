@@ -4,6 +4,151 @@
  */
 
 export interface paths {
+    "/api/account-sync/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Login
+         * @description Save api_id/api_hash, create a new session and ask Telegram to send a login code.
+         */
+        post: operations["account_sync_login_api_account_sync_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Cancel */
+        post: operations["account_sync_login_cancel_api_account_sync_login_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Code */
+        post: operations["account_sync_login_code_api_account_sync_login_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/login/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Sync Login Password */
+        post: operations["account_sync_login_password_api_account_sync_login_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Logout
+         * @description Stop sync, revoke the session at Telegram (log_out), delete the session and credentials files.
+         */
+        post: operations["account_sync_logout_api_account_sync_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Account Sync Start
+         * @description Start one sync run now. 409 while one is running or before login.
+         */
+        post: operations["account_sync_start_api_account_sync_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account-sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Sync Status */
+        get: operations["account_sync_status_api_account_sync_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/capture/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Capture Status */
+        get: operations["capture_status_api_capture_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chats": {
         parameters: {
             query?: never;
@@ -174,6 +319,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pipeline/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pipeline History */
+        get: operations["pipeline_history_api_pipeline_runs_get"];
+        put?: never;
+        /** Start Pipeline Run */
+        post: operations["start_pipeline_run_api_pipeline_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pipeline/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pipeline Status */
+        get: operations["pipeline_status_api_pipeline_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/collection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collection Settings */
+        get: operations["get_collection_settings_api_settings_collection_get"];
+        /** Put Collection Settings */
+        put: operations["put_collection_settings_api_settings_collection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats": {
         parameters: {
             query?: never;
@@ -225,10 +423,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get User */
+        get: operations["get_user_api_users__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccountSyncState
+         * @enum {string}
+         */
+        AccountSyncState: "idle" | "needs_login" | "syncing" | "listening" | "error";
+        /** AccountSyncStatus */
+        AccountSyncStatus: {
+            /** Account Name */
+            account_name?: string | null;
+            /**
+             * Archived Conversations
+             * @default 0
+             */
+            archived_conversations: number;
+            /**
+             * Archived Messages
+             * @default 0
+             */
+            archived_messages: number;
+            /**
+             * Dialogs
+             * @default []
+             */
+            dialogs: components["schemas"]["DialogProgress"][];
+            /**
+             * Dialogs Done
+             * @default 0
+             */
+            dialogs_done: number;
+            /**
+             * Dialogs Total
+             * @default 0
+             */
+            dialogs_total: number;
+            /**
+             * Fake Client
+             * @default false
+             */
+            fake_client: boolean;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Update At */
+            last_update_at?: string | null;
+            /** Listening Since */
+            listening_since?: string | null;
+            /**
+             * Live Updates
+             * @default 0
+             */
+            live_updates: number;
+            /** Logged In */
+            logged_in: boolean;
+            login_step?: components["schemas"]["LoginStep"] | null;
+            /**
+             * Observation Gaps
+             * @default 0
+             */
+            observation_gaps: number;
+            /**
+             * Reconnecting
+             * @default false
+             */
+            reconnecting: boolean;
+            /** Started At */
+            started_at?: string | null;
+            state: components["schemas"]["AccountSyncState"];
+            /**
+             * Unresolved Deletions
+             * @default 0
+             */
+            unresolved_deletions: number;
+        };
+        /**
+         * ArchiveInfo
+         * @description The loaded archive, for the header caption. Paths stay server-side.
+         */
+        ArchiveInfo: {
+            /** Name */
+            name: string;
+            /** Parsed At */
+            parsed_at?: string | null;
+        };
+        /**
+         * CaptureState
+         * @enum {string}
+         */
+        CaptureState: "stopped" | "starting" | "running" | "failed" | "managed_by_launchd" | "running_elsewhere";
+        /** CaptureStatus */
+        CaptureStatus: {
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Last Event At */
+            last_event_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            state: components["schemas"]["CaptureState"];
+        };
         /** Chat */
         Chat: {
             /** All Peer Ids */
@@ -245,6 +559,17 @@ export interface components {
             message_count: number;
             /** Name */
             name: string;
+            /**
+             * Online Count
+             * @default 0
+             */
+            online_count: number;
+            /**
+             * Origin
+             * @default local
+             * @enum {string}
+             */
+            origin: "local" | "online" | "both";
             /** Type */
             type: string;
             /**
@@ -252,6 +577,19 @@ export interface components {
              * @default
              */
             username: string;
+        };
+        /** CollectionSettings */
+        CollectionSettings: {
+            /**
+             * Local Change Capture
+             * @default false
+             */
+            local_change_capture: boolean;
+            /**
+             * Telegram Account Sync
+             * @default false
+             */
+            telegram_account_sync: boolean;
         };
         /** DatabaseDetail */
         DatabaseDetail: {
@@ -286,6 +624,23 @@ export interface components {
             name: string;
             /** Tables */
             tables: string[];
+        };
+        /** DialogProgress */
+        DialogProgress: {
+            /** Error */
+            error?: string | null;
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "syncing" | "done" | "error";
+            /** Title */
+            title: string;
         };
         /** ExportData */
         ExportData: {
@@ -530,6 +885,30 @@ export interface components {
             /** Total Pages */
             total_pages: number;
         };
+        /** LoginCode */
+        LoginCode: {
+            /** Code */
+            code: string;
+        };
+        /** LoginPassword */
+        LoginPassword: {
+            /** Password */
+            password: string;
+        };
+        /** LoginStart */
+        LoginStart: {
+            /** Api Hash */
+            api_hash: string;
+            /** Api Id */
+            api_id: string;
+            /** Phone */
+            phone: string;
+        };
+        /**
+         * LoginStep
+         * @enum {string}
+         */
+        LoginStep: "credentials" | "code" | "password";
         /** MediaItem */
         MediaItem: {
             /**
@@ -586,12 +965,91 @@ export interface components {
             /** Total Pages */
             total_pages: number;
         };
-        /** Message */
-        Message: {
+        /**
+         * Membership
+         * @description A conversation this archive records the person in.
+         *
+         *     `source` names the evidence. Only "direct_chat" (a private or secret
+         *     conversation whose peer is the person) exists today; group membership
+         *     needs sender data the parser does not emit yet.
+         */
+        Membership: {
+            /** Chat Id */
+            chat_id: string;
+            /**
+             * Message Count
+             * @default 0
+             */
+            message_count: number;
+            /** Name */
+            name: string;
+            /**
+             * Source
+             * @default direct_chat
+             */
+            source: string;
+            /** Type */
+            type: string;
+        };
+        /**
+         * MessageFlow
+         * @description Weekly sent/received counts over the parsed message rows.
+         *
+         *     Covers the same rows as `Stats.total_messages` (recovered FTS text is not
+         *     included). Only weeks holding at least one row are listed, oldest first, so
+         *     one stray timestamp cannot expand the series into thousands of empty weeks.
+         *     Rows without a positive numeric `timestamp` are not placed in any week;
+         *     they are counted in `undated_*` instead, so
+         *     sum(week counts) + undated_total == total_messages.
+         */
+        MessageFlow: {
+            /** Timezone */
+            timezone: string;
+            /** Undated Received */
+            undated_received: number;
+            /** Undated Sent */
+            undated_sent: number;
+            /** Undated Total */
+            undated_total: number;
+            /** Undated Unknown Direction */
+            undated_unknown_direction: number;
+            /** Weeks */
+            weeks: components["schemas"]["WeekFlow"][];
+        };
+        /** MessageRow */
+        MessageRow: {
+            /**
+             * Deleted
+             * @default false
+             */
+            deleted: boolean;
+            /** Deleted At */
+            deleted_at?: number | null;
+            /**
+             * Edited
+             * @default false
+             */
+            edited: boolean;
+            /**
+             * Key
+             * @default
+             */
+            key: string;
+            /**
+             * Origin
+             * @default local
+             * @enum {string}
+             */
+            origin: "local" | "online";
             /** Outgoing */
             outgoing?: boolean | null;
             /** Peer Id */
             peer_id?: number | string | null;
+            /**
+             * Prior Versions
+             * @default []
+             */
+            prior_versions: components["schemas"]["PriorVersion"][];
             /**
              * Text
              * @default
@@ -604,16 +1062,138 @@ export interface components {
         };
         /** MessagesPage */
         MessagesPage: {
+            /** Anchor Offset */
+            anchor_offset?: number | null;
+            /** Latest Timestamp */
+            latest_timestamp?: number | null;
             /** Messages */
-            messages: components["schemas"]["Message"][];
+            messages: components["schemas"]["MessageRow"][];
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            online_status?: components["schemas"]["OnlineStatus"] | null;
             /** Page */
             page: number;
+            /**
+             * Peer Totals
+             * @default {}
+             */
+            peer_totals: {
+                [key: string]: number;
+            };
             /** Per Page */
             per_page: number;
             /** Total */
             total: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /**
+         * OnlineStatus
+         * @description State of the account sync archive as last read.
+         */
+        OnlineStatus: {
+            /**
+             * Accounts
+             * @default []
+             */
+            accounts: string[];
+            /**
+             * Conversations
+             * @default 0
+             */
+            conversations: number;
+            /**
+             * Deleted
+             * @default 0
+             */
+            deleted: number;
+            /**
+             * Edited
+             * @default 0
+             */
+            edited: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "ok" | "error";
+        };
+        /** PipelineHistory */
+        PipelineHistory: {
+            /** Runs */
+            runs: components["schemas"]["PipelineRun"][];
+        };
+        /** PipelineRun */
+        PipelineRun: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Stages */
+            stages: components["schemas"]["StageStatus"][];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            state: components["schemas"]["RunState"];
+        };
+        /** PipelineStatus */
+        PipelineStatus: {
+            archive?: components["schemas"]["ArchiveInfo"] | null;
+            /** Archive Loaded */
+            archive_loaded: boolean;
+            capture: components["schemas"]["CaptureStatus"];
+            run: components["schemas"]["PipelineRun"] | null;
+        };
+        /** PriorVersion */
+        PriorVersion: {
+            /** Observed At */
+            observed_at: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * RunState
+         * @enum {string}
+         */
+        RunState: "running" | "succeeded" | "failed";
+        /**
+         * StageName
+         * @enum {string}
+         */
+        StageName: "backup" | "decrypt" | "parse" | "load_archive";
+        /**
+         * StageState
+         * @enum {string}
+         */
+        StageState: "waiting" | "running" | "done" | "failed" | "skipped";
+        /** StageStatus */
+        StageStatus: {
+            /** Failure Reason */
+            failure_reason?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Label */
+            label: string;
+            name: components["schemas"]["StageName"];
+            /** Started At */
+            started_at?: string | null;
+            /** @default waiting */
+            state: components["schemas"]["StageState"];
         };
         /** Stats */
         Stats: {
@@ -623,12 +1203,28 @@ export interface components {
             };
             /** Decrypted Databases */
             decrypted_databases: number;
+            online?: components["schemas"]["OnlineStatus"] | null;
+            /**
+             * Online Chats
+             * @default 0
+             */
+            online_chats: number;
+            /**
+             * Online Messages
+             * @default 0
+             */
+            online_messages: number;
             /** Total Chats */
             total_chats: number;
             /** Total Databases */
             total_databases: number;
+            /** Total Media */
+            total_media: number;
             /** Total Messages */
             total_messages: number;
+            /** Total People */
+            total_people: number;
+            weekly_flow: components["schemas"]["MessageFlow"];
         };
         /** StatsDb */
         StatsDb: {
@@ -683,6 +1279,16 @@ export interface components {
             database: string;
             /** Id */
             id: number | string;
+            /**
+             * Is Bot
+             * @default false
+             */
+            is_bot: boolean;
+            /**
+             * Memberships
+             * @default []
+             */
+            memberships: components["schemas"]["Membership"][];
             /** Name */
             name: string;
             /**
@@ -722,6 +1328,22 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * WeekFlow
+         * @description Message counts for one ISO 8601 week (Monday to Sunday, UTC).
+         */
+        WeekFlow: {
+            /** Received */
+            received: number;
+            /** Sent */
+            sent: number;
+            /** Start */
+            start: string;
+            /** Unknown Direction */
+            unknown_direction: number;
+            /** Week */
+            week: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -731,12 +1353,388 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    account_sync_login_api_account_sync_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_cancel_api_account_sync_login_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_code_api_account_sync_login_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginCode"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_login_password_api_account_sync_login_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_logout_api_account_sync_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_start_api_account_sync_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+            /** @description Invalid input or rejected by Telegram (detail.code, detail.message) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong login step, a sync is already running, or login needed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    account_sync_status_api_account_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncStatus"];
+                };
+            };
+        };
+    };
+    capture_status_api_capture_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureStatus"];
+                };
+            };
+        };
+    };
     list_chats_api_chats_get: {
         parameters: {
             query?: {
                 search?: string;
+                /** @description Comma-separated: user, bot, group, channel, secret, fts */
                 type?: string;
                 user_id?: string;
+                /** @description Comma-separated chat ids to keep */
+                ids?: string;
+                /** @description Keep chats with a message at or after this Unix time */
+                since?: number | null;
+                /** @description Keep chats with a message at or before this Unix time */
+                until?: number | null;
+                /** @description Keep chats with rows from this source */
+                source?: "" | "local" | "online";
             };
             header?: never;
             path?: never;
@@ -955,6 +1953,12 @@ export interface operations {
                 search?: string;
                 type?: string;
                 account?: string;
+                /** @description Comma-separated conversation peer ids; matches the linked message's peer */
+                peer_id?: string;
+                /** @description Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files. */
+                since?: number | null;
+                /** @description Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files. */
+                until?: number | null;
                 page?: number;
                 per_page?: number;
             };
@@ -1023,7 +2027,19 @@ export interface operations {
                 per_page?: number;
                 database?: string;
                 search?: string;
+                /** @description Comma-separated conversation peer ids */
                 peer_id?: string;
+                /** @description Inclusive lower bound, Unix seconds. Excludes undated FTS rows. */
+                since?: number | null;
+                /** @description Inclusive upper bound, Unix seconds. Excludes undated FTS rows. */
+                until?: number | null;
+                order?: "asc" | "desc";
+                /** @description Start index; overrides page */
+                offset?: number | null;
+                /** @description Message key to locate; 404 when unknown or stale */
+                anchor?: string;
+                /** @description Only rows from the local export or the online archive */
+                source?: "" | "local" | "online";
             };
             header?: never;
             path?: never;
@@ -1039,6 +2055,154 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MessagesPage"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pipeline_history_api_pipeline_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineHistory"];
+                };
+            };
+        };
+    };
+    start_pipeline_run_api_pipeline_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRun"];
+                };
+            };
+            /** @description A pipeline run is already in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server is shutting down */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    pipeline_status_api_pipeline_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineStatus"];
+                };
+            };
+        };
+    };
+    get_collection_settings_api_settings_collection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionSettings"];
+                };
+            };
+            /** @description Settings file is malformed or unreadable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_collection_settings_api_settings_collection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionSettings"];
+                };
+            };
+            /** @description Body must be JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -1109,7 +2273,10 @@ export interface operations {
     list_users_api_users_get: {
         parameters: {
             query?: {
+                /** @description Matches display name, @username, phone or a recorded membership name */
                 search?: string;
+                /** @description Only people recorded in any of these comma-separated conversation ids (from /api/chats) */
+                conversation?: string;
                 page?: number;
                 per_page?: number;
             };
@@ -1126,6 +2293,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsersPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_user_api_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
                 };
             };
             /** @description Validation Error */
