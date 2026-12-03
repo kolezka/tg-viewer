@@ -8,6 +8,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from api.online_archive import OnlineSnapshot
     from api.services.messages import MessageIndex
 
 
@@ -28,7 +29,7 @@ class AppState:
     # *reassigned* on (re)load — never mutated in place by the running app —
     # so we key the cache on its object identity: a reassignment yields a new
     # id() and transparently invalidates the memo.
-    _chat_count_cache: tuple[int, int] | None = field(
+    _chat_count_cache: tuple[int, Any, int] | None = field(
         default=None, repr=False, compare=False
     )
 
@@ -49,14 +50,15 @@ class AppState:
     def databases(self) -> dict[str, Any]:
         return self.telegram_data.get("databases", {})
 
-    def chat_count(self) -> int:
-        """len(compute_chats(self)), memoized while telegram_data is unchanged."""
+    def chat_count(self, online: OnlineSnapshot | None = None) -> int:
+        """len(compute_chats(self, online=...)), memoized while both sources are unchanged."""
         from api.chats_logic import compute_chats
+        from api.online_archive import EMPTY
 
-        token = id(self.telegram_data)
+        online = online or EMPTY
         cache = self._chat_count_cache
-        if cache is not None and cache[0] == token:
-            return cache[1]
-        count = len(compute_chats(self))
-        self._chat_count_cache = (token, count)
+        if cache is not None and cache[0] == id(self.telegram_data) and cache[1] is online:
+            return cache[2]
+        count = len(compute_chats(self, online=online))
+        self._chat_count_cache = (id(self.telegram_data), online, count)
         return count

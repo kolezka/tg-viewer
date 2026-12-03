@@ -535,6 +535,17 @@ export interface components {
             message_count: number;
             /** Name */
             name: string;
+            /**
+             * Online Count
+             * @default 0
+             */
+            online_count: number;
+            /**
+             * Origin
+             * @default local
+             * @enum {string}
+             */
+            origin: "local" | "online" | "both";
             /** Type */
             type: string;
             /**
@@ -984,14 +995,37 @@ export interface components {
         /** MessageRow */
         MessageRow: {
             /**
+             * Deleted
+             * @default false
+             */
+            deleted: boolean;
+            /** Deleted At */
+            deleted_at?: number | null;
+            /**
+             * Edited
+             * @default false
+             */
+            edited: boolean;
+            /**
              * Key
              * @default
              */
             key: string;
+            /**
+             * Origin
+             * @default local
+             * @enum {string}
+             */
+            origin: "local" | "online";
             /** Outgoing */
             outgoing?: boolean | null;
             /** Peer Id */
             peer_id?: number | string | null;
+            /**
+             * Prior Versions
+             * @default []
+             */
+            prior_versions: components["schemas"]["PriorVersion"][];
             /**
              * Text
              * @default
@@ -1015,6 +1049,7 @@ export interface components {
              * @default 0
              */
             offset: number;
+            online_status?: components["schemas"]["OnlineStatus"] | null;
             /** Page */
             page: number;
             /**
@@ -1030,6 +1065,47 @@ export interface components {
             total: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /**
+         * OnlineStatus
+         * @description State of the account sync archive as last read.
+         */
+        OnlineStatus: {
+            /**
+             * Accounts
+             * @default []
+             */
+            accounts: string[];
+            /**
+             * Conversations
+             * @default 0
+             */
+            conversations: number;
+            /**
+             * Deleted
+             * @default 0
+             */
+            deleted: number;
+            /**
+             * Edited
+             * @default 0
+             */
+            edited: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "ok" | "error";
         };
         /** PipelineHistory */
         PipelineHistory: {
@@ -1058,6 +1134,13 @@ export interface components {
             archive_loaded: boolean;
             capture: components["schemas"]["CaptureStatus"];
             run: components["schemas"]["PipelineRun"] | null;
+        };
+        /** PriorVersion */
+        PriorVersion: {
+            /** Observed At */
+            observed_at: number;
+            /** Text */
+            text: string;
         };
         /**
          * RunState
@@ -1096,6 +1179,17 @@ export interface components {
             };
             /** Decrypted Databases */
             decrypted_databases: number;
+            online?: components["schemas"]["OnlineStatus"] | null;
+            /**
+             * Online Chats
+             * @default 0
+             */
+            online_chats: number;
+            /**
+             * Online Messages
+             * @default 0
+             */
+            online_messages: number;
             /** Total Chats */
             total_chats: number;
             /** Total Databases */
@@ -1615,6 +1709,8 @@ export interface operations {
                 since?: number | null;
                 /** @description Keep chats with a message at or before this Unix time */
                 until?: number | null;
+                /** @description Keep chats with rows from this source */
+                source?: "" | "local" | "online";
             };
             header?: never;
             path?: never;
@@ -1918,6 +2014,8 @@ export interface operations {
                 offset?: number | null;
                 /** @description Message key to locate; 404 when unknown or stale */
                 anchor?: string;
+                /** @description Only rows from the local export or the online archive */
+                source?: "" | "local" | "online";
             };
             header?: never;
             path?: never;

@@ -251,6 +251,21 @@
             "title": "Name",
             "type": "string"
           },
+          "online_count": {
+            "default": 0,
+            "title": "Online Count",
+            "type": "integer"
+          },
+          "origin": {
+            "default": "local",
+            "enum": [
+              "local",
+              "online",
+              "both"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -1246,9 +1261,39 @@
       "MessageRow": {
         "additionalProperties": true,
         "properties": {
+          "deleted": {
+            "default": false,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "edited": {
+            "default": false,
+            "title": "Edited",
+            "type": "boolean"
+          },
           "key": {
             "default": "",
             "title": "Key",
+            "type": "string"
+          },
+          "origin": {
+            "default": "local",
+            "enum": [
+              "local",
+              "online"
+            ],
+            "title": "Origin",
             "type": "string"
           },
           "outgoing": {
@@ -1275,6 +1320,14 @@
               }
             ],
             "title": "Peer Id"
+          },
+          "prior_versions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PriorVersion"
+            },
+            "title": "Prior Versions",
+            "type": "array"
           },
           "text": {
             "default": "",
@@ -1338,6 +1391,16 @@
             "title": "Offset",
             "type": "integer"
           },
+          "online_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -1371,6 +1434,58 @@
           "total_pages"
         ],
         "title": "MessagesPage",
+        "type": "object"
+      },
+      "OnlineStatus": {
+        "description": "State of the account sync archive as last read.",
+        "properties": {
+          "accounts": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "conversations": {
+            "default": 0,
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "deleted": {
+            "default": 0,
+            "title": "Deleted",
+            "type": "integer"
+          },
+          "edited": {
+            "default": 0,
+            "title": "Edited",
+            "type": "integer"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "messages": {
+            "default": 0,
+            "title": "Messages",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "ok",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "OnlineStatus",
         "type": "object"
       },
       "PipelineHistory": {
@@ -1470,6 +1585,24 @@
         "title": "PipelineStatus",
         "type": "object"
       },
+      "PriorVersion": {
+        "properties": {
+          "observed_at": {
+            "title": "Observed At",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "observed_at"
+        ],
+        "title": "PriorVersion",
+        "type": "object"
+      },
       "RunState": {
         "enum": [
           "running",
@@ -1567,6 +1700,26 @@
           },
           "decrypted_databases": {
             "title": "Decrypted Databases",
+            "type": "integer"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "online_chats": {
+            "default": 0,
+            "title": "Online Chats",
+            "type": "integer"
+          },
+          "online_messages": {
+            "default": 0,
+            "title": "Online Messages",
             "type": "integer"
           },
           "total_chats": {
@@ -2261,6 +2414,23 @@
               ],
               "description": "Keep chats with a message at or before this Unix time",
               "title": "Until"
+            }
+          },
+          {
+            "description": "Keep chats with rows from this source",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Keep chats with rows from this source",
+              "enum": [
+                "",
+                "local",
+                "online"
+              ],
+              "title": "Source",
+              "type": "string"
             }
           }
         ],
@@ -3013,6 +3183,23 @@
               "default": "",
               "description": "Message key to locate; 404 when unknown or stale",
               "title": "Anchor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only rows from the local export or the online archive",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Only rows from the local export or the online archive",
+              "enum": [
+                "",
+                "local",
+                "online"
+              ],
+              "title": "Source",
               "type": "string"
             }
           }

@@ -11,7 +11,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from api.models import MessageRow, MessagesPage
+from api.models import MessageRow, MessagesPage, OnlineStatus
+from api.online_archive import EMPTY, ORIGIN_LOCAL, ORIGIN_ONLINE, OnlineSnapshot, chat_peer, local_peer_ids, online_db
 from api.state import AppState
 
 Row = dict[str, Any]
@@ -97,6 +98,9 @@ class MessageIndex:
     entries: list[Entry]  # stable ascending by timestamp
     catalogs: dict[str, dict[str, Row]]
     latest: dict[str, int]
+    online: OnlineSnapshot = EMPTY
+    # Database labels of the synced online accounts (`online:<account>`).
+    online_accounts: frozenset[str] = frozenset()
     by_key: dict[str, Entry] = field(default_factory=dict)
     by_account: dict[str, list[Entry]] = field(default_factory=dict)
     groups: list[Group] = field(default_factory=list)
@@ -106,7 +110,7 @@ class MessageIndex:
     totals_by_account: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
-    def build(cls, snapshot: Row) -> MessageIndex:
+    def build(cls, snapshot: Row, online: OnlineSnapshot = EMPTY) -> MessageIndex:
         entries: list[Entry] = []
         catalogs: dict[str, dict[str, Row]] = {}
         latest: dict[str, int] = {}
@@ -151,8 +155,29 @@ class MessageIndex:
                 peer = ref[1:] if ref.startswith("p") else None
                 entries.append(Entry(row, db, key, 0, peer, fts_text.lower(), peer_str))
 
+        # Online rows: keyed by Telegram ids, so keys survive any reload. They are
+        # appended in (account, peer, message_id) order, which the stable sort
+        # keeps for rows of equal date (and for undated rows of a v2 archive).
+        online_accounts: set[str] = set()
+        if online.messages:
+            local_ids = local_peer_ids(snapshot)
+            peers: dict[tuple[str, str], str] = {}
+            for m in online.messages:
+                db = online_db(m.account)
+                online_accounts.add(db)
+                pv = peers.get((m.account, m.peer))
+                if pv is None:
+                    pv = peers[(m.account, m.peer)] = chat_peer(m.account, m.peer, local_ids)
+                title = online.titles.get((m.account, m.peer), ("", None))[0]
+                row = m.row(pv)
+                if title:
+                    row["peer_name"] = title
+                ts = m.date or 0
+                latest[db] = max(latest.get(db, 0), ts)
+                entries.append(Entry(row, db, m.key, ts, pv, f"{m.text} {title}".lower(), pv))
+
         entries.sort(key=_by_ts)
-        index = cls(snapshot, entries, catalogs, latest)
+        index = cls(snapshot, entries, catalogs, latest, online, frozenset(online_accounts))
         index._link()
         return index
 
@@ -178,6 +203,9 @@ class MessageIndex:
     def materialize(self, entry: Entry) -> MessageRow:
         # Copy so loaded data is never mutated.
         row = dict(entry.row, _database=entry.account, _account=entry.account, key=entry.key)
+        row.setdefault("origin", ORIGIN_LOCAL)
+        if row["origin"] == ORIGIN_ONLINE:
+            row["prior_versions"] = list(row["prior_versions"])
         # media_type / mime_type only live in media_catalog.json, but the inline
         # tile needs them to choose <img> or <video> (secret-chat files have no extension).
         inline = row.get("media")
@@ -246,13 +274,32 @@ def _select(runs: list[Run], lo: int, hi: int) -> list[Entry]:
     return list(islice(heapq.merge(*(_iter_run(*r) for r in starts), key=_by_pos), hi - lo))
 
 
-def _index(state: AppState) -> MessageIndex:
+def _index(state: AppState, online: OnlineSnapshot = EMPTY) -> MessageIndex:
+    # Rebuilt when either source is replaced: a new local snapshot after a
+    # pipeline load, or a new online snapshot after the archive file changed.
     snapshot = state.telegram_data
     with state._message_lock:
         index = state._message_index
-        if index is None or index.snapshot is not snapshot:
-            index = state._message_index = MessageIndex.build(snapshot)
+        if index is None or index.snapshot is not snapshot or index.online is not online:
+            index = state._message_index = MessageIndex.build(snapshot, online)
         return index
+
+
+def online_status(online: OnlineSnapshot) -> OnlineStatus:
+    return OnlineStatus(**online.status())
+
+
+def selected_accounts(index: MessageIndex, database: str, source: str) -> list[str] | None:
+    """Accounts a request reads, None for every account."""
+    if not database and not source:
+        return None
+    every = list(index.latest)
+    picked = [database] if database else every
+    if source == ORIGIN_ONLINE:
+        picked = [a for a in picked if a in index.online_accounts]
+    elif source == ORIGIN_LOCAL:
+        picked = [a for a in picked if a not in index.online_accounts]
+    return picked
 
 
 def list_messages(
@@ -268,14 +315,18 @@ def list_messages(
     order: str = "desc",
     offset: int | None = None,
     anchor: str = "",
+    source: str = "",
+    online: OnlineSnapshot = EMPTY,
 ) -> MessagesPage:
-    index = _index(state)
+    index = _index(state, online)
     needle = search.lower()
     peer_id_set: set[str] = {p for p in peer_id.split(",") if p} if peer_id else set()
     dated = since is not None or until is not None
+    accounts = selected_accounts(index, database, source)
+    allowed = None if accounts is None else set(accounts)
 
     def keep(e: Entry) -> bool:
-        if database and e.account != database:
+        if allowed is not None and e.account not in allowed:
             return False
         if peer_id_set and e.peer not in peer_id_set:
             return False
@@ -288,11 +339,11 @@ def list_messages(
     # and date with lookups and binary searches instead of a full scan.
     if peer_id_set:
         groups = [g for p in sorted(peer_id_set) for g in index.groups_by_peer.get(p, ())]
-        if database:
-            groups = [g for g in groups if g.account == database]
+        if allowed is not None:
+            groups = [g for g in groups if g.account in allowed]
         sources = [(g.entries, g.total_key) for g in groups]
-    elif database:
-        sources = [(index.by_account.get(database, []), None)]
+    elif accounts is not None:
+        sources = [(index.by_account.get(a, []), None) for a in accounts]
     else:
         sources = [(index.entries, None)]
 
@@ -311,13 +362,22 @@ def list_messages(
         else:
             per_group = [
                 (g.total_key, sum(b - a for _, a, b in _date_runs(g.entries, since, until)))
-                for g in (index.groups_by_account.get(database, []) if database else index.groups)
+                for g in (
+                    [g for a in accounts for g in index.groups_by_account.get(a, [])]
+                    if accounts is not None
+                    else index.groups
+                )
             ]
         for tk, n in per_group:
             if n:
                 peer_totals[tk] = peer_totals.get(tk, 0) + n
+    elif accounts is not None:
+        peer_totals = {}
+        for a in accounts:
+            for tk, n in index.totals_by_account.get(a, {}).items():
+                peer_totals[tk] = peer_totals.get(tk, 0) + n
     else:
-        peer_totals = dict(index.totals_by_account.get(database, {}) if database else index.totals)
+        peer_totals = dict(index.totals)
 
     total = sum(b - a for _, a, b in runs)
     anchor_offset: int | None = None
@@ -332,8 +392,7 @@ def list_messages(
             offset = max(0, anchor_offset - per_page // 2)
 
     start = offset if offset is not None else (page - 1) * per_page
-    accounts = [database] if database else list(index.latest)
-    latest = max((index.latest.get(a, 0) for a in accounts), default=0)
+    latest = max((index.latest.get(a, 0) for a in (accounts if accounts is not None else index.latest)), default=0)
 
     if order == "desc":
         lo, hi = max(0, total - start - per_page), max(0, total - start)
@@ -351,4 +410,5 @@ def list_messages(
         anchor_offset=anchor_offset,
         latest_timestamp=latest or None,
         peer_totals=peer_totals,
+        online_status=online_status(online),
     )

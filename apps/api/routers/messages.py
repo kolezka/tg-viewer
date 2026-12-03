@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 from api.models import MessagesPage
 from api.services import messages
 
-from api.account_scope import checked_state
+from api.account_scope import checked_state, online_snapshot
 
 router = APIRouter(prefix="/api", tags=["messages"])
 
@@ -27,6 +27,7 @@ def list_messages(
     order: Literal["asc", "desc"] = Query("desc"),
     offset: int | None = Query(None, ge=0, description="Start index; overrides page"),
     anchor: str = Query("", description="Message key to locate; 404 when unknown or stale"),
+    source: Literal["", "local", "online"] = Query("", description="Only rows from the local export or the online archive"),
 ) -> MessagesPage:
     return messages.list_messages(
         checked_state(request, database),
@@ -40,4 +41,6 @@ def list_messages(
         order=order,
         offset=offset,
         anchor=anchor,
+        source=source,
+        online=online_snapshot(request, source),
     )

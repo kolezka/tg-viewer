@@ -6,7 +6,7 @@ emit fields we don't know about. We use `extra='allow'` for those.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 from tg_core.models import LogEvent as LogEvent
@@ -77,12 +77,42 @@ class Chat(BaseModel):
     # formatTimestamp().
     last_message: int | float | str | None = None
     databases: list[str]
+    # "local" (Postbox export), "online" (account sync archive) or "both" when
+    # the online dialog id maps to the same Postbox peer id.
+    origin: Literal["local", "online", "both"] = "local"
+    online_count: int = 0
+
+
+class PriorVersion(BaseModel):
+    text: str
+    observed_at: int
 
 
 class MessageRow(Message):
-    # Archive-local lookup handle derived from row content (t7 and FTS).
+    # Archive-local lookup handle derived from row content (t7 and FTS), or
+    # `online:<account>:<dialog>:<message id>` for synced rows.
     # Valid for anchoring within a loaded snapshot; not a Telegram message id.
     key: str = ""
+    # Which source the row comes from. Not `source`: that already marks FTS rows.
+    origin: Literal["local", "online"] = "local"
+    # Online rows only: a recorded deletion (the text is kept) and earlier texts.
+    deleted: bool = False
+    deleted_at: int | None = None
+    edited: bool = False
+    prior_versions: list[PriorVersion] = []
+
+
+class OnlineStatus(BaseModel):
+    """State of the account sync archive as last read."""
+
+    # absent: no archive file (empty source). error: unreadable or unsupported.
+    state: Literal["absent", "ok", "error"]
+    error: str = ""
+    messages: int = 0
+    conversations: int = 0
+    deleted: int = 0
+    edited: int = 0
+    accounts: list[str] = []
 
 
 class MessagesPage(BaseModel):
@@ -100,6 +130,7 @@ class MessagesPage(BaseModel):
     latest_timestamp: int | None = None
     # Filtered match count per peer_id (FTS rows use the bare peer id).
     peer_totals: dict[str, int] = {}
+    online_status: OnlineStatus | None = None
 
 
 class MediaPage(BaseModel):
@@ -228,6 +259,10 @@ class Stats(BaseModel):
     total_media: int
     databases: dict[str, StatsDb]
     weekly_flow: MessageFlow
+    # Included in total_messages / total_chats / weekly_flow above.
+    online_messages: int = 0
+    online_chats: int = 0
+    online: OnlineStatus | None = None
 
 
 class LogEventPage(BaseModel):

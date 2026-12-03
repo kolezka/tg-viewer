@@ -6,7 +6,8 @@ from collections.abc import Iterable
 from datetime import date, datetime, timezone
 from typing import Any
 
-from api.models import MessageFlow, Stats, StatsDb, WeekFlow
+from api.models import MessageFlow, OnlineStatus, Stats, StatsDb, WeekFlow
+from api.online_archive import EMPTY, OnlineSnapshot
 from api.services.media import HIDDEN_UNLESS_REQUESTED
 from api.services.users import _collect_users as collect_users
 from api.state import AppState
@@ -58,7 +59,7 @@ def weekly_flow(messages: Iterable[dict[str, Any]]) -> MessageFlow:
     )
 
 
-def get_stats(state: AppState) -> Stats:
+def get_stats(state: AppState, online: OnlineSnapshot = EMPTY) -> Stats:
 
     total_databases = 0
     decrypted_databases = 0
@@ -84,17 +85,23 @@ def get_stats(state: AppState) -> Stats:
             if (e.get("media_type") or "document") not in HIDDEN_UNLESS_REQUESTED
         )
 
-    total_chats = state.chat_count()
+    total_chats = state.chat_count(online)
+    local_chats = state.chat_count()
+    online_rows = [{"timestamp": m.date, "outgoing": m.outgoing} for m in online.messages]
 
     return Stats(
         total_databases=total_databases,
         decrypted_databases=decrypted_databases,
-        total_messages=total_messages,
+        total_messages=total_messages + len(online_rows),
         total_chats=total_chats,
         total_people=len(collect_users(state)),
         total_media=total_media,
         databases=databases,
         weekly_flow=weekly_flow(
-            msg for db_data in state.databases.values() for msg in db_data.get("messages", [])
+            [msg for db_data in state.databases.values() for msg in db_data.get("messages", [])] + online_rows
         ),
+        online_messages=len(online_rows),
+        # Conversations that exist only online; merged ones are counted once, as local.
+        online_chats=total_chats - local_chats,
+        online=OnlineStatus(**online.status()),
     )

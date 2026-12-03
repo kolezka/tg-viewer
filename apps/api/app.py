@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from api.account_sync import ACCOUNT_DIR_NAME, AccountSyncManager, ClientFactory, client_factory_from_env
 from api.loader import load_telegram_data
+from api.online_archive import OnlineSource
 from api.pipeline import PipelineRunner, StageExecutor, SubprocessStageExecutor
 from api.capture import CaptureLauncher, CaptureSupervisor, default_vault_dir, launcher_from_env
 from api.settings import SettingsError, SettingsStore, default_settings_path
@@ -268,6 +269,10 @@ def create_app(
     app.state.account_sync = AccountSyncManager(
         app.state.settings_store.path.parent / ACCOUNT_DIR_NAME, factory, fake_client=fake_client
     )
+    # Read side of the synced archive. The manager calls the hook when the
+    # archive changes; the source also notices file changes on its own.
+    app.state.online_source = OnlineSource(app.state.account_sync.archive_path)
+    app.state.account_sync.on_archive_changed = app.state.online_source.invalidate
     app.state.capture_supervisor = CaptureSupervisor(capture_launcher or launcher_from_env(default_vault_dir()))
     # Serializes settings PUTs so the persisted value and the applied capture state agree.
     app.state.settings_apply_lock = threading.Lock()
