@@ -8,7 +8,7 @@ one 0700 directory next to the settings file:
 
     <settings dir>/telegram-account/credentials.json   api_id, api_hash (0600)
     <settings dir>/telegram-account/account.session    Telethon session (0600)
-    <settings dir>/telegram-account/archive.sqlite3    tg_core.archive_store v2 (0600)
+    <settings dir>/telegram-account/archive.sqlite3    tg_core.archive_store v3 (0600)
 
 The client goes through an injectable factory (Telethon in production, fakes in
 tests and in browser checks). Telethon is asyncio-based, so every client call
@@ -16,6 +16,16 @@ runs on one private event loop thread; the sync itself runs on a worker thread
 that drives tg_core.archive_sync.sync_history per dialog. Secrets never reach a
 log, a status field or an error reason: failures are mapped to fixed messages
 by exception type, then scrubbed and redacted.
+
+Live updates. While the switch is on, the run does not end after the backfill:
+it keeps the client connected and listens for new, edited and deleted
+messages. Event handlers only queue the event (they run on the loop thread);
+the worker thread owns the archive connection and writes them in order.
+Edits keep earlier text through the store's prior_observations trigger;
+deletions are marked, never removed. Whatever the client cannot prove it saw
+(time offline between runs, a reconnect, a dropped connection, a full queue)
+is recorded in observation_gaps, and new messages missed in that window are
+re-fetched by message id (catch-up) before later live events are applied.
 """
 from __future__ import annotations
 
@@ -24,6 +34,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import queue
 import re
 import sqlite3
 import sys
@@ -39,7 +50,8 @@ from pydantic import BaseModel
 
 from api.pipeline import redact_reason
 
-from tg_core.archive_store import check_archive_version, create_archive
+from tg_core import archive_store as store
+from tg_core.archive_store import create_archive, migrate_archive
 from tg_core.archive_sync import sync_history
 
 log = logging.getLogger(__name__)
@@ -49,6 +61,8 @@ CREDENTIALS_NAME = "credentials.json"
 SESSION_NAME = "account.session"
 ARCHIVE_NAME = "archive.sqlite3"
 SYNC_SOURCE = "telegram-account-sync"
+LIVE_SOURCE = "telegram-account-sync:live"
+CATCH_UP_SOURCE = "telegram-account-sync:catch-up"
 # Test-only: selects the in-process synthetic client so browser checks never
 # contact Telegram. Needs this exact value and an explicit TG_VIEWER_SETTINGS.
 FAKE_CLIENT_ENV = "TG_VIEWER_TEST_FAKE_TELEGRAM"
@@ -67,6 +81,7 @@ class AccountSyncState(str, Enum):
     IDLE = "idle"
     NEEDS_LOGIN = "needs_login"
     SYNCING = "syncing"
+    LISTENING = "listening"
     ERROR = "error"
 
 
@@ -97,6 +112,17 @@ class AccountSyncStatus(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     last_error: str | None = None
+    # Live updates (state listening): when listening began, the last time a
+    # new, edited or deleted message was written, and how many since then.
+    listening_since: datetime | None = None
+    last_update_at: datetime | None = None
+    live_updates: int = 0
+    # True while a lost connection is being re-established and caught up.
+    reconnecting: bool = False
+    # Windows in which updates may have been missed (archive table observation_gaps).
+    observation_gaps: int = 0
+    # Deletions without a chat id that matched no single archived chat.
+    unresolved_deletions: int = 0
     # True only under the test-only synthetic client.
     fake_client: bool = False
 
@@ -132,8 +158,11 @@ class TelegramClientLike(Protocol):
                       phone_code_hash: str | None = None) -> Any: ...
     async def get_me(self) -> Any: ...
     async def get_dialogs(self, limit: int | None = None) -> list[Any]: ...
-    async def get_messages(self, entity: Any, limit: int, *, offset_id: int = 0) -> list[Any]: ...
+    async def get_messages(self, entity: Any, limit: int, *, offset_id: int = 0, min_id: int = 0) -> list[Any]: ...
     async def log_out(self) -> bool: ...
+    async def catch_up(self) -> None: ...
+    def add_event_handler(self, callback: Callable, event: Any) -> None: ...
+    def is_connected(self) -> bool: ...
 
 
 ClientFactory = Callable[[Path, int, str], TelegramClientLike]
@@ -142,14 +171,27 @@ ClientFactory = Callable[[Path, int, str], TelegramClientLike]
 def telethon_client_factory(session_path: Path, api_id: int, api_hash: str) -> TelegramClientLike:
     from telethon import TelegramClient
 
-    return TelegramClient(
+    class _LiveTelegramClient(TelegramClient):
+        # Telethon reconnects on its own but does not catch up afterwards
+        # (1.46 _handle_auto_reconnect only calls get_me); this tells the run.
+        on_auto_reconnect: Callable[[], None] | None = None
+
+        async def _handle_auto_reconnect(self):
+            await super()._handle_auto_reconnect()
+            callback = self.on_auto_reconnect
+            if callback is not None:
+                callback()
+
+    return _LiveTelegramClient(
         str(session_path),
         api_id,
         api_hash,
         # Flood waits come back to us so the wait can be cancelled from Settings.
         flood_sleep_threshold=0,
-        receive_updates=False,
-        catch_up=False,
+        # Live updates: handlers are registered before connect, and catch_up
+        # replays what the session's saved update state says was missed.
+        receive_updates=True,
+        catch_up=True,
         device_model="tg-viewer",
         app_version="tg-viewer account sync",
     )
@@ -199,6 +241,8 @@ def describe_error(exc: BaseException) -> str:
         return f"The Telegram session is not authorized ({type(exc).__name__}). Log in again."
     if isinstance(exc, errors.RPCError):
         return f"Telegram returned an error ({type(exc).__name__})."
+    if isinstance(exc, _ConnectionLost):
+        return "Lost the connection to Telegram and could not reconnect. Updates since then are a recorded gap."
     if isinstance(exc, (ConnectionError, OSError, asyncio.TimeoutError, concurrent.futures.TimeoutError)):
         return f"Could not reach Telegram ({type(exc).__name__})."
     if isinstance(exc, sqlite3.Error):
@@ -302,8 +346,110 @@ def map_messages(messages) -> list[tuple[int, str]]:
     return rows
 
 
+_MEDIA_KINDS = ("voice", "video_note", "gif", "sticker", "video", "audio", "photo", "document")
+
+
+def _timestamp(value) -> int | None:
+    if isinstance(value, datetime):
+        return int(value.timestamp())
+    return value if type(value) is int else None
+
+
+def media_kind(message) -> str | None:
+    """Media type of a Telethon message, or None. Never downloads anything."""
+    media = getattr(message, "media", None)
+    if media is None:
+        return None
+    for kind in _MEDIA_KINDS:
+        if getattr(message, kind, None):
+            return kind
+    name = type(media).__name__
+    name = name[len("MessageMedia"):] if name.startswith("MessageMedia") else name
+    return (name or "media").lower()
+
+
+def message_meta(message) -> dict:
+    """message_meta fields of one message: date, direction, edit date and media presence."""
+    out = getattr(message, "out", None)
+    meta = {
+        "date": _timestamp(getattr(message, "date", None)),
+        "outgoing": int(out) if isinstance(out, bool) else None,
+        "edit_date": _timestamp(getattr(message, "edit_date", None)),
+    }
+    kind = media_kind(message)
+    if kind is not None:
+        meta["media_type"] = kind
+        try:
+            file = getattr(message, "file", None)
+            name = getattr(file, "name", None)
+            size = getattr(file, "size", None)
+            mime = getattr(file, "mime_type", None)
+        except Exception:  # noqa: BLE001 - metadata is best effort, presence is kept
+            name = size = mime = None
+        meta["media_name"] = name if isinstance(name, str) and name else None
+        meta["media_size"] = size if type(size) is int else None
+        meta["media_mime"] = mime if isinstance(mime, str) and mime else None
+    return meta
+
+
+def map_meta(messages) -> dict[int, dict]:
+    return {
+        m.id: message_meta(m)
+        for m in messages
+        if m is not None and type(getattr(m, "id", None)) is int
+    }
+
+
+def dialog_kind(dialog) -> str | None:
+    for attr, kind in (("is_user", "user"), ("is_channel", "channel"), ("is_group", "group")):
+        if getattr(dialog, attr, False) is True:
+            return kind
+    return None
+
+
+class _EventQueue:
+    """Telethon handlers (loop thread) to the run worker. Overflow is a gap, never a silent drop."""
+
+    def __init__(self, maxsize: int):
+        self.items: queue.Queue = queue.Queue(maxsize=maxsize)
+        self.overflowed_at: float | None = None
+        self._lock = threading.Lock()
+
+    def put(self, item) -> None:
+        try:
+            self.items.put_nowait(item)
+        except queue.Full:
+            with self._lock:
+                if self.overflowed_at is None:
+                    self.overflowed_at = time.time()
+
+    def take_overflow(self) -> float | None:
+        with self._lock:
+            at, self.overflowed_at = self.overflowed_at, None
+            return at
+
+    def handlers(self):
+        from telethon import events
+
+        async def on_new(event):
+            self.put(("new", getattr(event, "chat_id", None), getattr(event, "message", None)))
+
+        async def on_edit(event):
+            self.put(("edit", getattr(event, "chat_id", None), getattr(event, "message", None)))
+
+        async def on_delete(event):
+            ids = [i for i in (getattr(event, "deleted_ids", None) or []) if type(i) is int]
+            self.put(("delete", getattr(event, "chat_id", None), ids))
+
+        return [(on_new, events.NewMessage()), (on_edit, events.MessageEdited()), (on_delete, events.MessageDeleted())]
+
+
+class _ConnectionLost(ConnectionError):
+    """Reconnecting failed after every retry; the gap is already recorded."""
+
+
 class AccountSyncManager:
-    """Owns the login state machine, the client and at most one sync run."""
+    """Owns the login state machine, the client and at most one sync run (backfill, then live updates)."""
 
     def __init__(
         self,
@@ -315,6 +461,11 @@ class AccountSyncManager:
         flood_wait_limit: float = 120.0,
         call_timeout: float = 60.0,
         stop_timeout: float = 10.0,
+        connection_check_interval: float = 1.0,
+        listening_mark_interval: float = 30.0,
+        reconnect_delays: tuple[float, ...] = (1.0, 2.0, 5.0, 15.0, 60.0),
+        event_queue_size: int = 10_000,
+        clock: Callable[[], float] = time.time,
     ):
         self.account_dir = Path(account_dir)
         self.client_factory = client_factory
@@ -323,6 +474,14 @@ class AccountSyncManager:
         self.flood_wait_limit = flood_wait_limit
         self.call_timeout = call_timeout
         self.stop_timeout = stop_timeout
+        self.connection_check_interval = connection_check_interval
+        self.listening_mark_interval = listening_mark_interval
+        self.reconnect_delays = reconnect_delays
+        self.event_queue_size = event_queue_size
+        self.clock = clock
+        # Called (never raising into the run) when the archive changed: after a
+        # backfill, after live writes (at most once a second) and when a run ends.
+        self.on_archive_changed: Callable[[], None] | None = None
         self._loop = _LoopThread()
         self._lock = threading.RLock()  # guards the fields below; held only briefly
         self._op = threading.Lock()  # serializes login, logout, start and stop
@@ -340,6 +499,11 @@ class AccountSyncManager:
         self._worker: threading.Thread | None = None
         self._stop = threading.Event()
         self._shut_down = False
+        self._listening_since: datetime | None = None
+        self._last_update_at: datetime | None = None
+        self._live_updates = 0
+        self._reconnecting = False
+        self._notified_at = 0.0
 
     # ── paths ──────────────────────────────────────────────────────────────
 
@@ -377,13 +541,13 @@ class AccountSyncManager:
     def status(self) -> AccountSyncStatus:
         creds = self._credentials()
         logged_in = self._logged_in(creds)
-        messages = conversations = 0
+        messages = conversations = gaps = unresolved = 0
         if creds and creds.get("account_id"):
-            messages, conversations = self._archive_counts(str(creds["account_id"]))
+            messages, conversations, gaps, unresolved = self._archive_counts(str(creds["account_id"]))
         with self._lock:
             state = self._state
             step = self._login_step
-            if state is not AccountSyncState.SYNCING and not logged_in:
+            if state not in (AccountSyncState.SYNCING, AccountSyncState.LISTENING) and not logged_in:
                 state = AccountSyncState.NEEDS_LOGIN
                 step = step or LoginStep.CREDENTIALS
             done = sum(1 for d in self._dialogs if d.state in ("done", "error"))
@@ -400,12 +564,19 @@ class AccountSyncManager:
                 started_at=self._started_at,
                 finished_at=self._finished_at,
                 last_error=self._error,
+                listening_since=self._listening_since,
+                last_update_at=self._last_update_at,
+                live_updates=self._live_updates,
+                reconnecting=self._reconnecting,
+                observation_gaps=gaps,
+                unresolved_deletions=unresolved,
                 fake_client=self.fake_client,
             )
 
-    def _archive_counts(self, account: str) -> tuple[int, int]:
+    def _archive_counts(self, account: str) -> tuple[int, int, int, int]:
+        """(messages, fully synced chats, observation gaps, unresolved deletions)."""
         if not self.archive_path.is_file():
-            return 0, 0
+            return 0, 0, 0, 0
         try:
             uri = self.archive_path.absolute().as_uri() + "?mode=ro"
             db = sqlite3.connect(uri, uri=True, timeout=1)
@@ -414,11 +585,17 @@ class AccountSyncManager:
                 conversations = db.execute(
                     "SELECT COUNT(*) FROM history WHERE account=? AND cursor IS NULL", (account,)
                 ).fetchone()[0]
-                return messages, conversations
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                extra = [
+                    db.execute(f"SELECT COUNT(*) FROM {table} WHERE account=?", (account,)).fetchone()[0]
+                    if table in tables else 0
+                    for table in ("observation_gaps", "unresolved_deletions")
+                ]
+                return messages, conversations, *extra
             finally:
                 db.close()
         except sqlite3.Error:
-            return 0, 0
+            return 0, 0, 0, 0
 
     def _safe(self, text: str) -> str:
         for secret in sorted(self._secrets, key=len, reverse=True):
@@ -694,7 +871,8 @@ class AccountSyncManager:
             return create_archive(self.archive_path)
         db = sqlite3.connect(self.archive_path)
         try:
-            check_archive_version(db)
+            if migrate_archive(db) == 2:
+                log.info("account sync: archive upgraded to version 3")
         except BaseException:
             db.close()
             raise
@@ -705,13 +883,32 @@ class AccountSyncManager:
             if index < len(self._dialogs):
                 self._dialogs[index] = self._dialogs[index].model_copy(update=changes)
 
+    def _notify(self, *, force: bool = False) -> None:
+        """Tell the read side the archive changed. Debounced; never raises into the run."""
+        hook = self.on_archive_changed
+        now = time.monotonic()
+        if hook is None or (not force and now - self._notified_at < 1.0):
+            return
+        self._notified_at = now
+        try:
+            hook()
+        except Exception as exc:  # noqa: BLE001 - a reader problem must not stop the sync
+            log.warning("account sync: archive change hook failed (%s)", type(exc).__name__)
+
+    def _should_listen(self, stop: threading.Event) -> bool:
+        with self._lock:
+            return self._enabled and not self._shut_down and not stop.is_set()
+
     def _run(self, creds: dict, stop: threading.Event) -> None:
         db = None
         client = None
+        account = None
+        listening = False
         outcome, reason = AccountSyncState.IDLE, None
+        events = _EventQueue(self.event_queue_size)
         try:
             db = self._open_archive()
-            client = self.client_factory_connect(creds, stop)
+            client = self.client_factory_connect(creds, stop, events)
             if not self._call(lambda: client.is_user_authorized(), stop=stop):
                 creds["authorized"] = False
                 _write_private_json(self.credentials_path, creds)
@@ -719,16 +916,25 @@ class AccountSyncManager:
                 return
             me = self._call(lambda: client.get_me(), stop=stop)
             account = str(me.id)
+            # Chats observed before this run: their newer messages are fetched by id.
+            known = {p for (p,) in db.execute("SELECT DISTINCT peer FROM messages WHERE account=?", (account,))}
             dialogs = self._call(lambda: client.get_dialogs(limit=None), stop=stop)
+            store.upsert_peers(db, account, [
+                (str(d.id), str(getattr(d, "name", "") or ""), dialog_kind(d)) for d in dialogs
+            ])
             with self._lock:
                 self._dialogs = [DialogProgress(title=str(getattr(d, "name", "") or "Untitled"), state="pending")
                                  for d in dialogs]
             for index, dialog in enumerate(dialogs):
                 if stop.is_set():
                     raise SyncCancelled()
-                self._sync_dialog(db, client, account, index, dialog, stop)
+                self._sync_dialog(db, client, account, index, dialog, stop, catch_up=str(dialog.id) in known)
+            self._notify(force=True)
+            if self._should_listen(stop):
+                listening = True
+                self._listen(db, client, account, dialogs, bool(known), events, stop)
         except SyncCancelled:
-            log.info("account sync: cancelled")
+            log.info("account sync: stopped")
         except Exception as exc:  # noqa: BLE001 - reported as a redacted reason
             reason = self._fail(exc)
             outcome = AccountSyncState.ERROR
@@ -737,6 +943,13 @@ class AccountSyncManager:
                 creds["authorized"] = False
                 _write_private_json(self.credentials_path, creds)
         finally:
+            if listening and outcome is AccountSyncState.IDLE and db is not None and account is not None:
+                try:
+                    # Clean stop: the listener was connected until now. After an error the
+                    # periodic mark stays, so the next run's offline gap starts earlier.
+                    store.set_listening_mark(db, account, int(self.clock()))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("account sync: could not save the listening mark (%s)", type(exc).__name__)
             if db is not None:
                 db.close()
             if client is not None:
@@ -748,13 +961,17 @@ class AccountSyncManager:
                 self._state = outcome
                 self._error = reason
                 self._finished_at = _now()
+                self._listening_since = None
+                self._reconnecting = False
                 if outcome is AccountSyncState.NEEDS_LOGIN:
                     self._login_step = LoginStep.CREDENTIALS
                 for i, d in enumerate(self._dialogs):
                     if d.state == "syncing":
                         self._dialogs[i] = d.model_copy(update={"state": "pending"})
+            self._notify(force=True)
 
-    def client_factory_connect(self, creds: dict, stop: threading.Event) -> TelegramClientLike:
+    def client_factory_connect(self, creds: dict, stop: threading.Event,
+                               events: _EventQueue | None = None) -> TelegramClientLike:
         if not self.session_path.is_file():
             raise AccountSyncError("needs_login", "Log in to Telegram in Settings first.", 409)
         os.chmod(self.session_path, 0o600)
@@ -762,12 +979,33 @@ class AccountSyncManager:
 
         async def build_and_connect():
             client = factory(self.session_path, creds["api_id"], creds["api_hash"])
+            if events is not None:
+                # Before connect, so nothing that arrives during the backfill is lost.
+                for callback, event in events.handlers():
+                    client.add_event_handler(callback, event)
+                client.on_auto_reconnect = lambda: events.put(("reconnected", None, None))
             await client.connect()
             return client
 
         return self._call(build_and_connect, stop=stop)
 
-    def _sync_dialog(self, db, client, account: str, index: int, dialog, stop: threading.Event) -> None:
+    def _get_messages(self, client, entity, stop: threading.Event, **kw) -> list:
+        errors = _errors()
+        while True:
+            if stop.is_set():
+                raise SyncCancelled()
+            try:
+                batch = self._call(lambda: client.get_messages(entity, limit=self.page_size, **kw), stop=stop)
+                return [m for m in (batch or []) if m is not None and type(getattr(m, "id", None)) is int]
+            except errors.FloodWaitError as exc:
+                if exc.seconds > self.flood_wait_limit:
+                    raise
+                log.info("account sync: flood wait %s s", int(exc.seconds))
+                if stop.wait(exc.seconds):
+                    raise SyncCancelled() from None
+
+    def _sync_dialog(self, db, client, account: str, index: int, dialog, stop: threading.Event,
+                     *, catch_up: bool = False) -> None:
         peer = str(dialog.id)
         entity = getattr(dialog, "entity", None) or dialog.id
         errors = _errors()
@@ -777,30 +1015,19 @@ class AccountSyncManager:
         def fetch(_account, _peer, cursor):
             nonlocal count
             offset = int(cursor) if cursor else 0
-            while True:
-                if stop.is_set():
-                    raise SyncCancelled()
-                try:
-                    batch = self._call(
-                        lambda: client.get_messages(entity, limit=self.page_size, offset_id=offset), stop=stop
-                    )
-                    break
-                except errors.FloodWaitError as exc:
-                    if exc.seconds > self.flood_wait_limit:
-                        raise
-                    log.info("account sync: flood wait %s s", int(exc.seconds))
-                    if stop.wait(exc.seconds):
-                        raise SyncCancelled() from None
-            batch = list(batch or [])
+            batch = self._get_messages(client, entity, stop, offset_id=offset)
             rows = map_messages(batch)
             count += len(rows)
             self._set_dialog(index, messages=count)
-            ids = [m.id for m in batch if m is not None and type(getattr(m, "id", None)) is int]
+            ids = [m.id for m in batch]
             following = str(min(ids)) if len(batch) >= self.page_size and ids and min(ids) > 1 else None
-            return rows, following
+            return rows, following, map_meta(batch)
 
         try:
             sync_history(db, account, peer, fetch, source=SYNC_SOURCE)
+            if catch_up:
+                count += self._fetch_newer(db, client, account, peer, entity, stop)
+                self._set_dialog(index, messages=count)
         except (SyncCancelled, errors.FloodWaitError, errors.UnauthorizedError):
             raise
         except errors.RPCError as exc:
@@ -808,3 +1035,158 @@ class AccountSyncManager:
             self._set_dialog(index, state="error", error=self._fail(exc))
             return
         self._set_dialog(index, state="done")
+        self._notify()
+
+    def _fetch_newer(self, db, client, account: str, peer: str, entity, stop: threading.Event) -> int:
+        """Catch-up: store every message newer than the newest one archived for this chat."""
+        after = store.max_message_id(db, account, peer)
+        if after is None:
+            return 0
+        total, offset = 0, 0
+        while True:
+            batch = [m for m in self._get_messages(client, entity, stop, offset_id=offset, min_id=after) if m.id > after]
+            if not batch:
+                return total
+            store.apply_live_messages(db, account, peer, map_messages(batch), source=CATCH_UP_SOURCE,
+                                      observed_at=int(self.clock()), meta=map_meta(batch))
+            total += len(batch)
+            if len(batch) < self.page_size:
+                return total
+            offset = min(m.id for m in batch)
+
+    # ── live updates ────────────────────────────────────────────────────────
+
+    def _listen(self, db, client, account: str, dialogs, had_history: bool, events: _EventQueue,
+                stop: threading.Event) -> None:
+        now = int(self.clock())
+        mark = store.listening_mark(db, account)
+        if mark is not None or had_history:
+            # Between runs nothing listened: edits and deletions in that window are unobserved.
+            store.record_gap(db, account, "offline", observed_at=now, gap_start=mark, gap_end=now)
+        store.set_listening_mark(db, account, now)
+        with self._lock:
+            self._state = AccountSyncState.LISTENING
+            self._listening_since = _now()
+            self._last_update_at = None
+            self._live_updates = 0
+        log.info("account sync: listening for updates")
+        entities = {str(d.id): getattr(d, "entity", None) or d.id for d in dialogs}
+        if not self._catch_up(client, stop):
+            store.record_gap(db, account, "catch_up_failed", observed_at=now, gap_start=mark, gap_end=now)
+        confirmed = now
+        last_check = last_mark = time.monotonic()
+        while not stop.is_set():
+            try:
+                item = events.items.get(timeout=0.1)
+            except queue.Empty:
+                item = None
+            if item is not None:
+                if item[0] == "reconnected":
+                    log.info("account sync: reconnected, catching up")
+                    self._recover(db, client, account, entities, stop, gap_start=confirmed, reconnect=False)
+                else:
+                    self._apply_event(db, account, item)
+            overflowed = events.take_overflow()
+            if overflowed is not None:
+                now = int(self.clock())
+                store.record_gap(db, account, "queue_overflow", observed_at=now, gap_start=int(overflowed), gap_end=now)
+                self._recover(db, client, account, entities, stop, gap_start=int(overflowed), reconnect=False)
+            if time.monotonic() - last_check >= self.connection_check_interval:
+                last_check = time.monotonic()
+                if self._connected(client, stop):
+                    confirmed = int(self.clock())
+                else:
+                    log.info("account sync: connection lost, reconnecting")
+                    self._recover(db, client, account, entities, stop, gap_start=confirmed, reconnect=True)
+                    confirmed = int(self.clock())
+            if time.monotonic() - last_mark >= self.listening_mark_interval:
+                last_mark = time.monotonic()
+                store.set_listening_mark(db, account, confirmed)
+
+    def _connected(self, client, stop: threading.Event) -> bool:
+        async def check():
+            return bool(client.is_connected())
+
+        return self._call(check, stop=stop, timeout=10)
+
+    def _catch_up(self, client, stop: threading.Event) -> bool:
+        """Ask Telegram for the updates the session missed. False when that is impossible."""
+        try:
+            self._call(lambda: client.catch_up(), stop=stop)
+            return True
+        except SyncCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - recorded as an observation gap
+            self._fail(exc)
+            return False
+
+    def _recover(self, db, client, account: str, entities: dict, stop: threading.Event, *,
+                 gap_start: int, reconnect: bool) -> None:
+        with self._lock:
+            self._reconnecting = True
+        try:
+            if reconnect:
+                self._reconnect(db, client, account, stop, gap_start)
+            caught_up = self._catch_up(client, stop)
+            errors = _errors()
+            for peer, entity in entities.items():
+                try:
+                    if self._fetch_newer(db, client, account, peer, entity, stop):
+                        self._touch_update()
+                except (SyncCancelled, errors.UnauthorizedError):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - this chat stays a recorded gap
+                    self._fail(exc)
+                    store.record_gap(db, account, "catch_up_failed", observed_at=int(self.clock()), peer=peer,
+                                     after_message_id=store.max_message_id(db, account, peer),
+                                     gap_start=gap_start, gap_end=int(self.clock()))
+            if not caught_up:
+                now = int(self.clock())
+                store.record_gap(db, account, "catch_up_failed", observed_at=now, gap_start=gap_start, gap_end=now)
+        finally:
+            with self._lock:
+                self._reconnecting = False
+
+    def _reconnect(self, db, client, account: str, stop: threading.Event, gap_start: int) -> None:
+        for delay in (0.0, *self.reconnect_delays):
+            if delay and stop.wait(delay):
+                raise SyncCancelled()
+            try:
+                self._call(lambda: client.connect(), stop=stop)
+                if self._connected(client, stop):
+                    return
+            except SyncCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001 - retried, then reported
+                self._fail(exc)
+        now = int(self.clock())
+        store.record_gap(db, account, "disconnected", observed_at=now, gap_start=gap_start, gap_end=None)
+        raise _ConnectionLost("lost the connection to Telegram")
+
+    def _touch_update(self) -> None:
+        with self._lock:
+            self._last_update_at = _now()
+            self._live_updates += 1
+        self._notify()
+
+    def _apply_event(self, db, account: str, item) -> None:
+        kind, chat_id, payload = item
+        now = int(self.clock())
+        if kind in ("new", "edit"):
+            rows = map_messages([payload])
+            if chat_id is None or not rows:
+                log.info("account sync: %s event without chat or message id skipped", kind)
+                return
+            store.apply_live_messages(db, account, str(chat_id), rows, source=LIVE_SOURCE, observed_at=now,
+                                      meta=map_meta([payload]))
+        elif kind == "delete":
+            if not payload:
+                return
+            if chat_id is None:
+                # Private chats and basic groups: Telegram does not say which chat.
+                store.resolve_unscoped_deletions(db, account, payload, source=LIVE_SOURCE, observed_at=now)
+            else:
+                store.mark_deleted(db, account, str(chat_id), payload, source=LIVE_SOURCE, observed_at=now)
+        else:
+            return
+        self._touch_update()

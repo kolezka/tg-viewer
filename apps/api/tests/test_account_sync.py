@@ -277,16 +277,20 @@ def test_short_flood_wait_is_waited_out(mk):
     assert len(archive_rows(m)) == 10
 
 
-def test_completed_dialog_is_not_fetched_again(mk):
+def test_completed_dialog_only_fetches_messages_newer_than_the_archive(mk):
     w = world()
     m = mk(w)
     login(m, w)
     m.start_sync()
     m.wait_idle()
     w.calls.clear()
+    w.send(101, 8, "arrived while no run was active")
     m.start_sync()
     m.wait_idle()
-    assert [c for c in w.calls if c[0] == "get_messages"] == []
+    fetches = [c for c in w.calls if c[0] == "get_messages"]
+    # No history page again: only a catch-up above the newest archived id per chat.
+    assert fetches and all(c[3] > 0 for c in fetches)
+    assert ("101", 8, "arrived while no run was active") in [(p, i, t) for _, p, i, t, _ in archive_rows(m)]
 
 
 def test_revoked_session_goes_back_to_login(mk):
@@ -386,7 +390,8 @@ def test_switch_on_with_a_session_starts_sync_at_boot(tmp_path):
     w.calls.clear()
     app = create_app(settings_path=settings, telegram_client_factory=w.factory, restore_account_sync=True)
     with TestClient(app):
-        app.state.account_sync.wait_idle()
+        # Switch on: after the backfill the run stays connected and listens.
+        wait_for(lambda: app.state.account_sync.status().state == "listening")
         assert any(c[0] == "get_dialogs" for c in w.calls)
     w.calls.clear()
     quiet = create_app(settings_path=settings, telegram_client_factory=w.factory)
