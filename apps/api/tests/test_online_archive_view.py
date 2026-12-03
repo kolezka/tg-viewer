@@ -41,13 +41,13 @@ def build_archive(path: Path, *, version: int | None = None) -> None:
         db.execute("UPDATE messages SET text='zebra online second (edited)', observed_at=? WHERE message_id=2",
                    (BASE + 50,))
         db.executescript("""
-            CREATE TABLE message_meta(account TEXT NOT NULL, peer TEXT NOT NULL, message_id INTEGER NOT NULL,
+            CREATE TABLE IF NOT EXISTS message_meta(account TEXT NOT NULL, peer TEXT NOT NULL, message_id INTEGER NOT NULL,
                 date INTEGER, outgoing INTEGER, edit_date INTEGER, media_type TEXT, media_name TEXT,
                 media_size INTEGER, media_mime TEXT, PRIMARY KEY(account,peer,message_id));
-            CREATE TABLE message_deletions(account TEXT NOT NULL, peer TEXT NOT NULL, message_id INTEGER NOT NULL,
+            CREATE TABLE IF NOT EXISTS message_deletions(account TEXT NOT NULL, peer TEXT NOT NULL, message_id INTEGER NOT NULL,
                 observed_at INTEGER NOT NULL, source TEXT NOT NULL, resolution TEXT NOT NULL,
                 PRIMARY KEY(account,peer,message_id));
-            CREATE TABLE peers(account TEXT NOT NULL, peer TEXT NOT NULL, title TEXT NOT NULL, kind TEXT,
+            CREATE TABLE IF NOT EXISTS peers(account TEXT NOT NULL, peer TEXT NOT NULL, title TEXT NOT NULL, kind TEXT,
                 PRIMARY KEY(account,peer));
         """)
         db.executemany("INSERT INTO message_meta(account,peer,message_id,date,outgoing,edit_date) VALUES (?,?,?,?,?,?)", [
