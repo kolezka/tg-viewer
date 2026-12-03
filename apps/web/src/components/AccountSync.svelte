@@ -25,6 +25,7 @@
     idle: "Idle",
     needs_login: "Needs login",
     syncing: "Syncing",
+    listening: "Listening",
     error: "Error",
   };
 
@@ -56,7 +57,8 @@
     } catch {
       online = null; // no local archive loaded yet (503): nothing to link to
     }
-    timer = setTimeout(() => void refresh(), status?.state === "syncing" ? 1000 : 10000);
+    const fast = status?.state === "syncing" || status?.state === "listening";
+    timer = setTimeout(() => void refresh(), fast ? (status?.state === "syncing" ? 1000 : 3000) : 10000);
   }
 
   // A switch flip in Settings changes the run state: poll again soon after it.
@@ -112,7 +114,7 @@
 <div class="account" data-testid="account-sync" data-state={status?.state ?? "unknown"}>
   <div class="head">
     <strong>Telegram account sync</strong>
-    <span class="badge" class:danger={status?.state === "error"} class:live={status?.state === "syncing"}>
+    <span class="badge" class:danger={status?.state === "error"} class:live={status?.state === "syncing" || status?.state === "listening"}>
       {status ? stateLabel[status.state] : "Unknown"}
     </span>
   </div>
@@ -175,11 +177,31 @@
       </form>
     {/if}
 
+    {#if status.state === "listening"}
+      <p class="status" role="status" data-testid="account-sync-listening">
+        {status.reconnecting ? "Reconnecting to Telegram, then catching up missed messages." : "Listening for updates"}
+        {#if status.listening_since}since {clockTime(status.listening_since)}{/if}.
+        <span data-testid="account-sync-last-update">
+          {status.last_update_at
+            ? `Last update ${clockTime(status.last_update_at)} (${status.live_updates} this session).`
+            : "No update received yet."}
+        </span>
+      </p>
+    {/if}
+    {#if status.observation_gaps || status.unresolved_deletions}
+      <p class="muted" data-testid="account-sync-gaps">
+        {#if status.observation_gaps}{status.observation_gaps} recorded observation gaps (edits or deletions in those windows
+          may be missing).{/if}
+        {#if status.unresolved_deletions}{status.unresolved_deletions} deletions could not be tied to one chat and are
+          recorded as unresolved.{/if}
+      </p>
+    {/if}
     {#if status.state === "syncing" || status.dialogs_total}
       <div class="progress" data-testid="account-sync-progress">
         <span>
-          {status.state === "syncing" ? "Syncing" : "Last run"}: {status.dialogs_done} of {status.dialogs_total} chats
-          {#if status.finished_at && status.state !== "syncing"}, finished {clockTime(status.finished_at)}{/if}
+          {status.state === "syncing" ? "Syncing" : status.state === "listening" ? "Backfill" : "Last run"}:
+          {status.dialogs_done} of {status.dialogs_total} chats
+          {#if status.finished_at && status.state !== "syncing" && status.state !== "listening"}, finished {clockTime(status.finished_at)}{/if}
         </span>
         <progress max="100" value={percent}></progress>
         <ul>
@@ -199,7 +221,7 @@
       <div class="buttons">
         <button
           type="button"
-          disabled={busy || status.state === "syncing" || !enabled}
+          disabled={busy || status.state === "syncing" || status.state === "listening" || !enabled}
           data-testid="account-sync-run"
           onclick={() => act(() => api.accountSyncStart())}>Sync now</button
         >

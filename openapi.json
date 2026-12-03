@@ -6,6 +6,7 @@
           "idle",
           "needs_login",
           "syncing",
+          "listening",
           "error"
         ],
         "title": "AccountSyncState",
@@ -80,6 +81,35 @@
             ],
             "title": "Last Error"
           },
+          "last_update_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Update At"
+          },
+          "listening_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listening Since"
+          },
+          "live_updates": {
+            "default": 0,
+            "title": "Live Updates",
+            "type": "integer"
+          },
           "logged_in": {
             "title": "Logged In",
             "type": "boolean"
@@ -93,6 +123,16 @@
                 "type": "null"
               }
             ]
+          },
+          "observation_gaps": {
+            "default": 0,
+            "title": "Observation Gaps",
+            "type": "integer"
+          },
+          "reconnecting": {
+            "default": false,
+            "title": "Reconnecting",
+            "type": "boolean"
           },
           "started_at": {
             "anyOf": [
@@ -108,6 +148,11 @@
           },
           "state": {
             "$ref": "#/components/schemas/AccountSyncState"
+          },
+          "unresolved_deletions": {
+            "default": 0,
+            "title": "Unresolved Deletions",
+            "type": "integer"
           }
         },
         "required": [

@@ -448,7 +448,7 @@ export interface components {
          * AccountSyncState
          * @enum {string}
          */
-        AccountSyncState: "idle" | "needs_login" | "syncing" | "error";
+        AccountSyncState: "idle" | "needs_login" | "syncing" | "listening" | "error";
         /** AccountSyncStatus */
         AccountSyncStatus: {
             /** Account Name */
@@ -487,12 +487,36 @@ export interface components {
             finished_at?: string | null;
             /** Last Error */
             last_error?: string | null;
+            /** Last Update At */
+            last_update_at?: string | null;
+            /** Listening Since */
+            listening_since?: string | null;
+            /**
+             * Live Updates
+             * @default 0
+             */
+            live_updates: number;
             /** Logged In */
             logged_in: boolean;
             login_step?: components["schemas"]["LoginStep"] | null;
+            /**
+             * Observation Gaps
+             * @default 0
+             */
+            observation_gaps: number;
+            /**
+             * Reconnecting
+             * @default false
+             */
+            reconnecting: boolean;
             /** Started At */
             started_at?: string | null;
             state: components["schemas"]["AccountSyncState"];
+            /**
+             * Unresolved Deletions
+             * @default 0
+             */
+            unresolved_deletions: number;
         };
         /**
          * ArchiveInfo
