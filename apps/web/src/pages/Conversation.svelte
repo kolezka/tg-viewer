@@ -12,12 +12,14 @@
     chatIcon,
     conversationHref,
     conversationOrigin,
+    isOnline,
     isRecovered,
     loadBase,
     mediaOf,
     searchHref,
     session,
     typeLabel,
+    versionsTitle,
     type Chat,
     type Row,
   } from "../lib/searchSession";
@@ -171,7 +173,8 @@
 
   const dayOf = (r: Row) => {
     const ts = Number(r.timestamp);
-    return ts ? utcDate(ts) : "Undated recovered text";
+    if (ts) return utcDate(ts);
+    return isOnline(r) ? "Undated online messages" : "Undated recovered text";
   };
 </script>
 
@@ -204,6 +207,8 @@
       {#if chat}
         <span class="badge">{typeLabel[chat.type] ?? "Conversation"}</span>
         {#if chat.has_fts}<span class="badge" title="Recovered full-text rows exist">FTS</span>{/if}
+        {#if chat.origin === "online"}<span class="badge online" title="Only in the synced Telegram account archive">Online</span>
+        {:else if chat.origin === "both"}<span class="badge online" title="{chat.online_count} messages come from the synced Telegram account archive">Local + online</span>{/if}
         {#if chat.username}<small>@{chat.username}</small>{/if}
       {/if}
       <small class="meta">{total} messages · read-only archive · times in UTC</small>
@@ -222,7 +227,7 @@
           {#if i === 0 || dayOf(rows[i - 1]) !== dayOf(row)}
             <div class="daydivider">{dayOf(row)}</div>
           {/if}
-          <div class="bubble {row.outgoing ? 'sent' : 'received'}" class:marked={row.key === anchor}>
+          <div class="bubble {row.outgoing ? 'sent' : 'received'}" class:marked={row.key === anchor} class:deleted={row.deleted} data-origin={row.origin}>
             {#if row.key === anchor}<small class="selLabel">Selected message</small>{/if}
             <strong>{#if !row.outgoing && !isRecovered(row) && partnerId}<a class="sender" href={profileHref(partnerId)}>{chat?.name}</a>{:else}{row.outgoing ? "You" : isRecovered(row) ? "Recovered text" : direct ? chat?.name : "Sender not recorded"}{/if}</strong>
             {#each mediaOf(row) as item, j (j)}
@@ -231,6 +236,9 @@
             {#if row.text}<p>{row.text}</p>{/if}
             <time>
               {#if isRecovered(row)}<span class="badge">FTS</span>{/if}
+              {#if isOnline(row)}<span class="badge online" title="Synced from the Telegram account">Online</span>{/if}
+              {#if row.deleted}<span class="badge deleted" title="Recorded as deleted on Telegram; the text is kept">Deleted</span>{/if}
+              {#if row.edited}<span class="badge" title={versionsTitle(row)}>Edited</span>{/if}
               {Number(row.timestamp) ? utcTime(Number(row.timestamp)) : "no timestamp"}
             </time>
           </div>
@@ -343,6 +351,10 @@
   .bubble p {
     margin: 2px 0;
     white-space: pre-wrap;
+  }
+  .bubble.deleted {
+    border-style: dashed;
+    border-color: var(--danger);
   }
   .bubble.marked {
     outline: 2px solid var(--accent);

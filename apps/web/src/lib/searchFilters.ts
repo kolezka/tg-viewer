@@ -4,6 +4,13 @@ import type { IconName } from "./icons";
 export type TypeToken = "person" | "user" | "bot" | "secret" | "group" | "channel" | "fts" | "message" | "file";
 export type ConvType = Exclude<TypeToken, "person" | "message" | "file">;
 export type RangeKey = "any" | "24h" | "7d" | "14d" | "30d" | "custom";
+// Where a row comes from: the local Postbox export or the synced Telegram account archive.
+export type SourceKey = "local" | "online";
+
+export const sources: { value: SourceKey; label: string }[] = [
+  { value: "local", label: "Local" },
+  { value: "online", label: "Online" },
+];
 
 export const typeTokens: { value: TypeToken; label: string; icon: IconName }[] = [
   { value: "person", label: "People", icon: "person" },
@@ -36,9 +43,11 @@ export interface Filters {
   range: RangeKey;
   start: string; // YYYY-MM-DD, UTC, custom range only
   end: string;
+  // Empty means both sources.
+  source?: SourceKey | "";
 }
 
-export const emptyFilters = (q = ""): Filters => ({ q, types: [], chats: [], users: [], range: "any", start: "", end: "" });
+export const emptyFilters = (q = ""): Filters => ({ q, types: [], chats: [], users: [], range: "any", start: "", end: "", source: "" });
 
 const list = (v: string | null) => (v ? v.split(",").filter(Boolean) : []);
 const isoDay = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,6 +66,7 @@ export function parseFilters(p: URLSearchParams): Filters {
     range: range === "custom" && !custom ? "any" : range,
     start: custom ? start : "",
     end: custom ? end : "",
+    source: sources.find((s) => s.value === p.get("source"))?.value ?? "",
   };
 }
 
@@ -71,6 +81,7 @@ export function serializeFilters(f: Filters): string {
     p.set("start", f.start);
     p.set("end", f.end);
   }
+  if (f.source) p.set("source", f.source);
   return p.toString();
 }
 
@@ -91,5 +102,5 @@ export function rangeLabel(f: Pick<Filters, "range" | "start" | "end">): string 
 }
 
 export function filtersActive(f: Filters): boolean {
-  return f.types.length > 0 || f.chats.length > 0 || f.users.length > 0 || f.range !== "any";
+  return f.types.length > 0 || f.chats.length > 0 || f.users.length > 0 || f.range !== "any" || !!f.source;
 }

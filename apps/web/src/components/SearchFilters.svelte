@@ -13,7 +13,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { utcDate } from "../lib/format";
-  import { rangeLabel, ranges, type Filters, type RangeKey } from "../lib/searchFilters";
+  import { rangeLabel, ranges, sources, type Filters, type RangeKey, type SourceKey } from "../lib/searchFilters";
 
   let {
     filters,
@@ -21,6 +21,7 @@
     latest,
     onapply,
     dates = true,
+    sourceFacet = false,
     placeholder = "Find a type, conversation or person…",
     hint = "",
   }: {
@@ -30,6 +31,8 @@
     onapply: (next: Filters) => void;
     // People and Media reuse the popover with fewer criteria; People has no date scope.
     dates?: boolean;
+    // Search only: narrow to the local export or the synced online archive.
+    sourceFacet?: boolean;
     placeholder?: string;
     hint?: string;
   } = $props();
@@ -39,6 +42,7 @@
   // Draft state, copied from the applied filters each time the popover opens.
   let picked = $state<string[]>([]);
   let range = $state<RangeKey>("any");
+  let source = $state<SourceKey | "">("");
   let start = $state("");
   let end = $state("");
   let issue = $state("");
@@ -69,6 +73,7 @@
       ...filters.users.map((v) => `user:${v}`),
     ];
     range = filters.range;
+    source = filters.source ?? "";
     start = filters.start;
     end = filters.end;
     issue = "";
@@ -183,12 +188,13 @@
       range,
       start: range === "custom" ? start : "",
       end: range === "custom" ? end : "",
+      source: sourceFacet ? source : (filters.source ?? ""),
     });
     box.hidePopover();
   }
 
   function clear() {
-    onapply({ ...filters, types: [], chats: [], users: [], range: "any", start: "", end: "" });
+    onapply({ ...filters, types: [], chats: [], users: [], range: "any", start: "", end: "", source: sourceFacet ? "" : filters.source });
     box.hidePopover();
   }
 
@@ -315,6 +321,20 @@
     </div>
     {/if}
 
+    {#if sourceFacet}
+      <fieldset class="sourcefacet">
+        <legend>Source</legend>
+        <div class="segments">
+          {#each [{ value: "" as const, label: "All" }, ...sources] as s (s.value)}
+            <label class:on={source === s.value}>
+              <input type="radio" name="filter-source" value={s.value} checked={source === s.value} onchange={() => (source = s.value)} />
+              {s.label}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
+
     <p class="issue" role="alert">{issue}</p>
     <div class="actions">
       <button type="button" onclick={clear}>Clear filters</button>
@@ -324,6 +344,42 @@
 </div>
 
 <style>
+  .sourcefacet {
+    border: 0;
+    margin: 12px 0 0;
+    padding: 0;
+  }
+  .sourcefacet legend {
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+  .segments {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .segments label {
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .segments label + label {
+    border-left: 1px solid var(--line);
+  }
+  .segments label.on {
+    background: var(--wash);
+    font-weight: 600;
+  }
+  .segments input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .segments label:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
   .filtericon {
     anchor-name: --filters;
     width: 48px;

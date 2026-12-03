@@ -17,6 +17,7 @@
     rangeBounds,
     rangeLabel,
     serializeFilters,
+    sources,
     typeTokens,
     type ConvType,
     type Filters,
@@ -24,8 +25,11 @@
   import {
     chatIcon,
     conversationHref,
+    isOnline,
     isRecovered,
+    onlineArchiveError,
     loadBase,
+    versionsTitle,
     peerIndex,
     session,
     typeLabel,
@@ -43,6 +47,8 @@
   let text = $state(initial.q);
   let base = $state<Base | null>(null);
   let error = $state("");
+  // Set when the synced online archive cannot be read (wrong format, damaged file).
+  let onlineError = $state("");
   let loading = $state(true);
 
   let people = $state<User[]>([]);
@@ -58,7 +64,7 @@
   let fetchingMore = false;
   // Message query of the current results, reused when scrolling loads more.
   let lastPeers: string[] | null = null;
-  let lastBounds: { since?: number; until?: number } = {};
+  let lastBounds: { since?: number; until?: number; source?: "local" | "online" } = {};
   let seq = 0;
 
   let sentinel = $state<HTMLElement>();
@@ -99,6 +105,7 @@
       filters.chats.map(chatName).join(" / "),
       filters.users.map(userName).join(" / "),
       filters.range === "any" ? "" : rangeLabel(filters),
+      filters.source ? sources.find((s) => s.value === filters.source)?.label ?? "" : "",
     ]
       .filter(Boolean)
       .map((x) => ` · ${x}`)
@@ -130,13 +137,13 @@
       const kinds = new Set(f.types);
       const anyKind = kinds.size === 0;
       const wantedConv = f.types.filter((t): t is ConvType => (convTypes as string[]).includes(t));
-      const showPeople = (anyKind || kinds.has("person")) && !f.chats.length && f.range === "any";
+      const showPeople = (anyKind || kinds.has("person")) && !f.chats.length && f.range === "any" && f.source !== "online";
       const showConvs = anyKind || wantedConv.length > 0;
       // Conversation types narrow which conversations messages come from.
       const showMsgs = anyKind || kinds.has("message") || wantedConv.length > 0;
       // Files only when asked for, or alongside everything else once there is a term.
       const showFiles = kinds.has("file") || (anyKind && f.q.trim() !== "");
-      const bounds = rangeBounds(f, b.latest);
+      const bounds = { ...rangeBounds(f, b.latest), source: f.source || undefined };
       const needle = f.q.trim().toLowerCase();
 
       // Conversations the chips point at: chosen chats plus direct chats with chosen people.
@@ -152,7 +159,7 @@
       let peers: string[] | null = null;
       if (restricted || wantedConv.length) {
         const typed = wantedConv.length
-          ? await api.chats({ type: wantedConv.join(","), ids: scoped.join(",") })
+          ? await api.chats({ type: wantedConv.join(","), ids: scoped.join(","), source: f.source || undefined })
           : b.chats.filter((c) => scoped.includes(c.id));
         peers = typed.flatMap((c) => c.all_peer_ids);
       }
@@ -161,8 +168,9 @@
         : Promise.resolve(null);
 
       const filePeers = restricted ? b.chats.filter((c) => scoped.includes(c.id)).flatMap((c) => c.all_peer_ids) : null;
-      const fileReq = showFiles && !(filePeers && !filePeers.length)
-        ? archive.media({ search: f.q.trim(), peer_id: filePeers?.join(","), per_page: PAGE, ...bounds })
+      // Files exist only in the local export.
+      const fileReq = showFiles && f.source !== "online" && !(filePeers && !filePeers.length)
+        ? archive.media({ search: f.q.trim(), peer_id: filePeers?.join(","), per_page: PAGE, since: bounds.since, until: bounds.until })
         : Promise.resolve(null);
 
       const [c, m, fl] = await Promise.all([convReq, msgReq, fileReq]);
@@ -175,6 +183,7 @@
           )
         : [];
       convs = c;
+      onlineError = m?.online_status?.state === "error" ? m.online_status.error || "Online archive is unreadable." : "";
       msgs = m?.messages ?? [];
       msgTotal = m?.total ?? 0;
       peerTotals = m?.peer_totals ?? {};
@@ -184,7 +193,16 @@
       lastPeers = peers;
       lastBounds = bounds;
     } catch (e) {
-      if (mine === seq) error = e instanceof Error ? e.message : String(e);
+      if (mine !== seq) return;
+      onlineError = onlineArchiveError(e);
+      if (onlineError) {
+        people = [];
+        convs = [];
+        msgs = [];
+        msgTotal = 0;
+        files = [];
+        fileTotal = 0;
+      } else error = e instanceof Error ? e.message : String(e);
     } finally {
       if (mine === seq) loading = false;
     }
@@ -360,6 +378,12 @@
   }
 </script>
 
+{#snippet rowBadges(row: Row)}
+  {#if isOnline(row)} <span class="badge online" title="Synced from the Telegram account">Online</span>{/if}
+  {#if row.deleted} <span class="badge deleted" title="Recorded as deleted on Telegram; the text is kept">Deleted</span>{/if}
+  {#if row.edited} <span class="badge" title={versionsTitle(row)}>Edited</span>{/if}
+{/snippet}
+
 <div class="searchbar">
   <input
     type="search"
@@ -368,13 +392,16 @@
     bind:value={text}
     {oninput}
   />
-  <SearchFilters {filters} {options} latest={base?.latest ?? null} onapply={(f) => commit({ ...f, q: text })} />
+  <SearchFilters {filters} {options} sourceFacet latest={base?.latest ?? null} onapply={(f) => commit({ ...f, q: text })} />
 </div>
 
 {#if filters.users.length}
   <p class="streamnote">Messages from a person come from your direct conversation with them. The archive does not record who posted in groups or channels.</p>
 {/if}
 
+{#if onlineError}
+  <p class="error" role="alert" data-testid="online-archive-error">Online archive error: {onlineError}</p>
+{/if}
 {#if error}
   <p class="error">Could not load results: {error}</p>
 {:else if loading && !entries.length}
@@ -406,12 +433,14 @@
               <small>{convSub(entry.chat)}</small>
             </span>
             {#if entry.chat.has_fts}<span class="badge" title="Recovered full-text rows exist for this conversation">FTS</span>{/if}
+            {#if entry.chat.origin === "online"}<span class="badge online" title="Only in the synced Telegram account archive">Online</span>
+            {:else if entry.chat.origin === "both"}<span class="badge online" title="Local export and synced Telegram account archive">Local + online</span>{/if}
             <em>{typeLabel[entry.chat.type] ?? "Conversation"}</em>
           </a>
           <div class="children">
             {#each entry.children as row (row.key)}
               <a class="childmatch" href={conversationHref(entry.chat.id, row.key)} onclick={rememberAndGo}>
-                <small>{when(row)} · {who(row, entry.chat)}{#if isRecovered(row)} <span class="badge">FTS</span>{/if}</small>
+                <small>{when(row)} · {who(row, entry.chat)}{#if isRecovered(row)} <span class="badge">FTS</span>{/if}{@render rowBadges(row)}</small>
                 <strong>{row.text || "(media only)"}</strong>
               </a>
             {/each}
@@ -436,7 +465,7 @@
           <span class="glyph message"><Icon name="message" /></span>
           <span class="body">
             <strong>{entry.row.text || "(media only)"}</strong>
-            <small>{when(entry.row)} · peer {entry.row.peer_id}{#if isRecovered(entry.row)} <span class="badge">FTS</span>{/if}</small>
+            <small>{when(entry.row)} · peer {entry.row.peer_id}{#if isRecovered(entry.row)} <span class="badge">FTS</span>{/if}{@render rowBadges(entry.row)}</small>
           </span>
           <em>Message</em>
         </div>

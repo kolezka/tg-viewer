@@ -121,6 +121,7 @@
         Logged in{status.account_name ? ` as ${status.account_name}` : ""}. Archive holds
         <strong data-testid="account-sync-count">{status.archived_messages}</strong> messages in
         {status.archived_conversations} fully synced conversations.
+        {#if status.archived_messages}<a href="#/search?source=online" data-testid="view-online-messages">View online messages</a>{/if}
         {#if !enabled && status.state !== "syncing"}Turn the switch on to sync.{/if}
       </p>
     {:else if status.login_step === "code"}

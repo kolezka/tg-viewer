@@ -3,7 +3,7 @@
   import { utcDate, utcTime } from "../lib/format";
   import { Resource } from "../lib/resource.svelte";
   import { pipeline } from "../lib/pipeline.svelte";
-  import { conversationHref, isRecovered, peerIndex, type Chat, type Row } from "../lib/searchSession";
+  import { conversationHref, isOnline, isRecovered, peerIndex, type Chat, type Row } from "../lib/searchSession";
   import ArchiveNotLoaded from "../components/ArchiveNotLoaded.svelte";
   import PipelinePanel from "../components/PipelinePanel.svelte";
 
@@ -18,10 +18,18 @@
   let totals = $derived(
     stats.data
       ? [
-          { label: "Messages", value: stats.data.total_messages },
-          { label: "Conversations", value: stats.data.total_chats },
-          { label: "People", value: stats.data.total_people },
-          { label: "Media files", value: stats.data.total_media },
+          {
+            label: "Messages",
+            value: stats.data.total_messages,
+            note: stats.data.online_messages ? `incl. ${stats.data.online_messages.toLocaleString()} online` : "",
+          },
+          {
+            label: "Conversations",
+            value: stats.data.total_chats,
+            note: stats.data.online_chats ? `incl. ${stats.data.online_chats.toLocaleString()} online only` : "",
+          },
+          { label: "People", value: stats.data.total_people, note: "" },
+          { label: "Media files", value: stats.data.total_media, note: "" },
         ]
       : [],
   );
@@ -59,9 +67,17 @@
   {:else if stats.data && flow}
     <div class="totals">
       {#each totals as t (t.label)}
-        <div class="card"><strong>{t.value.toLocaleString()}</strong><small class="muted">{t.label}</small></div>
+        <div class="card" data-testid="total-{t.label}">
+          <strong>{t.value.toLocaleString()}</strong><small class="muted">{t.label}</small>
+          {#if t.note}<small class="muted online-note">{t.note}</small>{/if}
+        </div>
       {/each}
     </div>
+    {#if stats.data.online?.state === "error"}
+      <p class="error" role="alert" data-testid="online-archive-error">
+        Online archive error: {stats.data.online.error || "the synced archive is unreadable"}. Totals show the local export only.
+      </p>
+    {/if}
 
     <div class="dashcols">
       <section class="card" aria-labelledby="flow-title">
@@ -132,7 +148,10 @@
           {@const chat = chatOf(row.peer_id)}
           {#if chat}
             <a class="latest" href={conversationHref(chat.id, row.key, "dashboard")}>
-              <span><b>{sender(row, chat)}</b> · {chat.name}<small>{row.text || "(media only)"}</small></span>
+              <span
+                ><b>{sender(row, chat)}</b> · {chat.name}{#if isOnline(row)} <span class="badge online">Online</span>{/if}{#if row.deleted}
+                  <span class="badge deleted">Deleted</span>{/if}<small>{row.text || "(media only)"}</small></span
+              >
               <time>{when(row)}</time>
             </a>
           {:else}
@@ -162,6 +181,10 @@
 </div>
 
 <style>
+  .online-note {
+    display: block;
+    font-size: 11px;
+  }
   .dash h2 {
     margin: 0 0 6px;
   }

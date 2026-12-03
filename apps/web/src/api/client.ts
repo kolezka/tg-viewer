@@ -80,6 +80,7 @@ export const api = {
     ids?: string;
     since?: number;
     until?: number;
+    source?: "local" | "online" | "";
   } = {}) =>
     request<Schemas["Chat"][]>(`/api/chats?${qs(params)}`),
   messages: (params: {
@@ -93,6 +94,7 @@ export const api = {
     order?: "asc" | "desc";
     offset?: number;
     anchor?: string;
+    source?: "local" | "online" | "";
   } = {}) => request<Schemas["MessagesPage"]>(`/api/messages?${qs(params)}`),
   media: (params: {
     search?: string;

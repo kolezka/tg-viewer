@@ -1,4 +1,4 @@
-import { api, type Schemas } from "../api/client";
+import { api, ApiError, type Schemas } from "../api/client";
 
 export type Chat = Schemas["Chat"];
 export type User = Schemas["User"];
@@ -34,7 +34,7 @@ export interface Snapshot {
   limit: number;
   scroll: number;
   peers: string[] | null;
-  bounds: { since?: number; until?: number };
+  bounds: { since?: number; until?: number; source?: "local" | "online" };
   files?: Schemas["MediaItem"][];
   fileTotal?: number;
 }
@@ -119,4 +119,27 @@ export function accountOf(m: Row): string {
 
 export function isRecovered(m: Row): boolean {
   return (m as Record<string, unknown>).source === "fts";
+}
+
+// Rows synced from the Telegram account archive, next to the local export.
+export function isOnline(m: Row): boolean {
+  return m.origin === "online";
+}
+
+export function versionsTitle(m: Row): string {
+  const prior = m.prior_versions ?? [];
+  if (!prior.length) return "Edited after it was first synced";
+  return `Earlier text: ${prior.map((v) => `"${v.text}"`).join(", ")}`;
+}
+
+// The online archive is unreadable: message pages carry the reason in
+// online_status, and source=online requests answer 503 online_archive_error.
+export function onlineArchiveError(e: unknown): string {
+  if (!(e instanceof ApiError) || e.status !== 503) return "";
+  try {
+    const d = (JSON.parse(e.body) as { detail?: { code?: string; message?: string } }).detail;
+    return d?.code === "online_archive_error" ? d.message ?? "Online archive is unreadable." : "";
+  } catch {
+    return "";
+  }
 }

@@ -156,3 +156,14 @@ code {
   background: var(--danger);
   color: var(--paper);
 }
+
+/* Rows and conversations from the synced Telegram account archive. */
+.badge.online {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+.badge.deleted {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
