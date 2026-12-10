@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--account", help="Only load this account-{id} directory")
+    parser.add_argument("--inbox", help="DM inbox archive directory (default: env TG_VIEWER_INBOX)")
     args = parser.parse_args()
 
     if not Path(args.data_dir).exists():
@@ -37,7 +38,7 @@ def main() -> None:
             file=sys.stderr,
         )
 
-    app = create_app(args.data_dir, account=args.account)
+    app = create_app(args.data_dir, account=args.account, inbox_dir=args.inbox)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 

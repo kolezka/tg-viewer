@@ -154,3 +154,21 @@ def set_cursor(db, account: str, rowid: int) -> None:
             "INSERT INTO cursors VALUES (?,?) ON CONFLICT(account) DO UPDATE SET rowid=excluded.rowid",
             (account, rowid),
         )
+
+
+def open_store_readonly(path: Path) -> sqlite3.Connection:
+    """Open an existing archive for reading only; never creates or migrates it."""
+    path = Path(path)
+    if not path.is_file():
+        raise InboxStoreError(f"inbox archive not found: {path}")
+    db = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
+    try:
+        app_id = db.execute("PRAGMA application_id").fetchone()[0]
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.DatabaseError as exc:
+        db.close()
+        raise InboxStoreError(f"inbox archive unreadable: {exc}") from exc
+    if app_id != APPLICATION_ID or version != VERSION:
+        db.close()
+        raise InboxStoreError(f"not an inbox archive (application_id={app_id}, version={version})")
+    return db

@@ -135,6 +135,9 @@ OPTIONS:
     --account ID|NAME   Restrict decrypt/parse/webui/full to one account.
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
+    --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab
+                        (default: ./dm_inbox when it exists).
+    --probe             With `inbox`: show what would be kept/dropped, write nothing.
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
     --help, -h          Show this help
 
@@ -637,6 +640,12 @@ main() {
     fi
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
+    fi
+    # The web UI's Inbox tab reads the DM archive from TG_VIEWER_INBOX.
+    if [[ -n "$inbox_dir" ]]; then
+        export TG_VIEWER_INBOX="$inbox_dir"
+    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
+        export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
     fi
 
     set -- "${positionals[@]+"${positionals[@]}"}"

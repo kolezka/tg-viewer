@@ -179,3 +179,46 @@ class ExportData(BaseModel):
     media_files: list[Any] = []
     total_media: int = 0
     backup_size: str = ""
+
+
+class InboxStatus(BaseModel):
+    configured: bool
+    ok: bool
+    error: str | None = None
+    accounts: list[str] = []
+
+
+class InboxConversation(BaseModel):
+    account: str
+    peer_id: str
+    name: str | None
+    secret: bool
+    last_text: str
+    last_ts: int | None
+    count: int
+    gone_count: int
+
+
+class InboxRevision(BaseModel):
+    text: str
+    replaced_at: float
+
+
+class InboxMedia(BaseModel):
+    file_id: str
+    sha256: str | None
+    name: str | None
+    size: int | None
+    complete: bool
+    mime: str | None
+
+
+class InboxMessage(BaseModel):
+    key_hex: str
+    ts: int | None
+    text: str
+    direction: str
+    first_seen_at: float
+    gone_at: float | None
+    revisions: list[InboxRevision]
+    media: list[InboxMedia]

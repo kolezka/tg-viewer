@@ -592,6 +592,257 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InboxConversation": {
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "gone_count": {
+            "title": "Gone Count",
+            "type": "integer"
+          },
+          "last_text": {
+            "title": "Last Text",
+            "type": "string"
+          },
+          "last_ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ts"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "peer_id": {
+            "title": "Peer Id",
+            "type": "string"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "peer_id",
+          "name",
+          "secret",
+          "last_text",
+          "last_ts",
+          "count",
+          "gone_count"
+        ],
+        "title": "InboxConversation",
+        "type": "object"
+      },
+      "InboxMedia": {
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "string"
+          },
+          "mime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "file_id",
+          "sha256",
+          "name",
+          "size",
+          "complete",
+          "mime"
+        ],
+        "title": "InboxMedia",
+        "type": "object"
+      },
+      "InboxMessage": {
+        "properties": {
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "title": "First Seen At",
+            "type": "number"
+          },
+          "gone_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gone At"
+          },
+          "key_hex": {
+            "title": "Key Hex",
+            "type": "string"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/InboxMedia"
+            },
+            "title": "Media",
+            "type": "array"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/InboxRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "key_hex",
+          "ts",
+          "text",
+          "direction",
+          "first_seen_at",
+          "gone_at",
+          "revisions",
+          "media"
+        ],
+        "title": "InboxMessage",
+        "type": "object"
+      },
+      "InboxRevision": {
+        "properties": {
+          "replaced_at": {
+            "title": "Replaced At",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "replaced_at"
+        ],
+        "title": "InboxRevision",
+        "type": "object"
+      },
+      "InboxStatus": {
+        "properties": {
+          "accounts": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured",
+          "ok"
+        ],
+        "title": "InboxStatus",
+        "type": "object"
+      },
       "LogEvent": {
         "additionalProperties": true,
         "description": "One forensic event extracted from a Telegram macOS debug log.\n\nShape mirrors `tool.log_parser`'s record format. `data` is event-specific\nso we leave it flexible. `in_db` + `db_match` are populated only for\n`encrypted_message` events; `account` is added at API serialization time.",
@@ -1541,6 +1792,177 @@
         "summary": "List Ghosts",
         "tags": [
           "ghosts"
+        ]
+      }
+    },
+    "/api/inbox/conversations": {
+      "get": {
+        "operationId": "conversations_api_inbox_conversations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InboxConversation"
+                  },
+                  "title": "Response Conversations Api Inbox Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Conversations",
+        "tags": [
+          "inbox"
+        ]
+      }
+    },
+    "/api/inbox/messages": {
+      "get": {
+        "operationId": "messages_api_inbox_messages_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "title": "Account",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "peer_id",
+            "required": true,
+            "schema": {
+              "pattern": "^-?\\d+$",
+              "title": "Peer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_ts",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Ts"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InboxMessage"
+                  },
+                  "title": "Response Messages Api Inbox Messages Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Messages",
+        "tags": [
+          "inbox"
+        ]
+      }
+    },
+    "/api/inbox/object/{sha256}": {
+      "get": {
+        "operationId": "get_object_api_inbox_object__sha256__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Object",
+        "tags": [
+          "inbox"
+        ]
+      }
+    },
+    "/api/inbox/status": {
+      "get": {
+        "operationId": "status_api_inbox_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "inbox"
         ]
       }
     },
