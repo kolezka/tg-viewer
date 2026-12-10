@@ -104,7 +104,7 @@ COMMANDS:
                         media dirs into a deduplicating content-addressed vault.
                         Default vault: ./tg_vault.
     inbox [DIR]         Archive every incoming private and secret-chat message
-                        and its media the moment Telegram writes it (FSEvents).
+                        and its media the moment Telegram writes it.
                         Default: ./dm_inbox. --probe prints what would be kept
                         and dropped and writes nothing. See docs/inbox.md.
     install-launchd     Install daemon + watcher as launchd agents (auto-start

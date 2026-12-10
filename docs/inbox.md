@@ -21,7 +21,7 @@ Not captured:
 
 ## How it works
 
-1. FSEvents fires on every write to `account-*/postbox/db/db_sqlite-wal`.
+1. A trigger thread checks `stat()` of `account-*/postbox/db/db_sqlite` and `db_sqlite-wal` every 25 ms (about 10 microseconds per check) and wakes a pass on any change. FSEvents is not used here: macOS reports no FSEvents for writes to a WAL that is held open, which is how Telegram uses its database (verified locally and on a CI runner).
 2. The service makes an APFS copy-on-write clone of `db_sqlite` and `db_sqlite-wal` (milliseconds, any size). Telegram's own files are never opened.
 3. It checks the clone pair is coherent (WAL salts, db size, mtime and change counter unchanged across the clone) and retries if Telegram checkpointed in between. An unverified pass only adds rows it has never seen: it never advances a cursor, records an edit, or marks anything as disappeared.
 4. It opens the clone with SQLCipher and reads new t7 rows through the filter: user peers that are not bots and not you, or secret chats; direction incoming or undecodable ("direction unknown" is kept rather than lost).
@@ -66,4 +66,4 @@ From a second Telegram account, run each case 10 times and record the result:
 | c | photo, deleted after about 1 s | | |
 | d | short video, deleted after about 1 s | | |
 
-A case counts as captured only if the Inbox tab shows the decoded text or a playable attachment, marked disappeared. A log line or a WAL event alone does not count. The log prints `lag=<ms>` per pass with new messages: the time from the FSEvents callback to the rows being read, before the archive commit. It leaves out FSEvents queueing and the commit, so it is a lower bound; the send-to-archive time on the real Mac is what the table above measures.
+A case counts as captured only if the Inbox tab shows the decoded text or a playable attachment, marked disappeared. A log line or a WAL change alone does not count. The log prints `lag=<ms>` per pass with new messages: the time from the trigger noticing the WAL change to the rows being read, before the archive commit. It leaves out up to 25 ms of polling delay and the commit, so it is a lower bound; the send-to-archive time on the real Mac is what the table above measures.

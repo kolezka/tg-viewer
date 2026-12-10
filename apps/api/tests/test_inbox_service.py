@@ -179,7 +179,7 @@ def test_probe_lists_kept_and_dropped(appstore, monkeypatch, capsys):
     assert "own peer ids" in out
 
 
-def test_service_captures_on_fsevent_and_marks_gone(appstore, tmp_path):
+def test_service_captures_on_wal_write_and_marks_gone(appstore, tmp_path):
     root, conn = appstore
     ctx = AccountCtx("4242", root / "account-4242" / "postbox" / "db", KEY, SALT, {v.OWN})
     inbox = tmp_path / "dm_inbox"
@@ -303,3 +303,31 @@ def test_live_message_not_blocked_by_slow_media_copy(appstore, tmp_path, monkeyp
         stop.set()
         t.join(10)
     assert errors == []
+
+
+def test_write_through_open_connection_wakes_scheduler(tmp_path):
+    """Telegram keeps its database open. On macOS, FSEvents reports nothing
+    for writes to an open WAL until the connection closes, so the trigger must
+    see such writes some other way."""
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    conn = sqlite3.connect(db_dir / "db_sqlite", isolation_level=None)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t7(key BLOB PRIMARY KEY, value BLOB)")
+    requests = []
+
+    class Recorder:
+        def request(self, event_at):
+            requests.append(event_at)
+
+    stop = threading.Event()
+    trigger = tg_inbox.start_db_trigger(db_dir, Recorder(), stop)
+    try:
+        time.sleep(0.3)
+        requests.clear()
+        conn.execute("INSERT INTO t7 VALUES (?, ?)", (b"k", b"v" * 100))
+        assert _wait_for(lambda: requests, timeout=1.0)
+    finally:
+        stop.set()
+        trigger.stop()
+        conn.close()

@@ -43,7 +43,7 @@ from tg_core.inbox_store import (
     upsert_rows,
 )
 from tg_core.postbox.messages import parse_message_key
-from tool.inbox_clone import DB_NAME, CloneError, clone_pair
+from tool.inbox_clone import DB_NAME, WAL_NAME, CloneError, clone_pair
 from tool.inbox_media import backfill_media, capture_file, link_pending, prune_unlinked
 
 DEFAULT_APPSTORE = "~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/appstore"
@@ -134,7 +134,7 @@ class InboxError(Exception):
 class PassScheduler:
     """Run at most one pass at a time; any number of requests during a pass
     collapse into one follow-up. Live requests run before the next backfill step,
-    and an idle tick runs a safety pass in case FSEvents dropped an event."""
+    and an idle tick runs a safety pass in case the trigger missed a write."""
 
     def __init__(self, pass_fn: Callable[[float | None], None],
                  backfill: Iterable[Callable[[], object]] | None = None) -> None:
@@ -316,6 +316,47 @@ def run_once(ctxs: list[AccountCtx], inbox: Path) -> None:
         lock.close()
 
 
+DB_POLL_S = 0.025
+
+
+def _db_stamp(db_dir: Path) -> tuple:
+    out = []
+    for name in (DB_NAME, WAL_NAME):
+        try:
+            st = os.stat(Path(db_dir) / name)
+            out.append((st.st_ino, st.st_size, st.st_mtime_ns))
+        except FileNotFoundError:
+            out.append(None)
+    return tuple(out)
+
+
+def start_db_trigger(db_dir: Path, sched, stop: threading.Event, poll_s: float = DB_POLL_S):
+    """Wake `sched` on every write to the account's db/WAL. Returns a handle with stop().
+
+    Polls stat() instead of FSEvents: Telegram keeps its database open, and
+    macOS reports no FSEvents for writes to an open WAL until it is closed
+    (seen locally and on the CI runner). A stat costs ~10 us."""
+    halt = threading.Event()
+
+    def loop():
+        prev = _db_stamp(db_dir)
+        while not (halt.is_set() or stop.is_set()):
+            halt.wait(poll_s)
+            cur = _db_stamp(db_dir)
+            if cur != prev:
+                prev = cur
+                sched.request(time.time())
+
+    t = threading.Thread(target=loop, name=f"inbox-trigger-{Path(db_dir).parent.parent.name}", daemon=True)
+    t.start()
+
+    class Handle:
+        def stop(self):
+            halt.set()
+            t.join(timeout=2.0)
+    return Handle()
+
+
 def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path],
                 stop: threading.Event, tick_s: float = 2.0) -> None:
     from watchdog.events import FileSystemEventHandler
@@ -326,6 +367,7 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
     open_store(inbox / "inbox.sqlite").close()  # fail before starting threads
     errors: list[BaseException] = []
     schedulers: dict[str, PassScheduler] = {}
+    triggers: list = []
     local = threading.local()
     all_accounts = [c.account for c in ctxs]
 
@@ -378,14 +420,6 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
         except BaseException as exc:
             fail(exc)
 
-    class DbHandler(FileSystemEventHandler):
-        def __init__(self, sched: PassScheduler):
-            self.sched = sched
-
-        def on_any_event(self, event):
-            if not event.is_directory and Path(event.src_path).name.startswith(DB_NAME):
-                self.sched.request(time.time())
-
     class MediaHandler(FileSystemEventHandler):
         def __init__(self, accounts: list[str]):
             self.accounts = accounts
@@ -413,16 +447,15 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
 
     # Two observers, two dispatch threads: copying a large video must not hold
     # back the WAL event that wakes a message pass.
-    db_observer, media_observer = Observer(), Observer()
+    media_observer = Observer()
     for ctx in ctxs:
         schedulers[ctx.account] = PassScheduler(make_pass(ctx), history_steps(ctx))
-        db_observer.schedule(DbHandler(schedulers[ctx.account]), str(ctx.db_dir), recursive=False)
+        triggers.append(start_db_trigger(ctx.db_dir, schedulers[ctx.account], stop))
         if _media_dir(ctx).is_dir():
             media_observer.schedule(MediaHandler([ctx.account]), str(_media_dir(ctx)), recursive=True)
     for d in extra_media_dirs:
         if d.is_dir():
             media_observer.schedule(MediaHandler(all_accounts), str(d), recursive=True)
-    db_observer.start()
     media_observer.start()
     threads = [threading.Thread(target=worker, args=(c,), name=f"inbox-{c.account}", daemon=True) for c in ctxs]
     threads.append(threading.Thread(target=media_backfill, name="inbox-media-backfill", daemon=True))
@@ -435,9 +468,10 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
     finally:
         for s in schedulers.values():
             s.request(None)
-        for obs in (db_observer, media_observer):
-            obs.stop()
-            obs.join(timeout=2.0)
+        for trig in triggers:
+            trig.stop()
+        media_observer.stop()
+        media_observer.join(timeout=2.0)
         for t in threads:
             t.join(timeout=5.0)
         lock.close()
