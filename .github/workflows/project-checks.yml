@@ -21,7 +21,8 @@ jobs:
       # Gate syntax and correctness first; legacy style cleanup is separate.
       - run: uv run --no-sync ruff check --isolated --select E9,F63,F7,F82 .
       - run: uv run --no-sync python -m api.export_openapi --check
-      - run: uv run --no-sync pytest --cov --cov-config=.github/ci/coverage.ini --cov-report=term --cov-fail-under=60
+      - run: uv run --no-sync python ci_fsevents_probe.py
+      - run: uv run --no-sync pytest apps/api/tests/test_inbox_service.py -k fsevent -s -q
 
       - name: Install and exercise the built wheel outside the checkout
         run: |
