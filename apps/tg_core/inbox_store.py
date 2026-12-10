@@ -91,7 +91,10 @@ def open_store(path: Path) -> sqlite3.Connection:
 
 
 def upsert_rows(db, rows: Iterable[InboxRow], *, seen_at: float,
-                wal_event_at: float | None, source: Literal["db", "wal"]) -> list[bytes]:
+                wal_event_at: float | None, source: Literal["db", "wal"],
+                update_existing: bool = True) -> list[bytes]:
+    """Insert unseen rows. With update_existing (verified snapshots only), also
+    record edits as revisions and clear a gone mark on a row seen again."""
     inserted: list[bytes] = []
     with db:
         for r in rows:
@@ -107,29 +110,43 @@ def upsert_rows(db, rows: Iterable[InboxRow], *, seen_at: float,
                      seen_at, seen_at, wal_event_at),
                 )
                 inserted.append(r.key)
+            elif not update_existing:
+                continue
             elif old[0] != r.raw_value:
                 db.execute(
                     "INSERT INTO revisions(account,key,raw_value,text,replaced_at) VALUES (?,?,?,?,?)",
                     (r.account, r.key, old[0], old[1], seen_at),
                 )
                 db.execute(
-                    "UPDATE messages SET raw_value=?, text=?, media_refs_json=?, last_seen_at=? "
-                    "WHERE account=? AND key=?",
+                    "UPDATE messages SET raw_value=?, text=?, media_refs_json=?, last_seen_at=?, "
+                    "gone_at=NULL WHERE account=? AND key=?",
                     (r.raw_value, r.text, json.dumps(r.media_refs), seen_at, r.account, r.key),
                 )
             else:
                 db.execute(
-                    "UPDATE messages SET last_seen_at=? WHERE account=? AND key=?",
+                    "UPDATE messages SET last_seen_at=?, gone_at=NULL WHERE account=? AND key=?",
                     (seen_at, r.account, r.key),
                 )
     return inserted
 
 
-def recent_keys(db, account: str, since: float) -> list[bytes]:
+def recent_keys(db, account: str, since: float, before: float | None = None) -> list[bytes]:
+    """Captured, not-gone keys first seen in [since, before)."""
     return [k for (k,) in db.execute(
-        "SELECT key FROM messages WHERE account=? AND gone_at IS NULL AND first_seen_at>=?",
-        (account, since),
+        "SELECT key FROM messages WHERE account=? AND gone_at IS NULL AND first_seen_at>=? "
+        "AND (? IS NULL OR first_seen_at < ?)",
+        (account, since, before, before),
     )]
+
+
+def stored_values(db, account: str, keys: list[bytes]) -> dict[bytes, bytes]:
+    out: dict[bytes, bytes] = {}
+    for i in range(0, len(keys), 500):
+        batch = keys[i:i + 500]
+        marks = ",".join("?" * len(batch))
+        out.update((bytes(k), bytes(v)) for k, v in db.execute(
+            f"SELECT key, raw_value FROM messages WHERE account=? AND key IN ({marks})", [account, *batch]))
+    return out
 
 
 def mark_gone(db, account: str, keys: Iterable[bytes], at: float) -> int:

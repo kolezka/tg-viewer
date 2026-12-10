@@ -90,3 +90,18 @@ def test_cursor_roundtrip(tmp_path):
     set_cursor(db, "acc", 42)
     set_cursor(db, "acc", 43)
     assert get_cursor(db, "acc") == 43
+
+
+def test_reseen_row_clears_gone(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite")
+    upsert_rows(db, [_row(b"k1")], seen_at=1.0, wal_event_at=None, source="db")
+    mark_gone(db, "acc", [b"k1"], at=2.0)
+    upsert_rows(db, [_row(b"k1")], seen_at=3.0, wal_event_at=None, source="db")
+    assert db.execute("SELECT gone_at FROM messages").fetchone()[0] is None
+
+
+def test_recent_keys_before_excludes_newer(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite")
+    upsert_rows(db, [_row(b"old")], seen_at=10.0, wal_event_at=None, source="db")
+    upsert_rows(db, [_row(b"new")], seen_at=20.0, wal_event_at=None, source="db")
+    assert recent_keys(db, "acc", since=0.0, before=15.0) == [b"old"]

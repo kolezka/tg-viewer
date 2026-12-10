@@ -212,3 +212,94 @@ def test_service_captures_on_fsevent_and_marks_gone(appstore, tmp_path):
         stop.set()
         t.join(10)
     assert errors == []
+
+
+def test_second_capture_process_refused(appstore, tmp_path, monkeypatch, capsys):
+    root, _ = appstore
+    monkeypatch.setattr(tg_inbox, "decrypt_key", lambda appstore_dir: (KEY, SALT))
+    inbox = tmp_path / "dm_inbox"
+    inbox.mkdir()
+    held = tg_inbox.acquire_lock(inbox)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            tg_inbox.main(["--appstore", str(root), "--inbox", str(inbox), "--once"])
+        assert exc.value.code != 0
+        assert "another capture process" in capsys.readouterr().err
+    finally:
+        held.close()
+
+
+def test_inbox_inside_pruned_snapshot_tree_refused(appstore, tmp_path, monkeypatch, capsys):
+    root, _ = appstore
+    monkeypatch.setattr(tg_inbox, "decrypt_key", lambda appstore_dir: (KEY, SALT))
+    with pytest.raises(SystemExit) as exc:
+        tg_inbox.main(["--appstore", str(root), "--inbox", str(tmp_path / "tg_continuous" / "dm_inbox"), "--once"])
+    assert exc.value.code != 0
+    assert "tg_" in capsys.readouterr().err
+
+
+def _serve(ctx, inbox, stop, extra=()):
+    errors = []
+
+    def serve():
+        try:
+            tg_inbox.run_service([ctx], inbox, list(extra), stop, tick_s=30.0)
+        except BaseException as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return t, errors
+
+
+def _captured(inbox, text):
+    if not (inbox / "inbox.sqlite").exists():
+        return False
+    db = sqlite3.connect(inbox / "inbox.sqlite")
+    try:
+        return db.execute("SELECT 1 FROM messages WHERE text=?", (text,)).fetchone() is not None
+    finally:
+        db.close()
+
+
+def test_live_message_not_blocked_by_media_backfill(appstore, tmp_path, monkeypatch):
+    root, conn = appstore
+    ctx = AccountCtx("4242", root / "account-4242" / "postbox" / "db", KEY, SALT, {v.OWN})
+    gate = threading.Event()
+    real = tg_inbox.backfill_media
+    monkeypatch.setattr(tg_inbox, "backfill_media", lambda *a, **kw: (gate.wait(10), real(*a, **kw))[1])
+    inbox, stop = tmp_path / "dm_inbox", threading.Event()
+    t, errors = _serve(ctx, inbox, stop)
+    try:
+        assert _wait_for(lambda: _captured(inbox, "hello from Noe"))
+        conn.execute("INSERT INTO t7(key, value) VALUES (?,?)",
+                     (v.key(v.USER, tag=91), v.message_value("during media import", incoming=True)))
+        assert _wait_for(lambda: _captured(inbox, "during media import"), timeout=1.5)
+    finally:
+        gate.set()
+        stop.set()
+        t.join(10)
+    assert errors == []
+
+
+def test_live_message_not_blocked_by_slow_media_copy(appstore, tmp_path, monkeypatch):
+    root, conn = appstore
+    ctx = AccountCtx("4242", root / "account-4242" / "postbox" / "db", KEY, SALT, {v.OWN})
+    gate = threading.Event()
+    real = tg_inbox.capture_file
+    monkeypatch.setattr(tg_inbox, "capture_file", lambda *a, **kw: (gate.wait(10), real(*a, **kw))[1])
+    inbox, stop = tmp_path / "dm_inbox", threading.Event()
+    t, errors = _serve(ctx, inbox, stop)
+    try:
+        assert _wait_for(lambda: _captured(inbox, "hello from Noe"))
+        media = root / "account-4242" / "postbox" / "media"
+        (media / f"secret-file-{v.MEDIA_FILE_ID + 5}-4").write_bytes(b"big video")
+        time.sleep(0.2)
+        conn.execute("INSERT INTO t7(key, value) VALUES (?,?)",
+                     (v.key(v.USER, tag=92), v.message_value("while copying media", incoming=True)))
+        assert _wait_for(lambda: _captured(inbox, "while copying media"), timeout=1.5)
+    finally:
+        gate.set()
+        stop.set()
+        t.join(10)
+    assert errors == []

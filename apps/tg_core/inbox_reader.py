@@ -98,27 +98,9 @@ def read_dm_rows(conn, account: str, after_rowid: int | None, peers: dict[int, d
         for rowid, key, value in page:
             last = max_rowid = rowid
             try:
-                key, value = bytes(key), bytes(value)
-                info = parse_message_key(key)
-                peer_id = info.get("peer_id")
-                if not peer_id:
-                    continue
-                kind = peer_kind(peer_id, peers, own_ids)
-                if kind == "skip":
-                    continue
-                d = direction(value)
-                if d == "outgoing":
-                    continue
-                text = _clean_text(value)
-                media = extract_media_refs(value)
-                if not text and not media:
-                    continue
-                rows.append(InboxRow(
-                    account=account, key=key, peer_id=peer_id,
-                    peer_name=_peer_name(peer_id, peers), secret=kind == "secret",
-                    direction=d, timestamp=info.get("timestamp"), text=text,
-                    media_refs=media, raw_value=value,
-                ))
+                row = decode_row(account, bytes(key), bytes(value), peers, own_ids)
+                if row is not None:
+                    rows.append(row)
             except Exception as exc:
                 errors += 1
                 if errors <= 5:
@@ -126,13 +108,43 @@ def read_dm_rows(conn, account: str, after_rowid: int | None, peers: dict[int, d
     return rows, max_rowid
 
 
-def keys_present(conn, keys: list[bytes]) -> set[bytes]:
-    found: set[bytes] = set()
+def decode_row(account: str, key: bytes, value: bytes, peers: dict[int, dict],
+               own_ids: set[int]) -> InboxRow | None:
+    """The DM filter for one t7 row: None when the row is not kept."""
+    info = parse_message_key(key)
+    peer_id = info.get("peer_id")
+    if not peer_id:
+        return None
+    kind = peer_kind(peer_id, peers, own_ids)
+    if kind == "skip":
+        return None
+    d = direction(value)
+    if d == "outgoing":
+        return None
+    text = _clean_text(value)
+    media = extract_media_refs(value)
+    if not text and not media:
+        return None
+    return InboxRow(
+        account=account, key=key, peer_id=peer_id,
+        peer_name=_peer_name(peer_id, peers), secret=kind == "secret",
+        direction=d, timestamp=info.get("timestamp"), text=text,
+        media_refs=media, raw_value=value,
+    )
+
+
+def values_for_keys(conn, keys: list[bytes]) -> dict[bytes, bytes]:
+    found: dict[bytes, bytes] = {}
     for i in range(0, len(keys), _KEY_BATCH):
         batch = keys[i:i + _KEY_BATCH]
         marks = ",".join("?" * len(batch))
-        found.update(bytes(k) for (k,) in conn.execute(f"SELECT key FROM t7 WHERE key IN ({marks})", batch))
+        found.update((bytes(k), bytes(v)) for k, v in
+                     conn.execute(f"SELECT key, value FROM t7 WHERE key IN ({marks})", batch))
     return found
+
+
+def keys_present(conn, keys: list[bytes]) -> set[bytes]:
+    return set(values_for_keys(conn, keys))
 
 
 def own_peer_ids(appstore_dir: Path, account_dir: Path) -> set[int]:

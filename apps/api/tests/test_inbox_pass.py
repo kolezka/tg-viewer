@@ -113,3 +113,67 @@ def test_key_never_in_output(ctx, store, tmp_path, capfd):
     out, err = capfd.readouterr()
     for secret in (KEY.hex(), SALT.hex(), (KEY + SALT).hex()):
         assert secret not in out and secret not in err
+
+
+def _unverified(monkeypatch):
+    real = tg_inbox.clone_pair
+    monkeypatch.setattr(tg_inbox, "clone_pair", lambda d, s, **kw: (real(d, s, **kw)[0], False))
+
+
+def test_unverified_start_backfill_sets_no_cursor(ctx, store, tmp_path, monkeypatch):
+    _unverified(monkeypatch)
+    assert tg_inbox.start_backfill(ctx, store, tmp_path / "staging") is False
+    assert get_cursor(store, "4242") is None
+    assert get_cursor(store, "4242#backfill_hi") is None
+
+
+def test_unverified_backfill_chunk_does_not_advance(ctx, store, tmp_path, monkeypatch):
+    assert tg_inbox.start_backfill(ctx, store, tmp_path / "staging") is True
+    _unverified(monkeypatch)
+    assert tg_inbox.backfill_chunk(ctx, store, tmp_path / "staging", size=2) is True
+    assert get_cursor(store, "4242#backfill_pos") == 0
+
+
+def test_row_captured_after_snapshot_not_marked_gone(ctx, store, source, tmp_path, monkeypatch):
+    """Process A clones before a message arrives; process B captures it; A's
+    later gone check must not call it gone just because A's clone lacks it."""
+    _, conn, _ = source
+    run_pass(ctx, store, tmp_path / "staging")
+    other = open_store(tmp_path / "inbox.sqlite")
+    real = tg_inbox.clone_pair
+    late = v.key(v.USER, tag=60)
+
+    def clone_then_race(d, s, **kw):
+        result = real(d, s, **kw)
+        monkeypatch.setattr(tg_inbox, "clone_pair", real)
+        conn.execute("INSERT INTO t7(key, value) VALUES (?,?)", (late, v.message_value("raced in", incoming=True)))
+        run_pass(ctx, other, tmp_path / "staging-b")
+        return result
+
+    monkeypatch.setattr(tg_inbox, "clone_pair", clone_then_race)
+    run_pass(ctx, store, tmp_path / "staging")
+    assert store.execute("SELECT gone_at FROM messages WHERE key=?", (late,)).fetchone()[0] is None
+    other.close()
+
+
+def test_old_edit_beyond_rescan_margin_recorded(ctx, store, source, tmp_path):
+    _, conn, kept = source
+    run_pass(ctx, store, tmp_path / "staging")
+    conn.executemany("INSERT INTO t7(key, value) VALUES (?,?)",
+                     [(v.key(v.GROUP, tag=1000 + i), v.message_value("filler", incoming=True))
+                      for i in range(tg_inbox.RESCAN_MARGIN + 1)])
+    run_pass(ctx, store, tmp_path / "staging")
+    conn.execute("UPDATE t7 SET value=? WHERE key=?", (v.message_value("hello, edited", incoming=True), kept[0]))
+    run_pass(ctx, store, tmp_path / "staging")
+    assert store.execute("SELECT text FROM messages WHERE key=?", (kept[0],)).fetchone()[0] == "hello, edited"
+    assert [t for (t,) in store.execute("SELECT text FROM revisions")] == ["hello from Noe"]
+
+
+def test_pass_does_not_redirect_process_stdout(ctx, store, tmp_path, monkeypatch):
+    import contextlib
+
+    def forbidden(*a, **kw):
+        raise AssertionError("redirect_stdout is process-wide; account threads would lose logs")
+
+    monkeypatch.setattr(contextlib, "redirect_stdout", forbidden)
+    assert run_pass(ctx, store, tmp_path / "staging").verified is True

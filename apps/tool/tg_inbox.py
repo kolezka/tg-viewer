@@ -8,8 +8,7 @@ plain SQLite archive that outlives the messages themselves.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
+import fcntl
 import os
 import shutil
 import signal
@@ -25,12 +24,13 @@ from typing import Callable, Iterable
 
 from tg_core.inbox_reader import (
     InboxReaderError,
+    decode_row,
     direction,
-    keys_present,
     load_peers,
     own_peer_ids,
     peer_kind,
     read_dm_rows,
+    values_for_keys,
 )
 from tg_core.inbox_store import (
     InboxStoreError,
@@ -39,6 +39,7 @@ from tg_core.inbox_store import (
     open_store,
     recent_keys,
     set_cursor,
+    stored_values,
     upsert_rows,
 )
 from tg_core.postbox.messages import parse_message_key
@@ -80,8 +81,7 @@ class PassResult:
 def _open_clone(path: Path, key: bytes, salt: bytes):
     from tool.tg_appstore_decrypt import open_database
 
-    with contextlib.redirect_stdout(io.StringIO()):
-        conn = open_database(str(path), key, salt)
+    conn = open_database(str(path), key, salt, verbose=False)
     conn.execute("PRAGMA query_only = 1")
     return conn
 
@@ -89,22 +89,33 @@ def _open_clone(path: Path, key: bytes, salt: bytes):
 def run_pass(ctx: AccountCtx, store, staging: Path, *, now: Callable[[], float] = time.time,
              wal_event_at: float | None = None, gone_window_s: int = 7 * 86400) -> PassResult:
     started = time.perf_counter()
+    # Rows first stored after this instant may be newer than our clone (another
+    # process or thread caught them), so they are not judged by this snapshot.
+    snapshot_at = now()
     clone_dir, verified = clone_pair(ctx.db_dir, staging)
     try:
         conn = _open_clone(clone_dir / DB_NAME, ctx.key, ctx.salt)
         try:
             cursor = get_cursor(store, ctx.account)
             after = None if cursor is None else max(0, cursor - RESCAN_MARGIN)
-            rows, max_rowid = read_dm_rows(conn, ctx.account, after, load_peers(conn), ctx.own_ids)
+            peers = load_peers(conn)
+            rows, max_rowid = read_dm_rows(conn, ctx.account, after, peers, ctx.own_ids)
             seen_at = now()
-            new_keys = upsert_rows(store, rows, seen_at=seen_at, wal_event_at=wal_event_at, source="db")
+            new_keys = upsert_rows(store, rows, seen_at=seen_at, wal_event_at=wal_event_at,
+                                   source="db", update_existing=verified)
             gone = 0
             if verified:
                 if max_rowid is not None:
                     set_cursor(store, ctx.account, max_rowid)
-                recent = recent_keys(store, ctx.account, since=seen_at - gone_window_s)
-                missing = set(recent) - keys_present(conn, recent)
-                gone = mark_gone(store, ctx.account, missing, at=seen_at)
+                recent = recent_keys(store, ctx.account, since=seen_at - gone_window_s, before=snapshot_at)
+                current = values_for_keys(conn, recent)
+                gone = mark_gone(store, ctx.account, set(recent) - set(current), at=seen_at)
+                # Edits to rows older than the rescan margin only show up here.
+                stored = stored_values(store, ctx.account, list(current))
+                edited = [r for k, value in current.items() if stored.get(k) != value
+                          and (r := decode_row(ctx.account, k, value, peers, ctx.own_ids)) is not None]
+                if edited:
+                    upsert_rows(store, edited, seen_at=seen_at, wal_event_at=wal_event_at, source="db")
         finally:
             conn.close()
     finally:
@@ -182,34 +193,55 @@ def _bf(account: str, part: str) -> str:
     return f"{account}#backfill_{part}"
 
 
-def start_backfill(ctx: AccountCtx, store, staging: Path) -> None:
+def start_backfill(ctx: AccountCtx, store, staging: Path) -> bool:
     """On first run, start live capture at the current top of t7 and queue the
-    history below it, so a new message never waits behind the import."""
+    history below it, so a new message never waits behind the import.
+    Returns False (nothing recorded) when the clone could not be verified."""
     if get_cursor(store, ctx.account) is not None:
-        return
-    top = _with_clone(ctx, staging, lambda conn, _v: conn.execute("SELECT max(rowid) FROM t7").fetchone()[0]) or 0
+        return True
+    top, verified = _with_clone(
+        ctx, staging, lambda conn, v: (conn.execute("SELECT max(rowid) FROM t7").fetchone()[0] or 0, v))
+    if not verified:
+        return False
     set_cursor(store, _bf(ctx.account, "hi"), top)
     set_cursor(store, _bf(ctx.account, "pos"), 0)
     set_cursor(store, ctx.account, top)
     _log(f"account={ctx.account} history import queued: {top} rows")
+    return True
 
 
 def backfill_chunk(ctx: AccountCtx, store, staging: Path, size: int = BACKFILL_CHUNK) -> bool:
-    """Import one slice of history. Returns True while more remains."""
+    """Import one slice of history. Returns True while more remains; an
+    unverified clone keeps what it read but leaves the slice to be redone."""
     pos, hi = get_cursor(store, _bf(ctx.account, "pos")), get_cursor(store, _bf(ctx.account, "hi"))
     if pos is None or hi is None or pos >= hi:
         return False
     end = min(pos + size, hi)
 
-    def work(conn, _verified):
+    def work(conn, verified):
         rows, _ = read_dm_rows(conn, ctx.account, pos, load_peers(conn), ctx.own_ids, until_rowid=end)
-        upsert_rows(store, rows, seen_at=time.time(), wal_event_at=None, source="db")
-        return len(rows)
+        upsert_rows(store, rows, seen_at=time.time(), wal_event_at=None, source="db",
+                    update_existing=verified)
+        return len(rows), verified
 
-    kept = _with_clone(ctx, staging, work)
+    kept, verified = _with_clone(ctx, staging, work)
+    if not verified:
+        return True
     set_cursor(store, _bf(ctx.account, "pos"), end)
     _log(f"account={ctx.account} history {end}/{hi} (+{kept})")
     return end < hi
+
+
+def acquire_lock(inbox: Path):
+    """One capture process per archive: two writers can judge each other's
+    fresh rows against an older snapshot."""
+    handle = open(Path(inbox) / ".capture.lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise InboxError(f"another capture process is already writing {inbox}") from None
+    return handle
 
 
 def decrypt_key(appstore_dir: Path) -> tuple[bytes, bytes]:
@@ -218,8 +250,7 @@ def decrypt_key(appstore_dir: Path) -> tuple[bytes, bytes]:
     path = Path(appstore_dir) / ".tempkeyEncrypted"
     if not path.is_file():
         raise InboxError(f"key file not found: {path}")
-    with contextlib.redirect_stdout(io.StringIO()):
-        return decrypt_tempkey(str(path))
+    return decrypt_tempkey(str(path), verbose=False)
 
 
 def discover_accounts(appstore_dir: Path) -> list[Path]:
@@ -255,12 +286,25 @@ def _media_dir(ctx: AccountCtx) -> Path:
     return ctx.db_dir.parent / "media"
 
 
+def _start_when_verified(ctx: AccountCtx, store, staging: Path, stop: threading.Event | None = None,
+                         attempts: int = 120) -> None:
+    for _ in range(attempts):
+        if start_backfill(ctx, store, staging):
+            return
+        if stop is not None and stop.wait(0.5):
+            return
+        if stop is None:
+            time.sleep(0.5)
+    raise InboxError(f"account={ctx.account}: no consistent db/WAL snapshot after {attempts} attempts")
+
+
 def run_once(ctxs: list[AccountCtx], inbox: Path) -> None:
     objects, staging = _prepare_dirs(inbox)
+    lock = acquire_lock(inbox)
     store = open_store(inbox / "inbox.sqlite")
     try:
         for ctx in ctxs:
-            start_backfill(ctx, store, staging)
+            _start_when_verified(ctx, store, staging)
             if _media_dir(ctx).is_dir():
                 backfill_media(store, objects, _media_dir(ctx), time.time())
             while backfill_chunk(ctx, store, staging):
@@ -269,6 +313,7 @@ def run_once(ctxs: list[AccountCtx], inbox: Path) -> None:
             link_pending(store, ctx.account)
     finally:
         store.close()
+        lock.close()
 
 
 def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path],
@@ -277,15 +322,21 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
     from watchdog.observers import Observer
 
     objects, staging = _prepare_dirs(inbox)
+    lock = acquire_lock(inbox)
     open_store(inbox / "inbox.sqlite").close()  # fail before starting threads
     errors: list[BaseException] = []
     schedulers: dict[str, PassScheduler] = {}
     local = threading.local()
+    all_accounts = [c.account for c in ctxs]
 
     def thread_store():
         if getattr(local, "store", None) is None:
             local.store = open_store(inbox / "inbox.sqlite")
         return local.store
+
+    def fail(exc: BaseException) -> None:  # surfaced by the main thread, which exits non-zero
+        errors.append(exc)
+        stop.set()
 
     def make_pass(ctx: AccountCtx):
         last_prune = [0.0]
@@ -299,24 +350,33 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
                 prune_unlinked(store, objects, time.time())
         return pass_fn
 
-    def backfill_steps(ctx: AccountCtx):
-        store = thread_store()
-        if _media_dir(ctx).is_dir():
-            yield lambda: backfill_media(store, objects, _media_dir(ctx), time.time())
+    def history_steps(ctx: AccountCtx):
         state = {"more": True}
 
         def step():
-            state["more"] = backfill_chunk(ctx, store, staging / ctx.account)
+            state["more"] = backfill_chunk(ctx, thread_store(), staging / ctx.account)
         while state["more"]:
             yield step
 
     def worker(ctx: AccountCtx):
         try:
-            start_backfill(ctx, thread_store(), staging / ctx.account)
+            _start_when_verified(ctx, thread_store(), staging / ctx.account, stop)
             schedulers[ctx.account].run_forever(stop, tick_s)
-        except BaseException as exc:  # surfaced by the main thread, which exits non-zero
-            errors.append(exc)
-            stop.set()
+        except BaseException as exc:
+            fail(exc)
+
+    def media_backfill():
+        # Its own thread: a large cache must never delay a live message pass.
+        try:
+            store = thread_store()
+            for ctx in ctxs:
+                if stop.is_set():
+                    return
+                if _media_dir(ctx).is_dir():
+                    backfill_media(store, objects, _media_dir(ctx), time.time())
+                link_pending(store, ctx.account)
+        except BaseException as exc:
+            fail(exc)
 
     class DbHandler(FileSystemEventHandler):
         def __init__(self, sched: PassScheduler):
@@ -337,8 +397,7 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
                     for account in self.accounts:
                         link_pending(store, account)
             except BaseException as exc:
-                errors.append(exc)
-                stop.set()
+                fail(exc)
 
         def on_created(self, event):
             if not event.is_directory:
@@ -352,18 +411,21 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
             if not event.is_directory:
                 self._capture(getattr(event, "dest_path", "") or event.src_path)
 
-    observer = Observer()
-    all_accounts = [c.account for c in ctxs]
+    # Two observers, two dispatch threads: copying a large video must not hold
+    # back the WAL event that wakes a message pass.
+    db_observer, media_observer = Observer(), Observer()
     for ctx in ctxs:
-        schedulers[ctx.account] = PassScheduler(make_pass(ctx), backfill_steps(ctx))
-        observer.schedule(DbHandler(schedulers[ctx.account]), str(ctx.db_dir), recursive=False)
+        schedulers[ctx.account] = PassScheduler(make_pass(ctx), history_steps(ctx))
+        db_observer.schedule(DbHandler(schedulers[ctx.account]), str(ctx.db_dir), recursive=False)
         if _media_dir(ctx).is_dir():
-            observer.schedule(MediaHandler([ctx.account]), str(_media_dir(ctx)), recursive=True)
+            media_observer.schedule(MediaHandler([ctx.account]), str(_media_dir(ctx)), recursive=True)
     for d in extra_media_dirs:
         if d.is_dir():
-            observer.schedule(MediaHandler(all_accounts), str(d), recursive=True)
-    observer.start()
+            media_observer.schedule(MediaHandler(all_accounts), str(d), recursive=True)
+    db_observer.start()
+    media_observer.start()
     threads = [threading.Thread(target=worker, args=(c,), name=f"inbox-{c.account}", daemon=True) for c in ctxs]
+    threads.append(threading.Thread(target=media_backfill, name="inbox-media-backfill", daemon=True))
     for t in threads:
         t.start()
     _log(f"capturing {len(ctxs)} account(s) into {inbox}")
@@ -373,10 +435,12 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
     finally:
         for s in schedulers.values():
             s.request(None)
-        observer.stop()
-        observer.join(timeout=2.0)
+        for obs in (db_observer, media_observer):
+            obs.stop()
+            obs.join(timeout=2.0)
         for t in threads:
             t.join(timeout=5.0)
+        lock.close()
     if errors:
         raise errors[0]
 
@@ -436,6 +500,9 @@ def main(argv: list[str] | None = None) -> None:
     appstore = Path(args.appstore).expanduser()
     inbox = Path(args.inbox).expanduser().resolve()
     try:
+        # tg_* trees are snapshots that the daemon prunes and `clean` deletes.
+        if any(part.startswith("tg_") for part in inbox.parts):
+            raise InboxError(f"refusing archive inside a tg_* snapshot tree: {inbox}")
         discover_accounts(appstore)
         if args.probe:
             sys.exit(probe(appstore))
