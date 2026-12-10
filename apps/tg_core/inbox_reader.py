@@ -82,15 +82,16 @@ def _clean_text(value: bytes) -> str:
 
 
 def read_dm_rows(conn, account: str, after_rowid: int | None, peers: dict[int, dict],
-                 own_ids: set[int]) -> tuple[list[InboxRow], int | None]:
+                 own_ids: set[int], until_rowid: int | None = None) -> tuple[list[InboxRow], int | None]:
     rows: list[InboxRow] = []
     last = after_rowid if after_rowid is not None else 0
     max_rowid = after_rowid
+    upper = until_rowid if until_rowid is not None else 2**63 - 1
     errors = 0
     while True:
         page = conn.execute(
-            "SELECT rowid, key, value FROM t7 WHERE rowid > ? ORDER BY rowid LIMIT ?",
-            (last, _PAGE),
+            "SELECT rowid, key, value FROM t7 WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?",
+            (last, upper, _PAGE),
         ).fetchall()
         if not page:
             break

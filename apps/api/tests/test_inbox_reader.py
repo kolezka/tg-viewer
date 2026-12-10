@@ -124,3 +124,10 @@ def test_own_peer_ids_missing_entry_raises(tmp_path):
     (tmp_path / "accounts-shared-data").write_text(json.dumps({"accounts": [{"id": 7}]}))
     with pytest.raises(InboxReaderError):
         own_peer_ids(tmp_path, tmp_path / "account-4242")
+
+
+def test_read_until_rowid(conn):
+    kept = v.standard_messages(conn)
+    rows, max_rowid = read_dm_rows(conn, "acc", None, load_peers(conn), {v.OWN}, until_rowid=3)
+    assert [r.key for r in rows] == [kept[0]]
+    assert max_rowid == 3

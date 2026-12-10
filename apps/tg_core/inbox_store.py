@@ -70,6 +70,7 @@ def open_store(path: Path) -> sqlite3.Connection:
                     f"PRAGMA user_version={VERSION};" + _SCHEMA
                 )
             db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA busy_timeout=5000")
         except BaseException:
             db.close()
             raise
@@ -85,6 +86,7 @@ def open_store(path: Path) -> sqlite3.Connection:
         db.close()
         raise InboxStoreError(f"not an inbox archive (application_id={app_id}, version={version}): {path}")
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=5000")
     return db
 
 

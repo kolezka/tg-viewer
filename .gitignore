@@ -91,3 +91,6 @@ node_modules/
 .mypy_cache/
 .coverage
 htmlcov/
+
+# Permanent DM inbox archive (private messages)
+dm_inbox/
