@@ -8,6 +8,7 @@ import UsersTab from "./components/UsersTab";
 import MediaTab from "./components/MediaTab";
 import TombstonesTab from "./components/TombstonesTab";
 import LogEventsTab from "./components/LogEventsTab";
+import InboxTab from "./components/InboxTab";
 
 export default function App() {
   const [active, setActive] = useState<TabKey>("messages");
@@ -30,6 +31,7 @@ export default function App() {
       <div className="max-w-6xl mx-auto mt-6 bg-white rounded-lg shadow-sm overflow-hidden">
         <TabNav active={active} onChange={(k) => { setActive(k); if (k !== "chats") setChatsInitialSearch(""); }} />
         <div className="p-6">
+          {active === "inbox" && <InboxTab />}
           {active === "stats" && <StatsTab />}
           {active === "databases" && <DatabasesTab />}
           {active === "chats" && <ChatsTab initialSearch={chatsInitialSearch} />}

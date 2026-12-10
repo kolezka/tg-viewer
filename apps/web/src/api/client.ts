@@ -69,6 +69,11 @@ export const api = {
     page?: number;
     per_page?: number;
   } = {}) => request<Schemas["ForensicPage"]>(`/api/forensics?${qs(params)}`),
+  inboxStatus: () => request<Schemas["InboxStatus"]>("/api/inbox/status"),
+  inboxConversations: () => request<Schemas["InboxConversation"][]>("/api/inbox/conversations"),
+  inboxMessages: (params: { account: string; peer_id: string; before_ts?: number; limit?: number }) =>
+    request<Schemas["InboxMessage"][]>(`/api/inbox/messages?${qs(params)}`),
+  inboxObjectUrl: (sha256: string) => `${base}/api/inbox/object/${sha256}`,
 };
 
 function qs(params: Record<string, string | number | boolean | undefined>): string {

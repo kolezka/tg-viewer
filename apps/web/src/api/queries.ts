@@ -27,3 +27,25 @@ export const useLogs = (params: Parameters<typeof api.logs>[0] = {}) =>
 
 export const useForensics = (params: Parameters<typeof api.forensics>[0] = {}) =>
   useQuery({ queryKey: ["forensics", params], queryFn: () => api.forensics(params) });
+
+// The inbox fills while the page is open, so it refetches on its own.
+const INBOX_REFRESH_MS = 2000;
+
+export const useInboxStatus = () =>
+  useQuery({ queryKey: ["inbox-status"], queryFn: api.inboxStatus, refetchInterval: INBOX_REFRESH_MS });
+
+export const useInboxConversations = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["inbox-conversations"],
+    queryFn: api.inboxConversations,
+    refetchInterval: INBOX_REFRESH_MS,
+    enabled,
+  });
+
+export const useInboxMessages = (params: { account: string; peer_id: string } | null) =>
+  useQuery({
+    queryKey: ["inbox-messages", params],
+    queryFn: () => api.inboxMessages({ ...params!, limit: 200 }),
+    refetchInterval: INBOX_REFRESH_MS,
+    enabled: params !== null,
+  });
