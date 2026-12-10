@@ -399,6 +399,15 @@ run_dev() {
     (cd "$SCRIPT_DIR/apps/web" && bun run dev)
 }
 
+# True when $1 may hold a DM inbox archive: a match anywhere below it, or a
+# subtree find could not read. The archive is the only copy, so doubt means keep.
+_holds_inbox() {
+    local hit rc
+    hit=$(find "$1" -name inbox.sqlite -print -quit 2>/dev/null)
+    rc=$?
+    [[ -n "$hit" || $rc -ne 0 ]]
+}
+
 run_clean() {
     title "Cleaning up generated data"
 
@@ -407,9 +416,8 @@ run_clean() {
     # Collect tg_* backup directories at project root (not tg-viewer, tg-backup.sh, etc.)
     for d in "$SCRIPT_DIR"/tg_*/; do
         [[ -d "$d" ]] || continue
-        # The DM inbox is the only permanent copy of captured messages.
-        if [[ -n "$(find "$d" -maxdepth 2 -name inbox.sqlite -print -quit 2>/dev/null)" ]]; then
-            warn "Skipping $d: it holds a DM inbox archive (inbox.sqlite)"
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: it holds (or may hold) a DM inbox archive (inbox.sqlite)"
             continue
         fi
         dirs_found+=("$d")
@@ -437,6 +445,11 @@ run_clean() {
     fi
 
     for d in "${dirs_found[@]}"; do
+        # Recheck: an archive may have been created while the prompt waited.
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: a DM inbox archive appeared since the scan"
+            continue
+        fi
         rm -rf "$d"
         ok "Removed: $d"
     done
