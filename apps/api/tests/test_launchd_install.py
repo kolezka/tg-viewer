@@ -147,13 +147,13 @@ def test_install_builds_bundles_writes_plists_and_calls_launchctl(
     bootstrap_calls = [
         c for c in run.call_args_list if c.args[0][:2] == ["launchctl", "bootstrap"]
     ]
-    assert len(bootstrap_calls) == 2
+    assert len(bootstrap_calls) == 3
     # bootout fires before bootstrap so reinstall is idempotent (otherwise
     # bootstrap returns EIO when the label is already loaded).
     bootout_calls = [
         c for c in run.call_args_list if c.args[0][:2] == ["launchctl", "bootout"]
     ]
-    assert len(bootout_calls) == 2
+    assert len(bootout_calls) == 3
 
 
 def test_install_warns_when_bootstrap_and_load_both_fail(
@@ -181,7 +181,7 @@ def test_install_warns_when_bootstrap_and_load_both_fail(
         launchd_install.install(repo)
 
     err = capsys.readouterr().err
-    assert err.count("Warning: failed to load") == 2
+    assert err.count("Warning: failed to load") == 3
     assert "Input/output error" in err
 
 
@@ -216,9 +216,9 @@ def test_uninstall_removes_plists_and_calls_bootout(tmp_path, monkeypatch):
     bootout_calls = [
         c for c in run.call_args_list if c.args[0][:2] == ["launchctl", "bootout"]
     ]
-    assert len(bootout_calls) == 2
+    assert len(bootout_calls) == 3
     pkill_calls = [c for c in run.call_args_list if c.args[0][0] == "pkill"]
-    assert len(pkill_calls) == 2
+    assert len(pkill_calls) == 3
 
 
 def test_uninstall_is_idempotent_when_plists_already_gone(tmp_path, monkeypatch):
@@ -256,7 +256,7 @@ def test_status_reports_not_loaded_when_launchctl_fails(capsys):
         run.return_value = MagicMock(returncode=1, stdout="", stderr="not found")
         launchd_install.status()
     out = capsys.readouterr().out
-    assert out.count("  not loaded") == 2
+    assert out.count("  not loaded") == 3
 
 
 import subprocess as _sp
@@ -299,3 +299,38 @@ def test_main_dispatches_to_status(monkeypatch):
     monkeypatch.setattr(_sys, "argv", ["tool.launchd_install", "status"])
     launchd_install.main()
     assert called["v"]
+
+
+def test_install_adds_inbox_agent(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    with patch.object(launchd_install.subprocess, "run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        launchd_install.install(repo)
+    plist = fake_home / "Library" / "LaunchAgents" / "com.tg-viewer.inbox.plist"
+    text = plist.read_text()
+    assert "<string>com.tg-viewer.inbox</string>" in text
+    assert "<key>KeepAlive</key><true/>" in text and "<key>RunAtLoad</key><true/>" in text
+    assert "tg-viewer-inbox.log" in text
+    launcher = repo / "apps" / "launchd-bundles" / "TG Capture Inbox.app" / "Contents" / "MacOS" / "launcher"
+    body = launcher.read_text()
+    assert "tool.tg_inbox" in body and "--inbox" in body and str(repo / "dm_inbox") in body
+    info = (launcher.parents[1] / "Info.plist").read_text()
+    assert "dev.tg-viewer.inbox" in info
+
+
+def test_uninstall_stops_inbox(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    agents = fake_home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    (agents / "com.tg-viewer.inbox.plist").write_text("<plist/>")
+    monkeypatch.setenv("HOME", str(fake_home))
+    with patch.object(launchd_install.subprocess, "run") as run:
+        run.return_value = MagicMock(returncode=0)
+        launchd_install.uninstall()
+    assert not (agents / "com.tg-viewer.inbox.plist").exists()
+    assert any(c.args[0] == ["pkill", "-9", "-f", "tool.tg_inbox"] for c in run.call_args_list)

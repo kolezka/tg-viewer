@@ -28,6 +28,13 @@ WATCHER_DISPLAY_NAME = "TG Capture Watcher"
 DAEMON_BUNDLE_FILENAME = "TG Capture Daemon.app"
 WATCHER_BUNDLE_FILENAME = "TG Capture Watcher.app"
 
+DEFAULT_INBOX_DIR_NAME = "dm_inbox"
+INBOX_LABEL = "com.tg-viewer.inbox"
+INBOX_BUNDLE_ID = "dev.tg-viewer.inbox"
+INBOX_DISPLAY_NAME = "TG Capture Inbox"
+INBOX_BUNDLE_FILENAME = "TG Capture Inbox.app"
+ALL_LABELS = (DAEMON_LABEL, WATCHER_LABEL, INBOX_LABEL)
+
 _INFO_PLIST_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTD/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -184,6 +191,16 @@ def install(repo_root: Path) -> None:
         ["-m", "tool.tg_watcher", "--vault", str(vault_dir)],
     )
 
+    inbox_app = bundles_dir / INBOX_BUNDLE_FILENAME
+    print(f"Building {inbox_app}...")
+    build_app_bundle(
+        inbox_app,
+        INBOX_BUNDLE_ID,
+        INBOX_DISPLAY_NAME,
+        venv_python,
+        ["-m", "tool.tg_inbox", "--inbox", str(repo_root / DEFAULT_INBOX_DIR_NAME)],
+    )
+
     working_dir = repo_root / "apps"
     daemon_plist = launch_agents / f"{DAEMON_LABEL}.plist"
     watcher_plist = launch_agents / f"{WATCHER_LABEL}.plist"
@@ -203,13 +220,27 @@ def install(repo_root: Path) -> None:
             logs_dir / "tg-viewer-watcher.log",
         )
     )
+    inbox_plist = launch_agents / f"{INBOX_LABEL}.plist"
+    inbox_plist.write_text(
+        render_launchagent_plist(
+            INBOX_LABEL,
+            inbox_app / "Contents" / "MacOS" / "launcher",
+            working_dir,
+            logs_dir / "tg-viewer-inbox.log",
+        )
+    )
     print(f"Wrote {daemon_plist}")
     print(f"Wrote {watcher_plist}")
+    print(f"Wrote {inbox_plist}")
 
     domain = f"gui/{os.getuid()}"
     # bootout first: bootstrap returns EIO (5) if the label is already loaded,
     # which happens on every reinstall. bootout is a no-op when not loaded.
-    for label, plist in ((DAEMON_LABEL, daemon_plist), (WATCHER_LABEL, watcher_plist)):
+    for label, plist in (
+        (DAEMON_LABEL, daemon_plist),
+        (WATCHER_LABEL, watcher_plist),
+        (INBOX_LABEL, inbox_plist),
+    ):
         subprocess.run(
             ["launchctl", "bootout", f"{domain}/{label}"], capture_output=True
         )
@@ -229,25 +260,25 @@ def install(repo_root: Path) -> None:
                     file=sys.stderr,
                 )
 
-    print("Loaded both agents.")
+    print("Loaded all three agents.")
     print()
     print("macOS will ask ONCE per agent for permission to access Telegram's")
-    print("data. The popup will name the bundle (TG Capture Daemon / Watcher),")
+    print("data. The popup will name the bundle (TG Capture Daemon / Watcher / Inbox),")
     print("NOT generic python3 anymore — click Allow for each.")
     print()
-    print("If consent doesn't persist, manually add both .app bundles to:")
+    print("If consent doesn't persist, manually add all three .app bundles to:")
     print("  System Settings → Privacy & Security → App Management")
     print(f"  (paths: {bundles_dir}/)")
     print()
     print(
-        f"Logs: tail -f {Path.home()}/Library/Logs/tg-viewer-{{daemon,watcher}}.log"
+        f"Logs: tail -f {Path.home()}/Library/Logs/tg-viewer-{{daemon,watcher,inbox}}.log"
     )
 
 
 def uninstall() -> None:
     launch_agents = Path.home() / "Library" / "LaunchAgents"
     domain = f"gui/{os.getuid()}"
-    for label in (DAEMON_LABEL, WATCHER_LABEL):
+    for label in ALL_LABELS:
         plist = launch_agents / f"{label}.plist"
         subprocess.run(
             ["launchctl", "bootout", f"{domain}/{label}"], capture_output=True
@@ -258,6 +289,7 @@ def uninstall() -> None:
             print(f"Removed {plist}")
     subprocess.run(["pkill", "-9", "-f", "tool.tg_daemon"], capture_output=True)
     subprocess.run(["pkill", "-9", "-f", "tool.tg_watcher"], capture_output=True)
+    subprocess.run(["pkill", "-9", "-f", "tool.tg_inbox"], capture_output=True)
     print("All tg-viewer launchd processes stopped.")
 
 
@@ -266,7 +298,7 @@ _STATUS_KEYWORDS = ("state", "last exit", "pid", "path")
 
 def status() -> None:
     domain = f"gui/{os.getuid()}"
-    for label in (DAEMON_LABEL, WATCHER_LABEL):
+    for label in ALL_LABELS:
         print(f"── {label} ──")
         result = subprocess.run(
             ["launchctl", "print", f"{domain}/{label}"],
@@ -294,7 +326,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_install = sub.add_parser(
-        "install", help="Install daemon + watcher as launchd agents"
+        "install", help="Install daemon, watcher and inbox as launchd agents"
     )
     # parents[2] from apps/tool/launchd_install.py → repo root.
     p_install.add_argument(
@@ -304,7 +336,7 @@ def main() -> None:
         help="Repo root (default: auto-detected)",
     )
     sub.add_parser("uninstall", help="Remove the launchd agents")
-    sub.add_parser("status", help="Show state of both launchd agents")
+    sub.add_parser("status", help="Show state of the launchd agents")
 
     args = parser.parse_args()
     if args.cmd == "install":
