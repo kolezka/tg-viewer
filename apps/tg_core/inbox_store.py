@@ -31,7 +31,9 @@ CREATE TABLE revisions(
 CREATE TABLE cursors(account TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 CREATE TABLE objects(
     sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, name TEXT NOT NULL,
-    path TEXT NOT NULL, first_seen_at REAL NOT NULL, complete INTEGER NOT NULL);
+    path TEXT NOT NULL, first_seen_at REAL NOT NULL, complete INTEGER NOT NULL,
+    file_id INTEGER);
+CREATE INDEX objects_file_id ON objects(file_id);
 CREATE TABLE links(
     account TEXT NOT NULL, key BLOB NOT NULL, file_id INTEGER NOT NULL,
     sha256 TEXT NOT NULL, PRIMARY KEY(account, key, file_id));
