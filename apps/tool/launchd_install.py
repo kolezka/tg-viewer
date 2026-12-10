@@ -141,7 +141,7 @@ def build_app_bundle(
     )
 
 
-def install(repo_root: Path) -> None:
+def _prepare(repo_root: Path) -> tuple[Path, Path, Path, Path]:
     venv_python = repo_root / ".venv" / "bin" / "python3"
     if not venv_python.exists():
         print(
@@ -149,14 +149,48 @@ def install(repo_root: Path) -> None:
             file=sys.stderr,
         )
         sys.exit(1)
-
     launch_agents = Path.home() / "Library" / "LaunchAgents"
     logs_dir = Path.home() / "Library" / "Logs"
     launch_agents.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
-
     bundles_dir = repo_root / "apps" / "launchd-bundles"
     bundles_dir.mkdir(parents=True, exist_ok=True)
+    return venv_python, launch_agents, logs_dir, bundles_dir
+
+
+def _load_agents(agents: list[tuple[str, Path]]) -> list[str]:
+    """Load each (label, plist); returns the labels that failed."""
+    domain = f"gui/{os.getuid()}"
+    failed = []
+    # bootout first: bootstrap returns EIO (5) if the label is already loaded,
+    # which happens on every reinstall. bootout is a no-op when not loaded.
+    for label, plist in agents:
+        subprocess.run(
+            ["launchctl", "bootout", f"{domain}/{label}"], capture_output=True
+        )
+        bootstrap = subprocess.run(
+            ["launchctl", "bootstrap", domain, str(plist)],
+            capture_output=True,
+            text=True,
+        )
+        if bootstrap.returncode != 0:
+            load = subprocess.run(
+                ["launchctl", "load", str(plist)], capture_output=True, text=True
+            )
+            if load.returncode != 0:
+                print(
+                    f"Warning: failed to load {label}: "
+                    f"{(bootstrap.stderr or load.stderr).strip()}",
+                    file=sys.stderr,
+                )
+                failed.append(label)
+    return failed
+
+
+def install(repo_root: Path) -> None:
+    """Daemon + watcher. The DM inbox is a separate opt-in (install_inbox),
+    installed only after the owner has checked `./tg-viewer inbox --probe`."""
+    venv_python, launch_agents, logs_dir, bundles_dir = _prepare(repo_root)
 
     daemon_dest = repo_root / DEFAULT_DAEMON_DEST_NAME
     vault_dir = repo_root / DEFAULT_VAULT_DIR_NAME
@@ -191,16 +225,6 @@ def install(repo_root: Path) -> None:
         ["-m", "tool.tg_watcher", "--vault", str(vault_dir)],
     )
 
-    inbox_app = bundles_dir / INBOX_BUNDLE_FILENAME
-    print(f"Building {inbox_app}...")
-    build_app_bundle(
-        inbox_app,
-        INBOX_BUNDLE_ID,
-        INBOX_DISPLAY_NAME,
-        venv_python,
-        ["-m", "tool.tg_inbox", "--inbox", str(repo_root / DEFAULT_INBOX_DIR_NAME)],
-    )
-
     working_dir = repo_root / "apps"
     daemon_plist = launch_agents / f"{DAEMON_LABEL}.plist"
     watcher_plist = launch_agents / f"{WATCHER_LABEL}.plist"
@@ -220,59 +244,56 @@ def install(repo_root: Path) -> None:
             logs_dir / "tg-viewer-watcher.log",
         )
     )
+    print(f"Wrote {daemon_plist}")
+    print(f"Wrote {watcher_plist}")
+
+    failed = _load_agents([(DAEMON_LABEL, daemon_plist), (WATCHER_LABEL, watcher_plist)])
+    if failed:
+        print(f"Install incomplete: {', '.join(failed)} not loaded.", file=sys.stderr)
+        sys.exit(1)
+
+    print("Loaded both agents.")
+    print()
+    print("macOS will ask ONCE per agent for permission to access Telegram's")
+    print("data. The popup will name the bundle (TG Capture Daemon / Watcher),")
+    print("NOT generic python3 anymore — click Allow for each.")
+    print()
+    print("If consent doesn't persist, manually add both .app bundles to:")
+    print("  System Settings → Privacy & Security → App Management")
+    print(f"  (paths: {bundles_dir}/)")
+    print()
+    print(
+        f"Logs: tail -f {Path.home()}/Library/Logs/tg-viewer-{{daemon,watcher}}.log"
+    )
+    print("DM inbox capture is separate: ./tg-viewer inbox --probe, then ./tg-viewer install-inbox")
+
+
+def install_inbox(repo_root: Path) -> None:
+    venv_python, launch_agents, logs_dir, bundles_dir = _prepare(repo_root)
+    inbox_app = bundles_dir / INBOX_BUNDLE_FILENAME
+    print(f"Building {inbox_app}...")
+    build_app_bundle(
+        inbox_app,
+        INBOX_BUNDLE_ID,
+        INBOX_DISPLAY_NAME,
+        venv_python,
+        ["-m", "tool.tg_inbox", "--inbox", str(repo_root / DEFAULT_INBOX_DIR_NAME)],
+    )
     inbox_plist = launch_agents / f"{INBOX_LABEL}.plist"
     inbox_plist.write_text(
         render_launchagent_plist(
             INBOX_LABEL,
             inbox_app / "Contents" / "MacOS" / "launcher",
-            working_dir,
+            repo_root / "apps",
             logs_dir / "tg-viewer-inbox.log",
         )
     )
-    print(f"Wrote {daemon_plist}")
-    print(f"Wrote {watcher_plist}")
     print(f"Wrote {inbox_plist}")
-
-    domain = f"gui/{os.getuid()}"
-    # bootout first: bootstrap returns EIO (5) if the label is already loaded,
-    # which happens on every reinstall. bootout is a no-op when not loaded.
-    for label, plist in (
-        (DAEMON_LABEL, daemon_plist),
-        (WATCHER_LABEL, watcher_plist),
-        (INBOX_LABEL, inbox_plist),
-    ):
-        subprocess.run(
-            ["launchctl", "bootout", f"{domain}/{label}"], capture_output=True
-        )
-        bootstrap = subprocess.run(
-            ["launchctl", "bootstrap", domain, str(plist)],
-            capture_output=True,
-            text=True,
-        )
-        if bootstrap.returncode != 0:
-            load = subprocess.run(
-                ["launchctl", "load", str(plist)], capture_output=True, text=True
-            )
-            if load.returncode != 0:
-                print(
-                    f"Warning: failed to load {label}: "
-                    f"{(bootstrap.stderr or load.stderr).strip()}",
-                    file=sys.stderr,
-                )
-
-    print("Loaded all three agents.")
-    print()
-    print("macOS will ask ONCE per agent for permission to access Telegram's")
-    print("data. The popup will name the bundle (TG Capture Daemon / Watcher / Inbox),")
-    print("NOT generic python3 anymore — click Allow for each.")
-    print()
-    print("If consent doesn't persist, manually add all three .app bundles to:")
-    print("  System Settings → Privacy & Security → App Management")
-    print(f"  (paths: {bundles_dir}/)")
-    print()
-    print(
-        f"Logs: tail -f {Path.home()}/Library/Logs/tg-viewer-{{daemon,watcher,inbox}}.log"
-    )
+    if _load_agents([(INBOX_LABEL, inbox_plist)]):
+        print(f"Install incomplete: {INBOX_LABEL} not loaded.", file=sys.stderr)
+        sys.exit(1)
+    print("Loaded the DM inbox agent. Allow 'TG Capture Inbox' when macOS asks.")
+    print(f"Logs: tail -f {logs_dir}/tg-viewer-inbox.log")
 
 
 def uninstall() -> None:
@@ -326,10 +347,19 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_install = sub.add_parser(
-        "install", help="Install daemon, watcher and inbox as launchd agents"
+        "install", help="Install daemon + watcher as launchd agents"
     )
     # parents[2] from apps/tool/launchd_install.py → repo root.
     p_install.add_argument(
+        "--repo",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="Repo root (default: auto-detected)",
+    )
+    p_inbox = sub.add_parser(
+        "install-inbox", help="Install the DM inbox agent (after checking inbox --probe)"
+    )
+    p_inbox.add_argument(
         "--repo",
         type=Path,
         default=Path(__file__).resolve().parents[2],
@@ -341,6 +371,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.cmd == "install":
         install(args.repo)
+    elif args.cmd == "install-inbox":
+        install_inbox(args.repo)
     elif args.cmd == "uninstall":
         uninstall()
     elif args.cmd == "status":

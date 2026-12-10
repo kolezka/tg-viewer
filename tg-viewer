@@ -107,9 +107,11 @@ COMMANDS:
                         and its media the moment Telegram writes it (FSEvents).
                         Default: ./dm_inbox. --probe prints what would be kept
                         and dropped and writes nothing. See docs/inbox.md.
-    install-launchd     Install daemon, watcher, inbox as launchd agents (auto-start
+    install-launchd     Install daemon + watcher as launchd agents (auto-start
                         at login, auto-restart on crash). Writes
                         ~/Library/LaunchAgents/com.tg-viewer.{daemon,watcher}.plist
+    install-inbox       Install the DM inbox agent. Run `inbox --probe` first and
+                        check its output against the Telegram app.
     uninstall-launchd   Remove the launchd agents.
     launchd-status      Show state of all three agents.
     clean               Remove all backup, decrypted, and parsed data
@@ -721,6 +723,10 @@ main() {
         install-launchd)
             check_dependencies
             (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install)
+            ;;
+        install-inbox)
+            check_dependencies
+            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install-inbox)
             ;;
         uninstall-launchd)
             (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install uninstall)

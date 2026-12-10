@@ -1,6 +1,6 @@
 # DM inbox capture
 
-`./tg-viewer inbox` keeps a permanent copy of every message sent to you in a one-to-one conversation (regular private chats and secret chats), with its attachments, the moment Telegram for macOS writes it to disk. A message deleted for everyone a second after it was sent is still in the archive, marked "disappeared".
+`./tg-viewer inbox` keeps a permanent copy of every message sent to you in a one-to-one conversation (regular private chats and secret chats), with its attachments, the moment Telegram for macOS writes it to disk. The goal is that a message deleted for everyone about a second after it was sent is still in the archive, marked "disappeared". Whether phase 1 reaches that on a real Mac is what the measurement below establishes; until then treat it as the target, not a guarantee.
 
 ## What it captures and what it cannot
 
@@ -23,12 +23,14 @@ Not captured:
 
 1. FSEvents fires on every write to `account-*/postbox/db/db_sqlite-wal`.
 2. The service makes an APFS copy-on-write clone of `db_sqlite` and `db_sqlite-wal` (milliseconds, any size). Telegram's own files are never opened.
-3. It checks the clone pair is coherent (WAL salts, db size, mtime and change counter unchanged across the clone) and retries if Telegram checkpointed in between. An unverified pass still stores what it read, but never advances the cursor or marks anything as disappeared.
+3. It checks the clone pair is coherent (WAL salts, db size, mtime and change counter unchanged across the clone) and retries if Telegram checkpointed in between. An unverified pass only adds rows it has never seen: it never advances a cursor, records an edit, or marks anything as disappeared.
 4. It opens the clone with SQLCipher and reads new t7 rows through the filter: user peers that are not bots and not you, or secret chats; direction incoming or undecodable ("direction unknown" is kept rather than lost).
-5. Rows go into `dm_inbox/inbox.sqlite` (plain SQLite, mode 0600, directory 0700). Recent rows missing from the clone get `gone_at`.
-6. Media files are copied into `dm_inbox/objects/<sha256>` as soon as they appear, then linked to messages by `file_id`. `_partial` files are kept and labelled partial. Files never linked to a captured message are pruned after 24 hours.
+5. Rows go into `dm_inbox/inbox.sqlite` (plain SQLite, mode 0600, directory 0700). On a verified pass, rows from the last 7 days that are missing from the clone get `gone_at`, and rows whose stored bytes changed get an edit revision. Rows first stored after the clone was taken are never judged by it.
+6. Media files are copied into `dm_inbox/objects/<sha256>` as soon as they appear, on their own event thread so a large video never delays a message pass, then linked to messages by `file_id`. Each attachment is labelled full, partial (`_partial`, still downloading) or preview (document thumbnail only). Files never linked to a captured message are pruned after 24 hours.
 
-On first start, live capture begins at the current end of the message table and the existing history is imported in chunks behind it, so a new message never waits for the import.
+Only one capture process may write an archive (`dm_inbox/.capture.lock`); a second one exits with an error. The archive may not live inside a `tg_*` directory, because the daemon prunes and `clean` deletes those.
+
+On first start, live capture begins at the current end of the message table and the existing history (and the existing media cache, on its own thread) is imported behind it, so a new message never waits for the import.
 
 Phase 2 (planned): when a message is inserted and deleted faster than one pass, its page still sits in an older WAL frame until Telegram checkpoints. Scavenging those frames closes that gap.
 
@@ -42,7 +44,8 @@ Phase 2 (planned): when a message is inserted and deleted faster than one pass, 
 Compare the probe output with the Telegram app: the kept list must be your incoming private and secret messages, the dropped list your own messages, groups, channels and bots, and "own peer ids" must be your account. If any of that is wrong, stop and report it before enabling capture.
 
 ```bash
-./tg-viewer install-launchd        # daemon, watcher and inbox agents
+./tg-viewer install-inbox          # only after the probe matched the app
+./tg-viewer install-launchd        # optional: the periodic daemon and media watcher
 ./tg-viewer launchd-status
 tail -f ~/Library/Logs/tg-viewer-inbox.log
 ./tg-viewer webui ./tg_continuous/tg_*/parsed_data   # Inbox tab reads ./dm_inbox
@@ -63,4 +66,4 @@ From a second Telegram account, run each case 10 times and record the result:
 | c | photo, deleted after about 1 s | | |
 | d | short video, deleted after about 1 s | | |
 
-A case counts as captured only if the Inbox tab shows the decoded text or a playable attachment, marked disappeared. A log line or a WAL event alone does not count. The log prints `lag=<ms>` per pass with new messages: the time from the FSEvents notification to the row being stored.
+A case counts as captured only if the Inbox tab shows the decoded text or a playable attachment, marked disappeared. A log line or a WAL event alone does not count. The log prints `lag=<ms>` per pass with new messages: the time from the FSEvents callback to the rows being read, before the archive commit. It leaves out FSEvents queueing and the commit, so it is a lower bound; the send-to-archive time on the real Mac is what the table above measures.

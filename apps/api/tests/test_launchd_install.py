@@ -147,13 +147,13 @@ def test_install_builds_bundles_writes_plists_and_calls_launchctl(
     bootstrap_calls = [
         c for c in run.call_args_list if c.args[0][:2] == ["launchctl", "bootstrap"]
     ]
-    assert len(bootstrap_calls) == 3
+    assert len(bootstrap_calls) == 2
     # bootout fires before bootstrap so reinstall is idempotent (otherwise
     # bootstrap returns EIO when the label is already loaded).
     bootout_calls = [
         c for c in run.call_args_list if c.args[0][:2] == ["launchctl", "bootout"]
     ]
-    assert len(bootout_calls) == 3
+    assert len(bootout_calls) == 2
 
 
 def test_install_warns_when_bootstrap_and_load_both_fail(
@@ -178,10 +178,12 @@ def test_install_warns_when_bootstrap_and_load_both_fail(
         return MagicMock(returncode=0, stdout="", stderr="")
 
     with patch.object(launchd_install.subprocess, "run", side_effect=fake_run):
-        launchd_install.install(repo)
+        with pytest.raises(SystemExit) as ei:
+            launchd_install.install(repo)
+    assert ei.value.code != 0
 
     err = capsys.readouterr().err
-    assert err.count("Warning: failed to load") == 3
+    assert err.count("Warning: failed to load") == 2
     assert "Input/output error" in err
 
 
@@ -310,7 +312,7 @@ def test_install_adds_inbox_agent(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(fake_home))
     with patch.object(launchd_install.subprocess, "run") as run:
         run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        launchd_install.install(repo)
+        launchd_install.install_inbox(repo)
     plist = fake_home / "Library" / "LaunchAgents" / "com.tg-viewer.inbox.plist"
     text = plist.read_text()
     assert "<string>com.tg-viewer.inbox</string>" in text
@@ -334,3 +336,37 @@ def test_uninstall_stops_inbox(tmp_path, monkeypatch):
         launchd_install.uninstall()
     assert not (agents / "com.tg-viewer.inbox.plist").exists()
     assert any(c.args[0] == ["pkill", "-9", "-f", "tool.tg_inbox"] for c in run.call_args_list)
+
+
+def test_install_leaves_inbox_for_explicit_opt_in(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    with patch.object(launchd_install.subprocess, "run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        launchd_install.install(repo)
+    assert not (fake_home / "Library" / "LaunchAgents" / "com.tg-viewer.inbox.plist").exists()
+    assert not any("com.tg-viewer.inbox" in " ".join(map(str, c.args[0])) for c in run.call_args_list)
+
+
+def test_install_inbox_fails_loud_when_not_loaded(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] in (["launchctl", "bootstrap"], ["launchctl", "load"]):
+            return MagicMock(returncode=5, stdout="", stderr="denied")
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch.object(launchd_install.subprocess, "run", side_effect=fake_run):
+        with pytest.raises(SystemExit) as ei:
+            launchd_install.install_inbox(repo)
+    assert ei.value.code != 0
+    assert "Loaded" not in capsys.readouterr().out
