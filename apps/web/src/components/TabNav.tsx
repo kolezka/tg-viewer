@@ -1,4 +1,5 @@
 export type TabKey =
+  | "inbox"
   | "stats"
   | "databases"
   | "chats"
@@ -9,6 +10,7 @@ export type TabKey =
   | "events";
 
 const TABS: { key: TabKey; label: string }[] = [
+  { key: "inbox", label: "Inbox" },
   { key: "messages", label: "Messages" },
   { key: "chats", label: "Chats" },
   { key: "media", label: "Media" },

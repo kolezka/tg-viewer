@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "./client";
 
 export const useStats = () =>
@@ -27,3 +27,35 @@ export const useLogs = (params: Parameters<typeof api.logs>[0] = {}) =>
 
 export const useForensics = (params: Parameters<typeof api.forensics>[0] = {}) =>
   useQuery({ queryKey: ["forensics", params], queryFn: () => api.forensics(params) });
+
+// The inbox fills while the page is open, so it refetches on its own.
+const INBOX_REFRESH_MS = 2000;
+
+export const useInboxStatus = () =>
+  useQuery({ queryKey: ["inbox-status"], queryFn: api.inboxStatus, refetchInterval: INBOX_REFRESH_MS });
+
+export const useInboxConversations = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["inbox-conversations"],
+    queryFn: api.inboxConversations,
+    refetchInterval: INBOX_REFRESH_MS,
+    enabled,
+  });
+
+const INBOX_PAGE = 100;
+
+// Newest page first; older pages follow the (ts, key) cursor of the last item,
+// so messages sharing a timestamp are never skipped.
+export const useInboxMessages = (params: { account: string; peer_id: string } | null) =>
+  useInfiniteQuery({
+    queryKey: ["inbox-messages", params],
+    queryFn: ({ pageParam }) => api.inboxMessages({ ...params!, ...pageParam, limit: INBOX_PAGE }),
+    initialPageParam: {} as { before_ts?: number; before_key?: string },
+    getNextPageParam: (last) => {
+      if (last.length < INBOX_PAGE) return undefined;
+      const tail = last[last.length - 1];
+      return { before_ts: tail.ts ?? 0, before_key: tail.key_hex };
+    },
+    refetchInterval: INBOX_REFRESH_MS,
+    enabled: params !== null,
+  });

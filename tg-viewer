@@ -103,11 +103,17 @@ COMMANDS:
     watcher [VAULT]     FSEvents watcher capturing every new file in Telegram's
                         media dirs into a deduplicating content-addressed vault.
                         Default vault: ./tg_vault.
+    inbox [DIR]         Archive every incoming private and secret-chat message
+                        and its media the moment Telegram writes it.
+                        Default: ./dm_inbox. --probe prints what would be kept
+                        and dropped and writes nothing. See docs/inbox.md.
     install-launchd     Install daemon + watcher as launchd agents (auto-start
                         at login, auto-restart on crash). Writes
                         ~/Library/LaunchAgents/com.tg-viewer.{daemon,watcher}.plist
+    install-inbox       Install the DM inbox agent. Run `inbox --probe` first and
+                        check its output against the Telegram app.
     uninstall-launchd   Remove the launchd agents.
-    launchd-status      Show state of both agents.
+    launchd-status      Show state of all three agents.
     clean               Remove all backup, decrypted, and parsed data
     setup               Install Python dependencies
     help                Show this help
@@ -131,6 +137,9 @@ OPTIONS:
     --account ID|NAME   Restrict decrypt/parse/webui/full to one account.
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
+    --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab
+                        (default: ./dm_inbox when it exists).
+    --probe             With `inbox`: show what would be kept/dropped, write nothing.
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
     --help, -h          Show this help
 
@@ -392,6 +401,15 @@ run_dev() {
     (cd "$SCRIPT_DIR/apps/web" && bun run dev)
 }
 
+# True when $1 may hold a DM inbox archive: a match anywhere below it, or a
+# subtree find could not read. The archive is the only copy, so doubt means keep.
+_holds_inbox() {
+    local hit rc
+    hit=$(find "$1" -name inbox.sqlite -print -quit 2>/dev/null)
+    rc=$?
+    [[ -n "$hit" || $rc -ne 0 ]]
+}
+
 run_clean() {
     title "Cleaning up generated data"
 
@@ -399,7 +417,12 @@ run_clean() {
 
     # Collect tg_* backup directories at project root (not tg-viewer, tg-backup.sh, etc.)
     for d in "$SCRIPT_DIR"/tg_*/; do
-        [[ -d "$d" ]] && dirs_found+=("$d")
+        [[ -d "$d" ]] || continue
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: it holds (or may hold) a DM inbox archive (inbox.sqlite)"
+            continue
+        fi
+        dirs_found+=("$d")
     done
 
     if [[ ${#dirs_found[@]} -eq 0 ]]; then
@@ -424,6 +447,11 @@ run_clean() {
     fi
 
     for d in "${dirs_found[@]}"; do
+        # Recheck: an archive may have been created while the prompt waited.
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: a DM inbox archive appeared since the scan"
+            continue
+        fi
         rm -rf "$d"
         ok "Removed: $d"
     done
@@ -444,6 +472,17 @@ run_daemon() {
     # Foreground; launchd takes care of restart-on-crash when wrapped.
     (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_daemon \
         --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval")
+}
+
+DEFAULT_INBOX_DIR="$SCRIPT_DIR/dm_inbox"
+
+run_inbox() {
+    local inbox_dir="${1:-$DEFAULT_INBOX_DIR}"
+    local probe="${2:-false}"
+    local extra=()
+    [[ "$probe" == true ]] && extra+=(--probe)
+    title "DM inbox capture (inbox=$(_redact_path "$inbox_dir"))"
+    (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_inbox --inbox "$inbox_dir" ${extra[@]+"${extra[@]}"})
 }
 
 run_watcher() {
@@ -589,6 +628,8 @@ main() {
     local port="5000"
     local host="127.0.0.1"
     local redact=false
+    local probe=false
+    local inbox_dir=""
     local positionals=()
 
     # Parse global options from anywhere in the arg list. Both forms work:
@@ -600,6 +641,8 @@ main() {
             --port) port="$2"; shift 2 ;;
             --host) host="$2"; shift 2 ;;
             --account) account_raw="$2"; shift 2 ;;
+            --inbox) inbox_dir="$2"; shift 2 ;;
+            --probe) probe=true; shift ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option: $1" ;;
@@ -612,6 +655,12 @@ main() {
     fi
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
+    fi
+    # The web UI's Inbox tab reads the DM archive from TG_VIEWER_INBOX.
+    if [[ -n "$inbox_dir" ]]; then
+        export TG_VIEWER_INBOX="$inbox_dir"
+    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
+        export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
     fi
 
     set -- "${positionals[@]+"${positionals[@]}"}"
@@ -667,9 +716,17 @@ main() {
             check_dependencies
             run_watcher "${2:-}"
             ;;
+        inbox)
+            check_dependencies
+            run_inbox "${2:-${inbox_dir:-}}" "$probe"
+            ;;
         install-launchd)
             check_dependencies
             (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install)
+            ;;
+        install-inbox)
+            check_dependencies
+            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install-inbox)
             ;;
         uninstall-launchd)
             (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install uninstall)
