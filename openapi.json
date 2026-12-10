@@ -664,6 +664,17 @@
             "title": "File Id",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "mime": {
             "anyOf": [
               {
@@ -715,6 +726,7 @@
           "name",
           "size",
           "complete",
+          "kind",
           "mime"
         ],
         "title": "InboxMedia",
@@ -1822,6 +1834,7 @@
     },
     "/api/inbox/messages": {
       "get": {
+        "description": "Newest first. Page with the last item's (ts, key_hex) as (before_ts, before_key).",
         "operationId": "messages_api_inbox_messages_get",
         "parameters": [
           {
@@ -1857,6 +1870,23 @@
                 }
               ],
               "title": "Before Ts"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Key"
             }
           },
           {

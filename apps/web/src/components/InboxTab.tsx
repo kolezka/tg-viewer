@@ -28,7 +28,9 @@ function MediaItem({ m }: { m: Media }) {
   }
   const url = api.inboxObjectUrl(m.sha256);
   const partial = !m.complete && (
-    <div className="text-xs text-amber-700">partial, {formatBytes(m.size)} captured</div>
+    <div className="text-xs text-amber-700">
+      {m.kind === "preview" ? "preview only, full file not captured" : `partial, ${formatBytes(m.size)} captured`}
+    </div>
   );
   const mime = m.mime ?? "";
   if (mime.startsWith("image/")) {
@@ -172,9 +174,21 @@ export default function InboxTab() {
         {selected && messages.error && <div className="text-sm text-red-700">{errorText(messages.error)}</div>}
         {selected && messages.data && (
           <div className="flex flex-col gap-2">
-            {[...messages.data].reverse().map((m) => (
-              <Bubble key={m.key_hex} msg={m} />
-            ))}
+            {messages.hasNextPage && (
+              <button
+                onClick={() => messages.fetchNextPage()}
+                disabled={messages.isFetchingNextPage}
+                className="self-center rounded border border-gray-300 px-3 py-1 text-xs text-gray-700 hover:bg-gray-50"
+              >
+                {messages.isFetchingNextPage ? "Loading…" : "Load older"}
+              </button>
+            )}
+            {messages.data.pages
+              .flat()
+              .reverse()
+              .map((m) => (
+                <Bubble key={m.key_hex} msg={m} />
+              ))}
           </div>
         )}
       </div>

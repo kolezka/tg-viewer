@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
@@ -30,14 +31,18 @@ CREATE TABLE revisions(
     raw_value BLOB NOT NULL, text TEXT NOT NULL, replaced_at REAL NOT NULL);
 CREATE TABLE cursors(account TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 CREATE TABLE objects(
-    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, name TEXT NOT NULL,
-    path TEXT NOT NULL, first_seen_at REAL NOT NULL, complete INTEGER NOT NULL,
-    file_id INTEGER);
-CREATE INDEX objects_file_id ON objects(file_id);
+    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, first_seen_at REAL NOT NULL);
+CREATE TABLE observations(
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, file_id INTEGER,
+    kind TEXT NOT NULL, seen_at REAL NOT NULL, PRIMARY KEY(sha256, name));
+CREATE INDEX observations_file_id ON observations(file_id);
 CREATE TABLE links(
     account TEXT NOT NULL, key BLOB NOT NULL, file_id INTEGER NOT NULL,
-    sha256 TEXT NOT NULL, PRIMARY KEY(account, key, file_id));
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, complete INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'full', PRIMARY KEY(account, key, file_id));
+CREATE INDEX links_sha ON links(sha256);
 """
+_TABLES = {"messages", "revisions", "cursors", "objects", "observations", "links"}
 
 
 class InboxStoreError(Exception):
@@ -58,35 +63,63 @@ class InboxRow:
     raw_value: bytes = b""
 
 
-def open_store(path: Path) -> sqlite3.Connection:
-    path = Path(path)
-    if not path.exists():
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        db = sqlite3.connect(path)
-        try:
-            with db:
-                db.executescript(
-                    f"PRAGMA application_id={APPLICATION_ID};"
-                    f"PRAGMA user_version={VERSION};" + _SCHEMA
-                )
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA busy_timeout=5000")
-        except BaseException:
-            db.close()
-            raise
-        return db
-    db = sqlite3.connect(path)
+@contextmanager
+def immediate(db):
+    """A write transaction that takes the lock up front, so a read-then-write
+    decision cannot interleave with another connection's write."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield db
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+    db.execute("COMMIT")
+
+
+def _check(db, path: Path) -> None:
     try:
         app_id = db.execute("PRAGMA application_id").fetchone()[0]
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        tables = {n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError as exc:
-        db.close()
-        raise InboxStoreError(f"not a readable inbox archive: {path}: {exc}") from exc
+        raise InboxStoreError(f"inbox archive unreadable: {path}: {exc}") from exc
     if app_id != APPLICATION_ID or version != VERSION:
-        db.close()
         raise InboxStoreError(f"not an inbox archive (application_id={app_id}, version={version}): {path}")
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA busy_timeout=5000")
+    if not _TABLES <= tables:
+        raise InboxStoreError(f"inbox archive incomplete, missing {sorted(_TABLES - tables)}: {path}")
+
+
+def _create(path: Path) -> None:
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    db = sqlite3.connect(path, isolation_level=None)
+    try:
+        # One transaction: a failure (disk full) leaves no half-built archive.
+        db.executescript(
+            f"BEGIN; PRAGMA application_id={APPLICATION_ID}; PRAGMA user_version={VERSION};"
+            + _SCHEMA + "COMMIT;"
+        )
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        db.close()
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+        raise
+    db.close()
+
+
+def open_store(path: Path) -> sqlite3.Connection:
+    path = Path(path)
+    if not path.exists():
+        _create(path)
+    db = sqlite3.connect(path)
+    try:
+        _check(db, path)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA busy_timeout=5000")
+    except BaseException:
+        db.close()
+        raise
     return db
 
 
@@ -180,12 +213,8 @@ def open_store_readonly(path: Path) -> sqlite3.Connection:
         raise InboxStoreError(f"inbox archive not found: {path}")
     db = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
     try:
-        app_id = db.execute("PRAGMA application_id").fetchone()[0]
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-    except sqlite3.DatabaseError as exc:
+        _check(db, path)
+    except BaseException:
         db.close()
-        raise InboxStoreError(f"inbox archive unreadable: {exc}") from exc
-    if app_id != APPLICATION_ID or version != VERSION:
-        db.close()
-        raise InboxStoreError(f"not an inbox archive (application_id={app_id}, version={version})")
+        raise
     return db

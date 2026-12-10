@@ -36,9 +36,9 @@ def inbox(tmp_path):
     sha = "ab" * 32
     (d / "objects" / sha).write_bytes(JPEG)
     with db:
-        db.execute("INSERT INTO objects VALUES (?,?,?,?,?,?,?)",
-                   (sha, len(JPEG), "secret-file-77-4.jpg", "/x", 10.0, 1, 77))
-        db.execute("INSERT INTO links VALUES (?,?,?,?)", ("1", b"a1", 77, sha))
+        db.execute("INSERT INTO objects(sha256,size,first_seen_at) VALUES (?,?,?)", (sha, len(JPEG), 10.0))
+        db.execute("INSERT INTO links(account,key,file_id,sha256,name,complete) VALUES (?,?,?,?,?,?)",
+                   ("1", b"a1", 77, sha, "secret-file-77-4.jpg", 1))
     db.close()
     return d
 
@@ -117,7 +117,7 @@ def test_pending_media_listed(tmp_path):
     with _client(d) as c:
         m = c.get("/api/inbox/messages", params={"account": "1", "peer_id": "258"}).json()[0]
         assert m["media"] == [{"file_id": "5", "sha256": None, "name": None, "size": None,
-                               "complete": False, "mime": None}]
+                               "complete": False, "kind": None, "mime": None}]
 
 
 def test_object_served_and_path_safe(inbox):
@@ -136,3 +136,54 @@ def test_account_scope(inbox):
         assert accounts == {"1"}
         assert c.get("/api/inbox/messages", params={"account": "2", "peer_id": "999"}).status_code == 404
         assert c.get("/api/inbox/status").json()["accounts"] == ["1"]
+
+
+def test_object_requires_scoped_link(inbox):
+    orphan = "ef" * 32
+    (inbox / "objects" / orphan).write_bytes(JPEG)
+    with _client(inbox) as c:
+        assert c.get("/api/inbox/object/" + orphan).status_code == 404  # captured but not linked
+    with _client(inbox, account="2") as c:
+        assert c.get("/api/inbox/object/" + "ab" * 32).status_code == 404  # linked only in account 1
+    with _client(inbox, account="1") as c:
+        assert c.get("/api/inbox/object/" + "ab" * 32).status_code == 200
+
+
+def test_pagination_with_equal_timestamps(tmp_path):
+    d = tmp_path / "dm_inbox"
+    d.mkdir()
+    db = open_store(d / "inbox.sqlite")
+    rows = [InboxRow("1", k, 258, "p", False, "incoming", 1700000000, k.decode(), [], b"v")
+            for k in (b"x1", b"x2", b"x3")]
+    upsert_rows(db, rows, seen_at=1.0, wal_event_at=None, source="db")
+    db.close()
+    seen = []
+    with _client(d) as c:
+        params = {"account": "1", "peer_id": "258", "limit": 2}
+        while True:
+            page = c.get("/api/inbox/messages", params=params).json()
+            seen += [m["text"] for m in page]
+            if len(page) < 2:
+                break
+            params = {**params, "before_ts": page[-1]["ts"], "before_key": page[-1]["key_hex"]}
+    assert sorted(seen) == ["x1", "x2", "x3"] and len(seen) == 3
+
+
+def test_corrupt_page_reported_not_healthy(tmp_path):
+    d = tmp_path / "dm_inbox"
+    d.mkdir()
+    db = open_store(d / "inbox.sqlite")
+    rows = [InboxRow("1", f"k{i}".encode(), 258, "p", False, "incoming", 1700000000 + i, "x" * 400, [], b"v" * 400)
+            for i in range(400)]
+    upsert_rows(db, rows, seen_at=1.0, wal_event_at=None, source="db")
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
+    raw = bytearray((d / "inbox.sqlite").read_bytes())
+    for off in range(4096 * 6, min(len(raw), 4096 * 40), 4096):
+        raw[off:off + 64] = b"\xff" * 64
+    (d / "inbox.sqlite").write_bytes(bytes(raw))
+    with _client(d) as c:
+        s = c.get("/api/inbox/status").json()
+        assert s["ok"] is False and s["error"]
+        r = c.get("/api/inbox/conversations")
+        assert r.status_code == 500 and "unreadable" in r.json()["detail"]

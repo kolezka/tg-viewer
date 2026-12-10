@@ -130,7 +130,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Messages */
+        /**
+         * Messages
+         * @description Newest first. Page with the last item's (ts, key_hex) as (before_ts, before_key).
+         */
         get: operations["messages_api_inbox_messages_get"];
         put?: never;
         post?: never;
@@ -559,6 +562,8 @@ export interface components {
             complete: boolean;
             /** File Id */
             file_id: string;
+            /** Kind */
+            kind: string | null;
             /** Mime */
             mime: string | null;
             /** Name */
@@ -1075,6 +1080,7 @@ export interface operations {
                 account: string;
                 peer_id: string;
                 before_ts?: number | null;
+                before_key?: string | null;
                 limit?: number;
             };
             header?: never;

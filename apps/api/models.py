@@ -210,6 +210,7 @@ class InboxMedia(BaseModel):
     name: str | None
     size: int | None
     complete: bool
+    kind: str | None
     mime: str | None
 
 

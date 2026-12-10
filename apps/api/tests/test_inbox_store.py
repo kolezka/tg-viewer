@@ -105,3 +105,27 @@ def test_recent_keys_before_excludes_newer(tmp_path):
     upsert_rows(db, [_row(b"old")], seen_at=10.0, wal_event_at=None, source="db")
     upsert_rows(db, [_row(b"new")], seen_at=20.0, wal_event_at=None, source="db")
     assert recent_keys(db, "acc", since=0.0, before=15.0) == [b"old"]
+
+
+def test_failed_schema_creation_leaves_no_half_archive(tmp_path, monkeypatch):
+    from tg_core import inbox_store
+
+    # Fail halfway: an archive with messages but no links table must not survive.
+    monkeypatch.setattr(inbox_store, "_SCHEMA",
+                        inbox_store._SCHEMA.replace("CREATE TABLE links", "CREATE TABLE broken(;\nCREATE TABLE links"))
+    p = tmp_path / "inbox.sqlite"
+    with pytest.raises(sqlite3.Error):
+        open_store(p)
+    monkeypatch.undo()
+    db = open_store(p)  # a clean retry builds the full schema
+    assert db.execute("SELECT count(*) FROM links").fetchone()[0] == 0
+
+
+def test_missing_table_rejected(tmp_path):
+    p = tmp_path / "inbox.sqlite"
+    db = open_store(p)
+    db.execute("DROP TABLE links")
+    db.commit()
+    db.close()
+    with pytest.raises(InboxStoreError):
+        open_store(p)

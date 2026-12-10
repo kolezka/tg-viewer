@@ -6,6 +6,8 @@ loopback clients, even when the server itself is bound more widely.
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, Request
@@ -38,11 +40,20 @@ def _scope(request: Request) -> str | None:
     return getattr(request.app.state, "inbox_account", None)
 
 
-def _open(request: Request):
+@contextmanager
+def _db(request: Request):
+    """Read-only archive connection; any open or query failure is an explicit
+    500, never an empty answer."""
     try:
-        return open_store_readonly(_inbox_dir(request) / "inbox.sqlite")
+        db = open_store_readonly(_inbox_dir(request) / "inbox.sqlite")
     except InboxStoreError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    try:
+        yield db
+    except sqlite3.DatabaseError as exc:
+        raise HTTPException(status_code=500, detail=f"inbox archive unreadable: {exc}") from exc
+    finally:
+        db.close()
 
 
 def _mime(path: Path) -> str:
@@ -66,18 +77,23 @@ def status(request: Request) -> InboxStatus:
         db = open_store_readonly(d / "inbox.sqlite")
     except InboxStoreError as exc:
         return InboxStatus(configured=True, ok=False, error=str(exc))
-    with db:
+    try:
+        # Full scans so a damaged page shows up here, not as a healthy empty inbox.
         accounts = [a for (a,) in db.execute("SELECT DISTINCT account FROM messages ORDER BY account")]
-    db.close()
+        db.execute("SELECT count(text), count(raw_value) FROM messages").fetchone()
+        db.execute("SELECT count(*) FROM links").fetchone()
+    except sqlite3.DatabaseError as exc:
+        return InboxStatus(configured=True, ok=False, error=f"inbox archive unreadable: {exc}")
+    finally:
+        db.close()
     scope = _scope(request)
     return InboxStatus(configured=True, ok=True, accounts=[a for a in accounts if scope in (None, a)])
 
 
 @router.get("/conversations", response_model=list[InboxConversation])
 def conversations(request: Request) -> list[InboxConversation]:
-    db = _open(request)
     scope = _scope(request)
-    try:
+    with _db(request) as db:
         rows = db.execute(
             """
             SELECT account, peer_id, max(peer_name), max(secret), count(*),
@@ -89,8 +105,6 @@ def conversations(request: Request) -> list[InboxConversation]:
             """,
             (scope, scope),
         ).fetchall()
-    finally:
-        db.close()
     return [
         InboxConversation(account=a, peer_id=str(p), name=n, secret=bool(s), count=c,
                           gone_count=g or 0, last_ts=ts, last_text=t or "")
@@ -104,21 +118,25 @@ def messages(
     account: str = Query(...),
     peer_id: str = Query(..., pattern=r"^-?\d+$"),
     before_ts: int | None = Query(None),
+    before_key: str | None = Query(None, pattern=r"^[0-9a-f]*$"),
     limit: int = Query(50, ge=1, le=500),
 ) -> list[InboxMessage]:
+    """Newest first. Page with the last item's (ts, key_hex) as (before_ts, before_key)."""
     scope = _scope(request)
     if scope is not None and account != scope:
         raise HTTPException(status_code=404, detail="account not available")
-    db = _open(request)
+    cursor_key = bytes.fromhex(before_key) if before_key else None
     objects = _inbox_dir(request) / "objects"
-    try:
+    with _db(request) as db:
         rows = db.execute(
             """
             SELECT key, timestamp, text, direction, first_seen_at, gone_at, media_refs_json
-            FROM messages WHERE account=? AND peer_id=? AND (? IS NULL OR timestamp < ?)
-            ORDER BY timestamp DESC, first_seen_at DESC LIMIT ?
+            FROM messages WHERE account=? AND peer_id=?
+              AND (? IS NULL OR coalesce(timestamp, 0) < ?
+                   OR (coalesce(timestamp, 0) = ? AND (? IS NULL OR key < ?)))
+            ORDER BY coalesce(timestamp, 0) DESC, key DESC LIMIT ?
             """,
-            (account, int(peer_id), before_ts, before_ts, limit),
+            (account, int(peer_id), before_ts, before_ts, before_ts, cursor_key, cursor_key, limit),
         ).fetchall()
         out = []
         for key, ts, text, direction, first_seen, gone_at, refs_json in rows:
@@ -134,28 +152,34 @@ def messages(
                 fid = ref.get("file_id")
                 if fid is None:
                     continue
-                obj = db.execute(
-                    "SELECT o.sha256, o.name, o.size, o.complete FROM links l JOIN objects o USING(sha256) "
-                    "WHERE l.account=? AND l.key=? AND l.file_id=?",
+                link = db.execute(
+                    "SELECT l.sha256, l.name, o.size, l.complete, l.kind FROM links l "
+                    "JOIN objects o USING(sha256) WHERE l.account=? AND l.key=? AND l.file_id=?",
                     (account, key, fid),
                 ).fetchone()
-                if obj is None:
+                if link is None:
                     media.append(InboxMedia(file_id=str(fid), sha256=None, name=None, size=None,
-                                            complete=False, mime=None))
+                                            complete=False, kind=None, mime=None))
                 else:
-                    media.append(InboxMedia(file_id=str(fid), sha256=obj[0], name=obj[1], size=obj[2],
-                                            complete=bool(obj[3]), mime=_mime(objects / obj[0])))
+                    media.append(InboxMedia(file_id=str(fid), sha256=link[0], name=link[1], size=link[2],
+                                            complete=bool(link[3]), kind=link[4], mime=_mime(objects / link[0])))
             out.append(InboxMessage(key_hex=bytes(key).hex(), ts=ts, text=text, direction=direction,
                                     first_seen_at=first_seen, gone_at=gone_at,
                                     revisions=revisions, media=media))
-    finally:
-        db.close()
     return out
 
 
 @router.get("/object/{sha256}")
 def get_object(request: Request, sha256: str = PathParam(..., pattern=r"^[0-9a-f]{64}$")):
+    # A content hash is an identifier, not authorization: only bytes linked to a
+    # message in the selected account are served.
+    scope = _scope(request)
+    with _db(request) as db:
+        linked = db.execute(
+            "SELECT 1 FROM links WHERE sha256=? AND (? IS NULL OR account=?) LIMIT 1",
+            (sha256, scope, scope),
+        ).fetchone()
     path = _inbox_dir(request) / "objects" / sha256
-    if not path.is_file():
+    if linked is None or not path.is_file():
         raise HTTPException(status_code=404, detail="object not found")
     return FileResponse(path, media_type=_mime(path))

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "./client";
 
 export const useStats = () =>
@@ -42,10 +42,20 @@ export const useInboxConversations = (enabled: boolean) =>
     enabled,
   });
 
+const INBOX_PAGE = 100;
+
+// Newest page first; older pages follow the (ts, key) cursor of the last item,
+// so messages sharing a timestamp are never skipped.
 export const useInboxMessages = (params: { account: string; peer_id: string } | null) =>
-  useQuery({
+  useInfiniteQuery({
     queryKey: ["inbox-messages", params],
-    queryFn: () => api.inboxMessages({ ...params!, limit: 200 }),
+    queryFn: ({ pageParam }) => api.inboxMessages({ ...params!, ...pageParam, limit: INBOX_PAGE }),
+    initialPageParam: {} as { before_ts?: number; before_key?: string },
+    getNextPageParam: (last) => {
+      if (last.length < INBOX_PAGE) return undefined;
+      const tail = last[last.length - 1];
+      return { before_ts: tail.ts ?? 0, before_key: tail.key_hex };
+    },
     refetchInterval: INBOX_REFRESH_MS,
     enabled: params !== null,
   });
