@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Common failure modes when running `tg-viewer` and how to resolve them.
+For `.tempkeyEncrypted.v2` or a missing `appstore` directory on the Telegram 13.5.0 direct-download build, see [verified behavior and open compatibility gaps](telegram-13.5-direct-download.md). The legacy decryption advice below does not establish v2 support.
 
 <details>
 <summary><b>Decryption fails with "file is not a database"</b></summary>
