@@ -211,7 +211,7 @@ mkdir "$BACKUP_DIR" || die "Snapshot directory already exists or cannot be creat
 
 # 1. Copy accounts-shared-data (account metadata / mapping)
 log "Copying account metadata..."
-for f in "$APPSTORE_DIR"/accounts-shared-data "$APPSTORE_DIR"/.tempkeyEncrypted; do
+for f in "$APPSTORE_DIR"/{accounts-shared-data,.tempkeyEncrypted,.tempkeyEncrypted.v2}; do
   [[ -f "$f" ]] && cp -p "$f" "$BACKUP_DIR/"
 done
 
@@ -325,11 +325,15 @@ ok "Backup complete!"
 ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
-log "Next steps:"
-log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
-log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
-log ""
-log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" && ! -f "$BACKUP_DIR/.tempkeyEncrypted" ]]; then
+  warn "Saved .tempkeyEncrypted.v2. Keep the snapshot; v2 decryption is not supported by this viewer."
+else
+  log "Next steps:"
+  log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
+  log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
+  log ""
+  log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+fi
 echo ""
 
 # ── Optional: create a compressed archive ─────────────────────────────────────

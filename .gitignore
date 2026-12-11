@@ -10,6 +10,7 @@ parsed_data/
 *.tar.gz
 
 .tempkeyEncrypted
+.tempkeyEncrypted.v2
 accounts-shared-data
 accounts-metadata/
 notificationsKey
