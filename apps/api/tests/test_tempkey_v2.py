@@ -594,3 +594,41 @@ def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypa
     )
 
     assert seen == [['--device-key', 'ab']]
+
+
+def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch):
+    """`tg-viewer daemon --redact` used to leave the decrypt step unredacted, so a
+    missing key or passcode file was reported with its full path."""
+    import tool.tg_daemon as tg_daemon
+    snapshots = tmp_path / 'snapshots'
+    backup = make_v2_backup(snapshots / 'tg_1')
+    secret_dir = tmp_path / 'private-secrets'
+    secret_dir.mkdir()
+    missing_key = secret_dir / 'device-key.txt'
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    captured = {}
+    real_run = subprocess.run
+
+    def run(argv, **kwargs):
+        captured['argv'] = argv
+        result = real_run(argv, **kwargs)
+        captured['output'] = result.stderr
+        raise SystemExit(result.returncode)
+
+    monkeypatch.setattr(tg_daemon.subprocess, 'run', run)
+    monkeypatch.setattr(
+        'sys.argv',
+        ['tg_daemon', '--dest', str(snapshots), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
+         '--device-key', f'file:{missing_key}', '--redact'],
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        tg_daemon.main()
+
+    assert captured['argv'][1:] == [
+        '-m', 'tool.tg_appstore_decrypt', str(backup), '--redact',
+        '--device-key', f"file:{Path(missing_key).expanduser().resolve()}",
+    ]
+    assert exit_info.value.code == 1
+    assert missing_key.name not in (captured['output'] or ''), captured['output']
+    assert str(secret_dir) not in (captured['output'] or ''), captured['output']

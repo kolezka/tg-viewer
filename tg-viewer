@@ -508,8 +508,9 @@ run_daemon() {
     local daemon_arg=()
     [[ -n "${TG_DEVICE_KEY:-}" ]] && daemon_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
     daemon_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
+    [[ "${TG_REDACT:-0}" == "1" ]] && daemon_arg+=(--redact)
     # Foreground; launchd takes care of restart-on-crash when wrapped.
-    (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_daemon \
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_daemon \
         --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval" "${daemon_arg[@]+"${daemon_arg[@]}"}")
 }
 

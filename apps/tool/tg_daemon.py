@@ -254,12 +254,15 @@ def main() -> None:  # pragma: no cover — entrypoint
     parser.add_argument("--interval", type=int, default=300, help="Seconds between cycles")
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
     parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots (hex or file:PATH)")
+    parser.add_argument("--redact", action="store_true", help="Mask paths and ids in the output of the backup, decrypt and parse steps")
     password = parser.add_mutually_exclusive_group()
     password.add_argument("--password", help="Local passcode for the key envelope. Prefer --password-file.")
     password.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
     args = parser.parse_args()
 
     extra_args: list[str] = []
+    if args.redact:
+        extra_args.append("--redact")
     if args.device_key:
         # The tools run with apps/ as their working directory, so a key file
         # path has to be absolute before it is handed over.
