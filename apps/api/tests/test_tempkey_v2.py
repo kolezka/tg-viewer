@@ -108,10 +108,10 @@ def test_v2_header_checks_passcode_bit_before_deriving_key(tmp_path, passcode, i
         derive.assert_not_called()
 
 
-def run_cli(module, backup, *extra):
+def run_cli(module, backup, *extra, env=None):
     return subprocess.run(
         [sys.executable, '-m', f'tool.{module}', str(backup), *extra],
-        cwd=REPO_ROOT / 'apps', capture_output=True, text=True)
+        cwd=REPO_ROOT / 'apps', capture_output=True, text=True, env=env)
 
 
 def make_v2_backup(root):
@@ -144,6 +144,44 @@ def test_decrypt_cli_opens_v2_snapshot_with_device_key_file(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert json.loads((tmp_path / 'out/account-1/sentinel.json').read_text()) == [{'value': 'v2 synthetic row'}]
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+def test_key_cli_reads_the_device_key_from_the_keychain_when_given_none(tmp_path, module):
+    """With a v2 envelope and no --device-key, the tools read the key from the
+    Keychain of the Mac that runs Telegram, so the usual case needs no key file."""
+    backup = make_v2_backup(tmp_path)
+    security = tmp_path / 'fakebin'
+    security.mkdir()
+    script = security / 'security'
+    script.write_text('#!/bin/sh\n[ "$1" = find-generic-password ] || exit 2\n[ "$3" = org.telegram.database.device-key.v1 ] || exit 2\n'
+                      '[ "$5" = profile.stable ] || exit 2\n'
+                      f'[ "$6" = -w ] || exit 2\nprintf "%s\\n" {DEVICE_KEY.hex()}\n')
+    script.chmod(0o700)
+    env = {**os.environ, 'PATH': f'{security}{os.pathsep}{os.environ["PATH"]}'}
+    result = run_cli(module, backup, env=env)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    if module == 'tg_appstore_decrypt':
+        assert 'Database opened' in result.stdout, result.stdout
+    else:
+        assert (backup / 'parsed_data/summary.json').exists(), result.stdout + result.stderr
+
+
+def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
+    backup = make_v2_backup(tmp_path)
+    fake_security = tmp_path / 'fakebin'
+    fake_security.mkdir()
+    (fake_security / 'security').write_text('#!/bin/sh\nexit 36\n')
+    (fake_security / 'security').chmod(0o700)
+
+    result = run_cli(
+        'tg_appstore_decrypt', backup, env={**os.environ, 'PATH': f'{fake_security}{os.pathsep}{os.environ["PATH"]}'})
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert 'needs the device key' in output
+    assert 'device-key.txt' in output
 
 
 def test_decrypt_cli_names_the_missing_device_key(tmp_path):

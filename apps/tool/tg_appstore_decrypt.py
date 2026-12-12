@@ -254,16 +254,44 @@ def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bo
         return path, envelope.read(8) == V2_MAGIC
 
 
+DEVICE_KEYCHAIN_SERVICE = 'org.telegram.database.device-key.v1'
+DEVICE_KEYCHAIN_ACCOUNT = 'profile.stable'
+
+
+def read_device_key_from_keychain() -> str:
+    """Read the device key from this Mac's Keychain, where Telegram stores it.
+
+    Returns the key as hex text, or '' when the item is missing or cannot be
+    read without a person approving the access prompt.
+    """
+    import subprocess
+    try:
+        proc = subprocess.run(
+            ['security', 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', DEVICE_KEYCHAIN_ACCOUNT, '-w'],
+            capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    if proc.returncode != 0:
+        return ''
+    return proc.stdout.strip()
+
+
 def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
     """Decrypt the key envelope for the decrypt and parse CLIs."""
     try:
         tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
         print(f"Using tempkey: {redact.path(tempkey_path)}")
         if is_v2 and not args.device_key:
-            print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain.")
-            print("  Export it in a Terminal session on the Mac that runs Telegram, then pass --device-key file:PATH:")
-            print('  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)')
-            sys.exit(1)
+            key_hex = read_device_key_from_keychain()
+            if len(key_hex) == 64 and all(c in '0123456789abcdefABCDEF' for c in key_hex):
+                args.device_key = key_hex
+            else:
+                print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain, and it could not be read.")
+                print("  Run this in a Terminal session on the Mac that runs Telegram, then pass --device-key file:PATH:")
+                print(f'  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s "{DEVICE_KEYCHAIN_SERVICE}" '
+                      f'-a "{DEVICE_KEYCHAIN_ACCOUNT}" -w > ~/.tg-viewer/device-key.txt)')
+                sys.exit(1)
         password = args.password
         if args.password_file is not None:
             password = _read_secret_file(args.password_file, '--password-file')
