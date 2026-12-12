@@ -87,9 +87,27 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	for f in "$(TG_CONTAINER)/.tempkeyEncrypted.v2" "$(TG_CONTAINER)/.tempkeyEncrypted"; do \
 	  if [ -z "$$key" ] && [ -f "$$f" ]; then key="$$f"; fi; done; \
 	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
-	mkdir -p "$(IMPORT_DEST)"; \
-	rm -f "$(IMPORT_DEST)/.tempkeyEncrypted" "$(IMPORT_DEST)/.tempkeyEncrypted.v2"; \
-	cp "$$key" "$(IMPORT_DEST)/$$(basename "$$key")"; \
+	if [ ! -d "$(IMPORT_DEST)" ]; then mkdir -p "$(IMPORT_DEST)"; fi; \
+	live_dir=$$(cd "$(TG_CONTAINER)" && pwd -P) || exit 2; \
+	stage_dir=$$(cd "$(IMPORT_DEST)" && pwd -P) || exit 2; \
+	case "$$stage_dir/" in \
+	  "$$live_dir/"*) \
+	    echo "refusing: IMPORT_DEST ($(IMPORT_DEST)) is inside the live Telegram container" >&2; \
+	    echo "staging replaces the staged key envelope, and there it would destroy the only copy" >&2; \
+	    exit 2 ;; \
+	esac; \
+	staged_key="$(IMPORT_DEST)/$$(basename "$$key")"; \
+	if ! cp "$$key" "$$staged_key.tmp"; then \
+	  rm -f "$$staged_key.tmp"; echo "cannot copy the live key envelope into the stage" >&2; exit 2; \
+	fi; \
+	if ! cmp -s "$$key" "$$staged_key.tmp"; then \
+	  rm -f "$$staged_key.tmp"; echo "staged key envelope does not match the live one" >&2; exit 2; \
+	fi; \
+	mv -f "$$staged_key.tmp" "$$staged_key" && \
+	case "$$(basename "$$key")" in \
+	  .tempkeyEncrypted) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted.v2" ;; \
+	  .tempkeyEncrypted.v2) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted" ;; \
+	esac; \
 	cp "$(TG_CONTAINER)/accounts-shared-data" "$(IMPORT_DEST)/accounts-shared-data" 2>/dev/null || true; \
 	case "$$(basename "$$src")" in \
 	  account-*) ln -sfn "$$src" "$(IMPORT_DEST)/$$(basename "$$src")" ;; \
