@@ -64,7 +64,7 @@ You can also call the parser directly to use extra flags:
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40)                                # all accounts
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --account 12103474868840298699) # one account
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --output ../custom-out)         # custom output dir
-(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password "your_passcode")     # custom passcode
+(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password-file "$HOME/.tg-viewer/passcode.txt")  # custom passcode
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --device-key file:~/device-key.txt) # v2 key envelope
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --redact)                       # mask paths/IDs in logs
 ```
@@ -98,7 +98,7 @@ tg_imported_docs/
 ./tg-viewer webui ./tg_imported_docs/parsed_data
 ```
 
-With a `.tempkeyEncrypted.v2` envelope, `make import` also needs the device key (see the v2 section below).
+With a `.tempkeyEncrypted.v2` envelope, `make import` also needs the device key: `make import /path/to/account-<id> DEVICE_KEY=file:PATH` (see the v2 section below).
 
 If you have the raw `dbKey` + `dbSalt` instead of `.tempkeyEncrypted`, pass them explicitly:
 
@@ -127,15 +127,18 @@ jq '[.[] | {type: .media_type, size: .size}] | group_by(.type)
     tg_2026-04-26_01-26-40/parsed_data/account-*/media_catalog.json
 ```
 
-### Run on a custom passcode
+### Pass a local passcode or device key
 
-If you've set a Telegram local passcode, pass it through the workflow:
+Use the file forms to keep secrets out of the shell history and the process list. If Telegram has a local passcode, store exactly that passcode as UTF-8 in a file only you can read. Do not add a trailing newline unless it is part of the passcode.
 
 ```bash
-TG_PASSCODE="your_passcode"   # shell variable only; read it back without echoing it
-(cd apps && python3 -m tool.tg_appstore_decrypt ../tg_2026-04-26_01-26-40 --password "your_passcode")
-(cd apps && python3 -m tool.postbox_parser     ../tg_2026-04-26_01-26-40 --password "your_passcode")
+./tg-viewer decrypt ./tg_2026-04-26_01-26-40 \
+  --device-key "file:$HOME/.tg-viewer/device-key.txt" --password-file "$HOME/.tg-viewer/passcode.txt"
+./tg-viewer parse ./tg_2026-04-26_01-26-40 \
+  --device-key "file:$HOME/.tg-viewer/device-key.txt" --password-file "$HOME/.tg-viewer/passcode.txt"
 ```
+
+Omit `--password-file` when no passcode is set and `--device-key` for legacy envelopes. Both Python tools accept the same flags. Inline `--password` and hex `--device-key` still work, but expose the values on the command line.
 
 ### Telegram 13.3 and later: `.tempkeyEncrypted.v2`
 
@@ -155,11 +158,12 @@ Then run the normal workflow with `--device-key file:PATH`:
 ./tg-viewer decrypt ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt   # a saved snapshot
 ./tg-viewer parse   ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt
 ./tg-viewer --device-key file:~/.tg-viewer/device-key.txt daemon ./tg_continuous 300
+make webui DATA=./data/tg_*/parsed_data DEVICE_KEY=file:~/.tg-viewer/device-key.txt
 ```
 
 The v2 envelope is used when both envelope files are present. Delete the exported key file when you are done. The key file contains a secret, so keep it outside any backup directory.
 
-If Telegram asks for a local passcode, add `--password PASS` to the same commands. The passcode is visible in the process list and in the shell history; a private shell variable keeps it out of the history.
+If Telegram asks for a local passcode, add `--password-file PATH` to the same commands (see the passcode section above).
 
 ### Privacy-preserving runs (`--redact`)
 

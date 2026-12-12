@@ -2,6 +2,9 @@
 import hashlib
 import hmac
 import json
+import os
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -23,9 +26,12 @@ DB_SALT = bytes(range(64, 80))
 SALT = bytes(range(80, 96))
 IV = bytes(range(96, 112))
 PASSCODE = b'synthetic-passcode'
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KEY_CLIS = ('tg_appstore_decrypt', 'postbox_parser')
 
 
-def seal(body, device_key=DEVICE_KEY, passcode=None, iterations=600000, salt=SALT, iv=IV, tweak=None):
+def seal(body, device_key=DEVICE_KEY, passcode=None, iterations=600000, salt=SALT, iv=IV, tweak=None,
+         version_mask=0):
     """Build a TGKEY003 envelope the way the app's builder does.
 
     Key material follows the decompiled app helpers: the label with the PBKDF2
@@ -43,7 +49,7 @@ def seal(body, device_key=DEVICE_KEY, passcode=None, iterations=600000, salt=SAL
     encryptor = Cipher(algorithms.AES(enc_key), modes.CBC(iv)).encryptor()
     pad = 16 - len(body) % 16
     ciphertext = encryptor.update(body + bytes([pad]) * pad) + encryptor.finalize()
-    envelope = b'TGKEY003' + iterations.to_bytes(4, 'big') + bytes([version]) + check + salt + iv + ciphertext
+    envelope = b'TGKEY003' + iterations.to_bytes(4, 'big') + bytes([version ^ version_mask]) + check + salt + iv + ciphertext
     envelope += hmac.new(auth_key, envelope, hashlib.sha256).digest()
     if tweak:
         envelope = tweak(envelope)
@@ -85,15 +91,27 @@ def test_v2_passcode_envelope_needs_matching_passcode(tmp_path):
         decrypt_tempkey_v2(str(path), 'no-matter-key', DEVICE_KEY)
 
 
+@pytest.mark.parametrize(('passcode', 'iterations'), [(None, 0), (PASSCODE, 600000)])
+def test_v2_header_checks_passcode_bit_before_deriving_key(tmp_path, passcode, iterations):
+    path = tmp_path / '.tempkeyEncrypted.v2'
+    password = (passcode or b'no-matter-key').decode()
+    valid = seal(DB_KEY + DB_SALT, passcode=passcode, iterations=iterations, version_mask=2)
+    malformed = seal(DB_KEY + DB_SALT, passcode=passcode, iterations=iterations, version_mask=3)
+
+    path.write_bytes(valid)
+    assert decrypt_tempkey_v2(str(path), password, DEVICE_KEY) == (DB_KEY, DB_SALT)
+
+    path.write_bytes(malformed)
+    with mock.patch.object(hashlib, 'pbkdf2_hmac', wraps=hashlib.pbkdf2_hmac) as derive:
+        with pytest.raises(ValueError, match='inconsistent header'):
+            decrypt_tempkey_v2(str(path), password, DEVICE_KEY)
+        derive.assert_not_called()
 
 
 def run_cli(module, backup, *extra):
-    import subprocess
-    import sys
-    from pathlib import Path
     return subprocess.run(
         [sys.executable, '-m', f'tool.{module}', str(backup), *extra],
-        cwd=Path(__file__).resolve().parents[3] / 'apps', capture_output=True, text=True)
+        cwd=REPO_ROOT / 'apps', capture_output=True, text=True)
 
 
 def make_v2_backup(root):
@@ -107,6 +125,10 @@ def make_v2_backup(root):
     writer.execute(f'''pragma key = "x'{(DB_KEY + DB_SALT).hex()}'"''')
     writer.execute('create table sentinel(value text)')
     writer.execute("insert into sentinel values ('v2 synthetic row')")
+    writer.execute('create table t2(key blob, value blob)')
+    writer.execute('create table t7(key blob, value blob)')
+    writer.execute('create table ft41_content(id integer, c0 text, c1 text, c2 text, c3 text)')
+    writer.execute("insert into ft41_content values (1, 'p1', '1', 'synthetic parsed text', '')")
     writer.commit()
     writer.close()
     (backup / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=None, iterations=0))
@@ -132,6 +154,157 @@ def test_decrypt_cli_names_the_missing_device_key(tmp_path):
     assert result.returncode == 1
     assert 'needs the device key' in result.stdout + result.stderr
     assert 'device-key.txt' in result.stdout
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+@pytest.mark.parametrize(('case', 'message'), [
+    ('missing_device_file', 'device-key file'),
+    ('missing_envelope', 'No .tempkeyEncrypted or .tempkeyEncrypted.v2 found'),
+    ('missing_explicit', 'envelope'),
+    ('bad_hex', '--device-key must be 64 hex characters'),
+    ('wrong_key', 'v2 envelope does not belong to this device key'),
+    ('wrong_passcode', 'v2 envelope authentication failed'),
+])
+def test_key_cli_reports_one_error_without_traceback(tmp_path, module, case, message):
+    backup = make_v2_backup(tmp_path)
+    envelope = backup / '.tempkeyEncrypted.v2'
+    key_file = tmp_path / 'fixture device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex() + '\n')
+    if case == 'wrong_passcode':
+        envelope.write_bytes(seal(DB_KEY + DB_SALT, passcode=PASSCODE))
+    args = ['--device-key', f'file:{key_file}']
+    control = run_cli(module, backup, *args, '--password', PASSCODE.decode())
+    assert 'Database opened' in control.stdout, control.stdout + control.stderr
+    assert control.returncode == 0, control.stderr
+
+    if case == 'missing_device_file':
+        key_file.unlink()
+    elif case == 'missing_envelope':
+        envelope.unlink()
+    elif case == 'missing_explicit':
+        args += ['--tempkey', str(tmp_path / 'missing-envelope.v2')]
+    elif case == 'bad_hex':
+        key_file.write_text('g' * 64)
+    elif case == 'wrong_key':
+        key_file.write_text((bytes([9]) * 32).hex())
+    elif case == 'wrong_passcode':
+        args += ['--password', 'not-the-synthetic-passcode']
+
+    result = run_cli(module, backup, *args)
+    output = result.stdout + result.stderr
+    errors = [line for line in output.splitlines() if line.startswith('ERROR:')]
+    assert len(errors) == 1, output
+    assert message in errors[0], output
+    assert 'Traceback' not in output
+    assert result.returncode == 1
+    if case == 'missing_device_file':
+        assert str(key_file) in errors[0]
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+def test_key_cli_redacts_missing_device_key_path(tmp_path, module):
+    backup = make_v2_backup(tmp_path)
+    key_file = tmp_path / 'private-device-file.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    args = ('--redact', '--device-key', f'file:{key_file}')
+    control = run_cli(module, backup, *args)
+    assert 'Database opened' in control.stdout, control.stdout + control.stderr
+    assert control.returncode == 0, control.stderr
+
+    key_file.unlink()
+    result = run_cli(module, backup, *args)
+    output = result.stdout + result.stderr
+    assert key_file.name not in output, output
+    assert 'ERROR:' in output and 'device-key file' in output, output
+    assert result.returncode == 1
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+@pytest.mark.parametrize('explicit', [True, False], ids=['explicit', 'discovered'])
+def test_key_cli_uses_envelope_magic_not_suffix(tmp_path, module, explicit):
+    backup = make_v2_backup(tmp_path)
+    envelope = backup / '.tempkeyEncrypted.v2'
+    renamed = backup / ('renamed-key' if explicit else '.tempkeyEncrypted')
+    if explicit:
+        renamed.write_bytes(envelope.read_bytes())
+        envelope.write_bytes(b'not the explicit envelope')
+    else:
+        envelope.rename(renamed)
+    args = ['--device-key', DEVICE_KEY.hex()]
+    if explicit:
+        args += ['--tempkey', str(renamed)]
+
+    result = run_cli(module, backup, *args)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Database opened' in result.stdout, result.stdout + result.stderr
+
+
+@pytest.fixture
+def password_backup(tmp_path):
+    backup = make_v2_backup(tmp_path)
+    password_file = tmp_path / 'local passcode.txt'
+    passcode = ' file:synthetic-é\r\n '
+    password_file.write_bytes(passcode.encode('utf-8'))
+    (backup / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=passcode.encode('utf-8')))
+    return backup, password_file, passcode
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+def test_key_cli_accepts_password_file(module, password_backup):
+    backup, password_file, passcode = password_backup
+    args = ('--device-key', DEVICE_KEY.hex())
+    control = run_cli(module, backup, *args, '--password', passcode)
+    assert 'Database opened' in control.stdout, control.stdout + control.stderr
+    assert control.returncode == 0, control.stderr
+
+    result = run_cli(module, backup, *args, '--password-file', str(password_file))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Database opened' in result.stdout, result.stdout + result.stderr
+
+
+def test_launcher_redacts_missing_device_key_path(tmp_path):
+    backup = make_v2_backup(tmp_path)
+    key_file = tmp_path / 'private-device-file.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    command = [str(REPO_ROOT / 'tg-viewer'), 'decrypt', str(backup), '--redact', '--device-key', f'file:{key_file}']
+    env = {**os.environ, 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'}
+    control = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, env=env)
+    assert 'Database opened' in control.stdout, control.stdout + control.stderr
+    assert control.returncode == 0, control.stderr
+
+    key_file.unlink()
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, env=env)
+    output = result.stdout + result.stderr
+    assert key_file.name not in output, output
+    assert 'Device key file not found' in output, output
+    assert result.returncode == 1
+
+
+@pytest.mark.parametrize(('command', 'module'), tuple(zip(('decrypt', 'parse'), KEY_CLIS)))
+def test_launcher_passes_relative_password_file_without_passcode(tmp_path, command, module, password_backup):
+    backup, password_file, passcode = password_backup
+    key_file = tmp_path / 'device key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    argv = tmp_path / 'argv.txt'
+    python = tmp_path / 'python3'
+    python.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$TG_TEST_ARGV"\n'
+                      f'exec {shlex.quote(sys.executable)} "$@"\n')
+    python.chmod(0o700)
+
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), command, backup.name, '--device-key', f'file:{key_file.name}',
+         '--password-file', password_file.name],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}', 'TG_TEST_ARGV': str(argv)},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Database opened' in result.stdout, result.stdout + result.stderr
+    assert passcode not in result.stdout + result.stderr
+    assert argv.read_text().splitlines() == [
+        '-m', f'tool.{module}', str(backup.resolve()), '--device-key', f'file:{key_file.resolve()}',
+        '--password-file', str(password_file.resolve()),
+    ]
 
 
 def _daemon_cycle(backup, *extra):
@@ -189,6 +362,32 @@ def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypa
         [sys.executable, '-m', 'tool.postbox_parser', str(backup), '--device-key', resolved],
     ]
     assert (backup / 'parsed_data/summary.json').exists()
+
+
+def test_daemon_cli_forwards_relative_password_file(tmp_path, monkeypatch, password_backup):
+    from tool import tg_daemon
+
+    backup, password_file, _ = password_backup
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        'sys.argv',
+        ['tg_daemon', '--dest', str(tmp_path), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
+         '--device-key', DEVICE_KEY.hex(), '--password-file', password_file.name],
+    )
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+
+    with mock.patch.object(tg_daemon.subprocess, 'run', wraps=tg_daemon.subprocess.run) as spy:
+        try:
+            tg_daemon.main()
+        except SystemExit as exc:
+            pytest.fail(f'daemon did not process the synthetic backup: exit {exc.code}')
+
+    args = ['--device-key', DEVICE_KEY.hex(), '--password-file', str(password_file.resolve())]
+    assert [call.args[0] for call in spy.call_args_list] == [
+        [sys.executable, '-m', f'tool.{module}', str(backup), *args] for module in KEY_CLIS
+    ]
+    messages = json.loads((backup / 'parsed_data/account-1/all_messages.json').read_text())
+    assert [message['text'] for message in messages] == ['synthetic parsed text']
 
 
 def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypatch):

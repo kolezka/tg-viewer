@@ -20,8 +20,7 @@ For `.tempkeyEncrypted.v2` or a missing `appstore` directory on the Telegram 13.
 <details>
 <summary><b>Custom passcode set</b></summary>
 
-- Pass it as an argument: `(cd apps && python3 -m tool.tg_appstore_decrypt ../data --password "your_passcode")`
-- Pass it through the launcher: `./tg-viewer --password your_passcode decrypt ./data/tg_*/`
-- The passcode stays visible in the process list and in the shell history, so prefer a private shell variable for real passcodes.
+- Use `./tg-viewer decrypt ./data --password-file "$HOME/.tg-viewer/passcode.txt"`. The file must contain the exact UTF-8 passcode, with no added newline.
+- For a `TGKEY003` envelope, also pass `--device-key "file:$HOME/.tg-viewer/device-key.txt"`. The file forms keep the secrets out of the shell history and the process list.
 
 </details>
