@@ -184,10 +184,12 @@ def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) ->
     if not hmac.compare_digest(check, envelope[13:17]):
         raise ValueError("v2 envelope does not belong to this device key")
 
-    material = hmac.new(device_key, KEK_LABEL, hashlib.sha256).digest()
+    # The app helper appends the PBKDF2 output to the label and keys the HMAC
+    # with the device key (decompiled helpers at 0x3b14 and 0x2c94).
+    message = KEK_LABEL
     if iterations:
-        derived = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), envelope[17:33], iterations, 32)
-        material += derived
+        message += hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), envelope[17:33], iterations, 32)
+    material = hmac.new(device_key, message, hashlib.sha256).digest()
     enc_key = hmac.new(material, ENC_LABEL, hashlib.sha256).digest()
     auth_key = hmac.new(material, AUTH_LABEL, hashlib.sha256).digest()
     body, mac = envelope[:-V2_MAC_LEN], envelope[-V2_MAC_LEN:]

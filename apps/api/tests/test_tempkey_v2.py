@@ -26,13 +26,17 @@ PASSCODE = b'synthetic-passcode'
 
 
 def seal(body, device_key=DEVICE_KEY, passcode=None, iterations=600000, salt=SALT, iv=IV, tweak=None):
-    """Build a TGKEY003 envelope the way the app's builder does."""
-    material = hmac.new(device_key, KEK_LABEL, hashlib.sha256).digest()
+    """Build a TGKEY003 envelope the way the app's builder does.
+
+    Key material follows the decompiled app helpers: the label with the PBKDF2
+    output appended is the HMAC message, and the device key is the HMAC key.
+    """
     version = 0
+    message = KEK_LABEL
     if passcode is not None:
-        derived = hashlib.pbkdf2_hmac('sha256', passcode, salt, iterations, 32)
-        material += derived
+        message += hashlib.pbkdf2_hmac('sha256', passcode, salt, iterations, 32)
         version = 1
+    material = hmac.new(device_key, message, hashlib.sha256).digest()
     enc_key = hmac.new(material, ENC_LABEL, hashlib.sha256).digest()
     auth_key = hmac.new(material, AUTH_LABEL, hashlib.sha256).digest()
     check = hmac.new(device_key, DEVICE_KEY_CHECK_LABEL, hashlib.sha256).digest()[:4]
