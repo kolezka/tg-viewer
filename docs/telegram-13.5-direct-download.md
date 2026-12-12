@@ -26,6 +26,12 @@ Tested at `723949d` with synthetic files and no live account:
 
 For the last row, run `uv run --frozen python -m pytest -q apps/api/tests/test_snapshot_manifest.py`. The synthetic envelope is a copy test, not a valid decryption vector. Do not rename a v2 envelope to the legacy filename or move a live account between lanes to work around discovery.
 
+## Installed build: directory check (2026-12-12)
+
+On one Mac, the installed bundle reported `ru.keepcoder.Telegram`, `13.5.0`, build `283726`, and `SOURCE=STABLE`. In its app group, `stable` was a symbolic link naming the sibling `appstore` directory. This check read the installed plist, directory entry types and link text only. It did not enumerate accounts, open key files or read a database.
+
+The `stable`-only failure above does **not** describe this installation: `appstore` exists. To separate directory discovery from decryption, we reproduced the observed layout locally with `stable -> appstore`, a synthetic WAL marker and a dummy `.tempkeyEncrypted.v2` in `appstore/`. The batch backup and `tg-viewer verify` both succeeded. The saved marker matched the input bytes and its manifest hash. This is not a successful backup of the live profile or a test of a real v2 envelope. Do not change the live symlink on the basis of the `stable`-only fixture.
+
 ## Acceptance test still needed
 
 1. On a disposable macOS profile, use this exact build with a dedicated test account and a chat containing one unique, non-personal message. Record the expected text and the lane used by the app. Do not use a production account or commit any profile, export, key, or binary.
