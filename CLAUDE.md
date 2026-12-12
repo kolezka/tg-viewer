@@ -17,7 +17,7 @@ tg-backup.sh  ->  tg_appstore_decrypt.py  ->  postbox_parser.py  ->  python -m a
 
 `./tg-viewer` (bash) orchestrates these steps. Python modules under `apps/tool/` and `apps/api/` are run as packages from `apps/` (`python -m tool.postbox_parser`, `python -m api`), so both `tool` and `api` are top-level imports.
 
-**Decrypt.** `.tempkeyEncrypted` is AES-CBC with a SHA-512 derived key (default password `no-matter-key` when no local passcode is set). The result is a 48-byte raw key + salt. Key correctness is checked with MurmurHash3 x86_32, seed `0xF7CA7FD2`. SQLCipher is opened in raw-key mode with `PRAGMA cipher_default_plaintext_header_size = 32`.
+**Decrypt.** Two key envelope formats exist. Legacy `.tempkeyEncrypted` is AES-CBC with a SHA-512 derived key (default password `no-matter-key` when no local passcode is set). The result is a 48-byte raw key + salt. Newer builds (confirmed on the direct-download build 13.5.0) write `.tempkeyEncrypted.v2` (`TGKEY003`), which is sealed with a device key from the macOS Keychain, so a container copy alone cannot be decrypted. `find_tempkey` chooses the v2 file when both exist and `load_database_key` exits with instructions when the device key is missing. Details in `docs/telegram-13.5-direct-download.md`. Key correctness is checked with MurmurHash3 x86_32, seed `0xF7CA7FD2`. SQLCipher is opened in raw-key mode with `PRAGMA cipher_default_plaintext_header_size = 32`.
 
 **Parse** (`postbox_parser.py`, per `account-*` directory, steps in order):
 1. peers from table `t2`
@@ -53,9 +53,9 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 ./tg-viewer clean                                # delete all backup, decrypted and parsed data
 ```
 
-Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id>` folder, a bare numeric id, or a peerName from `accounts-shared-data`), `--redact` (mask ids, keys and paths in CLI output), `--port`, `--host`.
+Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id>` folder, a bare numeric id, or a peerName from `accounts-shared-data`), `--redact` (mask ids, keys and paths in CLI output), `--port`, `--host`. `--device-key KEY|file:PATH` supplies the device key for a v2 envelope, `--password PASS` the local passcode.
 
-`make` wraps the same commands with variables (`make webui DATA=./tg_*/parsed_data ACCOUNT=name`, `make daemon DEST=... INTERVAL=...`). `make import /path/to/account-<id>` stages an already-copied account next to the live `.tempkeyEncrypted` and runs decrypt, parse and webui.
+`make` wraps the same commands with variables (`make webui DATA=./tg_*/parsed_data ACCOUNT=name`, `make daemon DEST=... INTERVAL=...`). `make import /path/to/account-<id>` stages an already-copied account next to the live key envelope (either name) and runs decrypt, parse and webui.
 
 ## Tests and checks
 

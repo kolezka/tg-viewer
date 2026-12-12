@@ -12,6 +12,7 @@ DATA     ?=
 ACCOUNT  ?=
 PORT     ?=
 HOST     ?=
+DEVICE_KEY ?=
 OLD      ?=
 NEW      ?=
 DEST     ?=
@@ -27,7 +28,8 @@ IMPORT_DEST  ?= tg_imported
 IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 
 TG      := ./tg-viewer
-TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)')
+TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
+           $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)')
 
 .DEFAULT_GOAL := help
 
@@ -40,6 +42,7 @@ help:  ## Show this help
 	@echo ""
 	@echo "Variables:"
 	@echo "  DATA, ACCOUNT, PORT, HOST    pipeline wrappers (e.g. make webui DATA=./tg_*/parsed_data)"
+	@echo "  DEVICE_KEY                   key for v2 envelopes (prefer file:PATH, also works with import)"
 	@echo "  OLD, NEW                     ghosts diff snapshots (optional — auto-picks 2 newest)"
 	@echo "  DEST, INTERVAL               daemon dest dir + poll seconds (default ./tg_continuous, 300)"
 	@echo "  VAULT                        watcher content-addressed vault dir (default ./tg_vault)"
@@ -80,10 +83,31 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	  echo "       for paths with spaces or a leading '-', use the SRC= form:" >&2; \
 	  echo "         make import SRC='/path/with spaces/account-123'" >&2; exit 2; fi; \
 	if [ ! -d "$$src" ]; then echo "not a directory: $$src" >&2; exit 2; fi; \
-	key="$(TG_CONTAINER)/.tempkeyEncrypted"; \
-	if [ ! -f "$$key" ]; then echo "live key not found: $$key" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
-	mkdir -p "$(IMPORT_DEST)"; \
-	cp "$$key" "$(IMPORT_DEST)/.tempkeyEncrypted"; \
+	key=""; \
+	for f in "$(TG_CONTAINER)/.tempkeyEncrypted.v2" "$(TG_CONTAINER)/.tempkeyEncrypted"; do \
+	  if [ -z "$$key" ] && [ -f "$$f" ]; then key="$$f"; fi; done; \
+	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
+	if [ ! -d "$(IMPORT_DEST)" ]; then mkdir -p "$(IMPORT_DEST)"; fi; \
+	live_dir=$$(cd "$(TG_CONTAINER)" && pwd -P) || exit 2; \
+	stage_dir=$$(cd "$(IMPORT_DEST)" && pwd -P) || exit 2; \
+	case "$$stage_dir/" in \
+	  "$$live_dir/"*) \
+	    echo "refusing: IMPORT_DEST ($(IMPORT_DEST)) is inside the live Telegram container" >&2; \
+	    echo "staging replaces the staged key envelope, and there it would destroy the only copy" >&2; \
+	    exit 2 ;; \
+	esac; \
+	staged_key="$(IMPORT_DEST)/$$(basename "$$key")"; \
+	if ! cp "$$key" "$$staged_key.tmp"; then \
+	  rm -f "$$staged_key.tmp"; echo "cannot copy the live key envelope into the stage" >&2; exit 2; \
+	fi; \
+	if ! cmp -s "$$key" "$$staged_key.tmp"; then \
+	  rm -f "$$staged_key.tmp"; echo "staged key envelope does not match the live one" >&2; exit 2; \
+	fi; \
+	mv -f "$$staged_key.tmp" "$$staged_key" && \
+	case "$$(basename "$$key")" in \
+	  .tempkeyEncrypted) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted.v2" ;; \
+	  .tempkeyEncrypted.v2) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted" ;; \
+	esac; \
 	cp "$(TG_CONTAINER)/accounts-shared-data" "$(IMPORT_DEST)/accounts-shared-data" 2>/dev/null || true; \
 	case "$$(basename "$$src")" in \
 	  account-*) ln -sfn "$$src" "$(IMPORT_DEST)/$$(basename "$$src")" ;; \

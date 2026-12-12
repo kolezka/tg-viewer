@@ -13,17 +13,66 @@ BACKUP = ROOT / 'apps/tool/tg-backup.sh'
 MANIFEST = 'snapshot-manifest.json'
 
 
-@pytest.fixture
-def snapshot(tmp_path):
+def backup_with_files(tmp_path, files):
     home = tmp_path / 'home'
     source = home / 'Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/appstore'
     db = source / 'account-1/postbox/db'
     db.mkdir(parents=True)
     (db / 'db_sqlite-wal').write_bytes(b'synthetic WAL')
-    (source / '.tempkeyEncrypted').write_bytes(b'synthetic key')
+    for name, data in files.items():
+        (source / name).write_bytes(data)
     dest = tmp_path / 'backups'
     subprocess.run([BACKUP, dest, '--batch'], env={**os.environ, 'HOME': str(home)}, check=True)
     return next(dest.iterdir())
+
+
+@pytest.fixture
+def snapshot(tmp_path):
+    return backup_with_files(tmp_path, {'.tempkeyEncrypted': b'synthetic key'})
+
+
+@pytest.mark.parametrize('with_legacy', [False, True], ids=['v2-only', 'both'])
+def test_backup_preserves_v2_envelope(tmp_path, with_legacy):
+    expected = {'.tempkeyEncrypted.v2': b'synthetic v2 envelope'}
+    if with_legacy:
+        expected['.tempkeyEncrypted'] = b'different legacy envelope'
+    transient = '.tempkeyEncrypted.v2.writing-example'
+    snapshot = backup_with_files(tmp_path, {**expected, transient: b'incomplete'})
+    files = json.loads((snapshot / MANIFEST).read_bytes())['files']
+    for name, data in expected.items():
+        assert name in files
+        assert (snapshot / name).read_bytes() == data
+        assert files[name] == hashlib.sha256(data).hexdigest()
+    assert not (snapshot / transient).exists()
+    subprocess.run([CLI, 'verify', snapshot], check=True)
+
+
+def test_v2_only_backup_reports_key_requirement(tmp_path, capfd):
+    backup_with_files(tmp_path, {'.tempkeyEncrypted.v2': b'synthetic v2 envelope'})
+    output = capfd.readouterr().out
+    assert 'needs the device key' in output
+    assert '--device-key' in output
+    # A saved snapshot must not be sent through 'full', which backs up the
+    # live container first and would nest a new snapshot inside this one.
+    assert './tg-viewer decrypt --device-key' in output
+    assert './tg-viewer full' not in output
+
+
+def test_both_envelopes_backup_reports_key_requirement(tmp_path, capfd):
+    backup_with_files(tmp_path, {
+        '.tempkeyEncrypted.v2': b'synthetic v2 envelope',
+        '.tempkeyEncrypted': b'synthetic legacy envelope',
+    })
+    output = capfd.readouterr().out
+    assert 'needs the device key' in output
+    assert '--device-key' in output
+
+
+def test_legacy_only_backup_does_not_mention_the_device_key(tmp_path, capfd):
+    backup_with_files(tmp_path, {'.tempkeyEncrypted': b'synthetic legacy envelope'})
+    output = capfd.readouterr().out
+    assert 'device key' not in output
+    assert './tg-viewer full' in output
 
 
 def test_media_alias_round_trip(tmp_path):

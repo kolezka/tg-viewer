@@ -211,7 +211,7 @@ mkdir "$BACKUP_DIR" || die "Snapshot directory already exists or cannot be creat
 
 # 1. Copy accounts-shared-data (account metadata / mapping)
 log "Copying account metadata..."
-for f in "$APPSTORE_DIR"/accounts-shared-data "$APPSTORE_DIR"/.tempkeyEncrypted; do
+for f in "$APPSTORE_DIR"/{accounts-shared-data,.tempkeyEncrypted,.tempkeyEncrypted.v2}; do
   [[ -f "$f" ]] && cp -p "$f" "$BACKUP_DIR/"
 done
 
@@ -325,11 +325,21 @@ ok "Backup complete!"
 ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
-log "Next steps:"
-log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
-log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
-log ""
-log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" ]]; then
+  warn "Saved .tempkeyEncrypted.v2. Decrypting it needs the device key from this Mac's Keychain:"
+  warn "  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s \"org.telegram.database.device-key.v1\" -a \"profile.stable\" -w > ~/.tg-viewer/device-key.txt)"
+  warn "  Delete the file when you are done."
+  warn "  Then run './tg-viewer decrypt --device-key file:$HOME/.tg-viewer/device-key.txt',"
+  warn "  './tg-viewer parse --device-key file:$HOME/.tg-viewer/device-key.txt' and './tg-viewer webui'"
+  warn "  with the backup directory as their argument. Do not run 'full' on a saved backup:"
+  warn "  it backs up the live Telegram data first and would store a new snapshot inside this one."
+else
+  log "Next steps:"
+  log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
+  log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
+  log ""
+  log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+fi
 echo ""
 
 # ── Optional: create a compressed archive ─────────────────────────────────────

@@ -10,6 +10,13 @@ BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
+# `./tg-viewer setup` installs the Python deps into .venv. Prefer that interpreter
+# when it exists: the python3 found first on PATH may not have them.
+VENV_DIR="${TG_VENV_DIR:-$SCRIPT_DIR/.venv}"
+PYTHON="$VENV_DIR/bin/python3"
+if [[ ! -x "$PYTHON" ]]; then
+    PYTHON="$(command -v python3)"
+fi
 REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
 
 # ── Colors ────────────────────────────────────────────────────────────────────
@@ -27,6 +34,30 @@ _redact_path() {
         echo "$1" | sed -E 's|tg_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}|<backup>|g'
     else
         echo "$1"
+    fi
+}
+
+# Turn a --device-key value into an absolute path the Python tools can open from
+# their own working directory. A plain hex key is passed through unchanged.
+_resolve_device_key() {
+    local raw="$1"
+    if [[ "$raw" == file:* ]]; then
+        local key_path="${raw#file:}"
+        # Bash never expands a tilde that arrives inside a word from an argument
+        # value, so "file:~/.tg-viewer/key" keeps the literal tilde. Expand it
+        # here the same way the Python tools do.
+        if [[ "$key_path" == \~* ]]; then
+            local home="$HOME"
+            key_path="${key_path/#\~/$home/}"
+        fi
+        if [[ -f "$key_path" ]]; then
+            printf 'file:%s\n' "$(cd "$(dirname "$key_path")" && pwd)/$(basename "$key_path")"
+        else
+            [[ "${TG_REDACT:-0}" == "1" ]] && die "Device key file not found"
+            die "Device key file not found: $key_path"
+        fi
+    else
+        printf '%s\n' "$raw"
     fi
 }
 
@@ -51,7 +82,7 @@ _resolve_account_id() {
     [[ -n "$shared" ]] || die "Cannot resolve --account '$raw': accounts-shared-data not found near $search_dir"
 
     local output rc
-    output=$(python3 - "$shared" "$raw" 2>&1 <<'PYEOF'
+    output=$("$PYTHON" - "$shared" "$raw" 2>&1 <<'PYEOF'
 import json, sys
 shared, query = sys.argv[1], sys.argv[2].lower()
 data = json.load(open(shared))
@@ -89,7 +120,7 @@ COMMANDS:
     verify SNAPSHOT     Check snapshot contents against its SHA-256 manifest
     timestamp-request SNAPSHOT  Write an offline RFC 3161 query to stdout
     verify-timestamp SNAPSHOT RESPONSE CA  Check contents and timestamp offline
-    decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
+    decrypt DIR         Decrypt databases (.tempkeyEncrypted or .tempkeyEncrypted.v2)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
     dev DIR             Start dev stack (FastAPI on 5000 + Bun on 5173 with proxy)
@@ -132,7 +163,21 @@ OPTIONS:
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
+    --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
+                        Prefer file:PATH to a text file with 64 hex characters.
+                        Export it on the Mac that runs Telegram:
+                          (umask 077; mkdir -p ~/.tg-viewer && \
+                            security find-generic-password \
+                            -s "org.telegram.database.device-key.v1" \
+                            -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)
+                        Delete the file when you are done.
+    --password-file PATH  Read the exact UTF-8 local passcode from PATH.
+                        Do not add a trailing newline unless it is part of the passcode.
+    --password PASS     Inline local passcode. Prefer --password-file.
     --help, -h          Show this help
+
+    Prefer --device-key file:PATH and --password-file PATH to keep both secrets
+    out of shell history and process arguments.
 
 NOTES:
     • First time? Run: ./tg-viewer setup && ./tg-viewer full
@@ -265,6 +310,9 @@ run_decrypt() {
 
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
+    local key_arg=()
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
+    key_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
 
     log "Decrypting databases in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -276,7 +324,7 @@ run_decrypt() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m tool.tg_appstore_decrypt "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_appstore_decrypt "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_parse() {
@@ -290,6 +338,9 @@ run_parse() {
 
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
+    local key_arg=()
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
+    key_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
 
     log "Parsing messages, peers, and conversations in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -301,7 +352,7 @@ run_parse() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m tool.postbox_parser "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.postbox_parser "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_webui() {
@@ -343,7 +394,7 @@ run_webui() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" python3 -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" "$PYTHON" -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_dev() {
@@ -379,7 +430,7 @@ run_dev() {
     fi
 
     # Start FastAPI in background
-    (cd "$SCRIPT_DIR/apps" && python3 -m api "$abs_data_dir" --port 5000 "${account_arg[@]+"${account_arg[@]}"}") &
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m api "$abs_data_dir" --port 5000 "${account_arg[@]+"${account_arg[@]}"}") &
     local api_pid=$!
 
     # Start Tailwind watcher in background
@@ -441,9 +492,12 @@ run_daemon() {
     local interval="${2:-300}"
     title "Periodic backup daemon (dest=$(_redact_path "$dest_dir"), every ${interval}s)"
     mkdir -p "$dest_dir"
+    local daemon_arg=()
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && daemon_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
+    daemon_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
     # Foreground; launchd takes care of restart-on-crash when wrapped.
     (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_daemon \
-        --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval")
+        --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval" "${daemon_arg[@]+"${daemon_arg[@]}"}")
 }
 
 run_watcher() {
@@ -498,7 +552,7 @@ run_ghosts() {
     local out="$SCRIPT_DIR/ghosts_diff.json"
     # Pass paths via env (not string interpolation) so a path containing a
     # single quote can't break or inject into the Python source.
-    (cd "$SCRIPT_DIR/apps" && OLD_PARSED="$old_parsed" NEW_PARSED="$new_parsed" OUT="$out" python3 -c "
+    (cd "$SCRIPT_DIR/apps" && OLD_PARSED="$old_parsed" NEW_PARSED="$new_parsed" OUT="$out" "$PYTHON" -c "
 import json, os, sys
 sys.path.insert(0, '.')
 from tool import ghost_detector
@@ -557,7 +611,7 @@ EOF
     backup_dir=$(find_inner_backup_dir "$dest_dir")
     log "Using backup directory: $(_redact_path "$backup_dir")"
 
-    # Step 2: Decrypt (App Store .tempkeyEncrypted → SQLCipher)
+    # Step 2: Decrypt (.tempkeyEncrypted or .tempkeyEncrypted.v2 → SQLCipher)
     run_decrypt "$backup_dir"
 
     # Step 3: Parse (Postbox binary → messages/peers/conversations)
@@ -595,11 +649,31 @@ main() {
     #   ./tg-viewer --redact full
     #   ./tg-viewer full --redact
     local account_raw=""
+    local device_key=""
+    TG_PASSWORD_ARGS=()
     while [[ $# -gt 0 ]]; do
         case $1 in
             --port) port="$2"; shift 2 ;;
             --host) host="$2"; shift 2 ;;
             --account) account_raw="$2"; shift 2 ;;
+            --device-key) device_key="$2"; shift 2 ;;
+            --password)
+                [[ "${TG_PASSWORD_ARGS[0]:-}" != --password-file ]] || die "Choose --password or --password-file, not both"
+                [[ $# -ge 2 ]] || die "--password requires a value"
+                TG_PASSWORD_ARGS=(--password "$2")
+                shift 2 ;;
+            --password-file)
+                [[ "${TG_PASSWORD_ARGS[0]:-}" != --password ]] || die "Choose --password or --password-file, not both"
+                [[ -n "${2:-}" ]] || die "--password-file requires a path"
+                local password_file="$2"
+                # A tilde inside an argument value is never expanded by the shell.
+                if [[ "$password_file" == \~* ]]; then
+                    local home="$HOME"
+                    password_file="${password_file/#\~/$home/}"
+                fi
+                [[ "$password_file" == /* ]] || password_file="$PWD/$password_file"
+                TG_PASSWORD_ARGS=(--password-file "$password_file")
+                shift 2 ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option: $1" ;;
@@ -613,6 +687,7 @@ main() {
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
     fi
+    TG_DEVICE_KEY="$device_key"
 
     set -- "${positionals[@]+"${positionals[@]}"}"
     local command="${1:-help}"
@@ -622,7 +697,7 @@ main() {
             setup_dependencies
             ;;
         verify|timestamp-request|verify-timestamp)
-            exec python3 "$SCRIPT_DIR/apps/tool/snapshot_manifest.py" "$@"
+            exec "$PYTHON" "$SCRIPT_DIR/apps/tool/snapshot_manifest.py" "$@"
             ;;
         backup)
             check_dependencies

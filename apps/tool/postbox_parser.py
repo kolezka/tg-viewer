@@ -82,12 +82,12 @@ def main():
     parser.add_argument('backup_dir', help='Backup directory with account-* folders')
     parser.add_argument('--db-key', help='Hex database key (32 bytes)')
     parser.add_argument('--db-salt', help='Hex database salt (16 bytes)')
-    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted')
-    parser.add_argument('--password', default='no-matter-key', help='Passcode')
     parser.add_argument('--output', help='Output directory')
     parser.add_argument('--account', help='Only process specific account ID')
     parser.add_argument('--redact', action='store_true',
                         help='Mask sensitive values (account IDs, keys, paths) in console output')
+    from .tg_appstore_decrypt import add_key_arguments, load_database_key
+    add_key_arguments(parser)
 
     args = parser.parse_args()
     redact.set_enabled(args.redact)
@@ -102,22 +102,7 @@ def main():
         db_key = bytes.fromhex(args.db_key)
         db_salt = bytes.fromhex(args.db_salt)
     else:
-        # Import decrypt function from tg_appstore_decrypt
-        from .tg_appstore_decrypt import decrypt_tempkey
-
-        tempkey_path = args.tempkey
-        if not tempkey_path:
-            for candidate in [backup_dir / '.tempkeyEncrypted', backup_dir / 'appstore' / '.tempkeyEncrypted']:
-                if candidate.exists():
-                    tempkey_path = str(candidate)
-                    break
-
-        if not tempkey_path:
-            print("ERROR: No --db-key/--db-salt and no .tempkeyEncrypted found")
-            sys.exit(1)
-
-        print(f"Decrypting tempkey: {redact.path(tempkey_path)}")
-        db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
+        db_key, db_salt = load_database_key(args, backup_dir)
         print(f"  Key: {redact.hexkey(db_key.hex()[:8] + '...' + db_key.hex()[-4:])}")
         print(f"  Salt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
