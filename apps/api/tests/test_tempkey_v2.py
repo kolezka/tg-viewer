@@ -444,6 +444,54 @@ def test_launcher_reports_a_tilde_name_without_home_prefix(tmp_path):
     assert str(home) not in output, output
 
 
+def test_launcher_reports_missing_python_instead_of_exiting_silently(tmp_path):
+    """With neither a project venv nor python3 on PATH, the launcher used to
+    exit during its start-up lines: `command -v` fails under errexit, before
+    any command or option is parsed. It has to report what is missing."""
+    empty_bin = tmp_path / 'emptybin'
+    empty_bin.mkdir()
+    # The test runner's own PATH holds its interpreter. Strip every directory
+    # that provides a python3, so the result does not depend on the machine.
+    base_path = os.pathsep.join(
+        p for p in os.environ['PATH'].split(os.pathsep) if p and not (Path(p) / 'python3').exists())
+
+    for arguments in (['help'], ['decrypt', 'backup'], ['unknown-command']):
+        result = subprocess.run(
+            [str(REPO_ROOT / 'tg-viewer'), *arguments],
+            cwd=tmp_path, capture_output=True, text=True,
+            env={**os.environ, 'PATH': f'{empty_bin}{os.pathsep}{base_path}',
+                 'TG_VENV_DIR': str(tmp_path / 'no-venv'), 'BASH_ENV': '/dev/null'},
+        )
+
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, arguments
+        assert 'Python 3.11 or newer is required' in output, arguments
+
+
+def test_launcher_rejects_a_python_older_than_the_project_requires(tmp_path):
+    """The project requires Python 3.11. A venv built from an older interpreter
+    must be reported, not used and left to fail with a SyntaxError."""
+    backup = make_v2_backup(tmp_path)
+    key_file = tmp_path / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    old_bin = tmp_path / 'old-venv' / 'bin'
+    old_bin.mkdir(parents=True)
+    # A stand-in for an old interpreter: it starts, and only the version
+    # check it is given decides whether it is new enough.
+    (old_bin / 'python3').write_text('#!/bin/sh\nexit 1\n')
+    (old_bin / 'python3').chmod(0o700)
+
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--device-key', f'file:{key_file}'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'TG_VENV_DIR': str(old_bin.parent)},
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert 'python3 >= 3.11' in output, output
+
+
 def _daemon_cycle(backup, *extra):
     """Run the daemon's decrypt + parse step the way daemon_loop does."""
     from pathlib import Path

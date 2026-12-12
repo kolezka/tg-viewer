@@ -10,12 +10,17 @@ BACKUP_SCRIPT="$SCRIPT_DIR/apps/tool/tg-backup.sh"
 APPSTORE_DECRYPT_SCRIPT="$SCRIPT_DIR/apps/tool/tg_appstore_decrypt.py"
 POSTBOX_PARSER_SCRIPT="$SCRIPT_DIR/apps/tool/postbox_parser.py"
 WEBUI_SCRIPT_DIR="$SCRIPT_DIR/apps/api"
-# `./tg-viewer setup` installs the Python deps into .venv. Prefer that interpreter
-# when it exists: the python3 found first on PATH may not have them.
+# `./tg-viewer setup` installs the Python deps into .venv. The launcher runs its
+# tools with that interpreter, or with the first python3 on PATH when the venv
+# has none. Either must be at least the version pyproject.toml requires.
 VENV_DIR="${TG_VENV_DIR:-$SCRIPT_DIR/.venv}"
 PYTHON="$VENV_DIR/bin/python3"
 if [[ ! -x "$PYTHON" ]]; then
-    PYTHON="$(command -v python3)"
+    PYTHON="$(command -v python3 || true)"
+fi
+if [[ -z "$PYTHON" ]]; then
+    echo "[ERROR] Python 3.11 or newer is required. Install Python 3, then run './tg-viewer setup'." >&2
+    exit 1
 fi
 REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
 
@@ -206,9 +211,9 @@ check_dependencies() {
     done
     [[ -d "$WEBUI_SCRIPT_DIR" ]] || missing+=("apps/api/")
     
-    # Check Python
-    if ! command -v python3 &>/dev/null; then
-        missing+=("python3")
+    # Check Python: the interpreter the launcher will run has to be new enough.
+    if ! "$PYTHON" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' &>/dev/null; then
+        missing+=("python3 >= 3.11 (found by the launcher: $PYTHON)")
     fi
     
     if [[ ${#missing[@]} -gt 0 ]]; then
