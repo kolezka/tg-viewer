@@ -286,7 +286,9 @@ def test_launcher_passes_relative_password_file_without_passcode(tmp_path, comma
     key_file = tmp_path / 'device key.txt'
     key_file.write_text(DEVICE_KEY.hex())
     argv = tmp_path / 'argv.txt'
-    python = tmp_path / 'python3'
+    fake_venv = tmp_path / 'fake-venv'
+    (fake_venv / 'bin').mkdir(parents=True)
+    python = fake_venv / 'bin' / 'python3'
     python.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$TG_TEST_ARGV"\n'
                       f'exec {shlex.quote(sys.executable)} "$@"\n')
     python.chmod(0o700)
@@ -295,7 +297,8 @@ def test_launcher_passes_relative_password_file_without_passcode(tmp_path, comma
         [str(REPO_ROOT / 'tg-viewer'), command, backup.name, '--device-key', f'file:{key_file.name}',
          '--password-file', password_file.name],
         cwd=tmp_path, capture_output=True, text=True,
-        env={**os.environ, 'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}', 'TG_TEST_ARGV': str(argv)},
+        env={**os.environ, 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}',
+             'TG_TEST_ARGV': str(argv), 'TG_VENV_DIR': str(fake_venv)},
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -305,6 +308,90 @@ def test_launcher_passes_relative_password_file_without_passcode(tmp_path, comma
         '-m', f'tool.{module}', str(backup.resolve()), '--device-key', f'file:{key_file.resolve()}',
         '--password-file', str(password_file.resolve()),
     ]
+
+
+@pytest.mark.parametrize('command', ('decrypt', 'parse'))
+def test_launcher_expands_tilde_in_device_key_file(tmp_path, command):
+    """The documented key reference is file:~/.tg-viewer/device-key.txt. A tilde
+    inside an argument value is never expanded by the shell, so the launcher has
+    to expand it or the documented command reports a missing key file."""
+    backup = make_v2_backup(tmp_path)
+    home = tmp_path / 'home'
+    key_dir = home / '.tg-viewer'
+    key_dir.mkdir(parents=True)
+    key_file = key_dir / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex() + '\n')
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), command, backup.name, '--account', '1',
+         '--device-key', 'file:~/.tg-viewer/device-key.txt'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'HOME': str(home), 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'},
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    if command == 'decrypt':
+        assert 'Database opened' in output, output
+    else:
+        assert (backup / 'parsed_data/summary.json').exists(), output
+
+
+def test_launcher_expands_tilde_in_password_file(tmp_path, password_backup):
+    backup, password_file, passcode = password_backup
+    home = tmp_path / 'home'
+    secret_dir = home / '.tg-viewer'
+    secret_dir.mkdir(parents=True)
+    moved = secret_dir / 'passcode.txt'
+    password_file.rename(moved)
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--device-key', DEVICE_KEY.hex(),
+         '--password-file', '~/.tg-viewer/passcode.txt'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'HOME': str(home), 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'},
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert 'Database opened' in output, output
+
+
+def test_launcher_uses_project_venv_when_path_python_lacks_dependencies(tmp_path):
+    """`./tg-viewer setup` installs the Python deps into .venv and the README
+    tells the user to activate it. When the venv is not active, the interpreter
+    found first on PATH may lack `cryptography`, and decrypt then dies with a
+    traceback instead of using the interpreter setup created."""
+    backup = make_v2_backup(tmp_path)
+    key_file = tmp_path / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    # A fake system interpreter that fails like one without the deps.
+    fake_bin = tmp_path / 'fakebin'
+    fake_bin.mkdir()
+    (fake_bin / 'python3').write_text('#!/bin/sh\necho "fake python3 has no cryptography" >&2\nexit 1\n')
+    (fake_bin / 'python3').chmod(0o700)
+    # A real venv layout: the base interpreter, pyvenv.cfg, and a lib directory
+    # pointing at the site-packages of the interpreter running the tests.
+    venv_dir = tmp_path / 'venv'
+    venv_bin = venv_dir / 'bin'
+    venv_bin.mkdir(parents=True)
+    base = Path(sys.base_prefix) / 'bin' / f'python{sys.version_info[0]}.{sys.version_info[1]}'
+    (venv_bin / 'python3').symlink_to(base)
+    (venv_dir / 'pyvenv.cfg').write_text(
+        f'home = {Path(sys.base_prefix) / "bin"}\n'
+        'include-system-site-packages = false\n'
+        f'version = {sys.version.split()[0]}\n')
+    (venv_dir / 'lib').symlink_to(Path(sys.prefix) / 'lib', target_is_directory=True)
+
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--device-key', f'file:{key_file}'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'PATH': f'{fake_bin}{os.pathsep}{os.environ["PATH"]}',
+             'TG_VENV_DIR': str(venv_dir)},
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert 'fake python3 has no cryptography' not in output, output
+    assert 'Database opened' in output, output
 
 
 def _daemon_cycle(backup, *extra):
