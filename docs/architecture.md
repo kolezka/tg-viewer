@@ -16,7 +16,7 @@ The codebase is organised into three subsystems:
 |------|---------|
 | `tg-viewer` | CLI orchestrator — runs the full pipeline or individual steps |
 | `apps/tool/tg-backup.sh` | Copies Telegram data from App Store / Desktop / Standalone |
-| `apps/tool/tg_appstore_decrypt.py` | Decrypts `.tempkeyEncrypted` and opens SQLCipher databases |
+| `apps/tool/tg_appstore_decrypt.py` | Decrypts `.tempkeyEncrypted` or `.tempkeyEncrypted.v2` and opens SQLCipher databases |
 | `apps/tool/postbox_parser.py` | Parses Postbox binary format — extracts messages, peers, conversations from t2/t7/ft41 |
 | `apps/api/` | FastAPI backend package for browsing messages (entrypoint: `python -m api`, run with `cwd=apps/`) |
 | `apps/web/` | React + Bun frontend — built to `apps/web/dist/` and served by FastAPI's StaticFiles |
@@ -31,7 +31,7 @@ flowchart TD
     end
 
     subgraph decrypt ["2. Decrypt"]
-        BK --> TK[".tempkeyEncrypted<br/><i>64 bytes, AES-256-CBC</i>"]
+        BK --> TK[".tempkeyEncrypted or .tempkeyEncrypted.v2<br/><i>legacy AES-CBC, or device-bound TGKEY003</i>"]
         TK -->|"SHA-512(password)"| DK["dbKey (32 B) + dbSalt (16 B)"]
         DK -->|"MurmurHash3 verify"| DB["SQLCipher database<br/><code>PRAGMA cipher_default_plaintext_header_size = 32</code>"]
     end

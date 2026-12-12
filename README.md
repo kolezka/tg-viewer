@@ -100,6 +100,7 @@ source .venv/bin/activate
 
 # 2. Full pipeline: backup → decrypt → parse → web UI on http://127.0.0.1:5000
 ./tg-viewer full
+# Telegram 13.3 or later needs the device key: ./tg-viewer full --device-key file:~/.tg-viewer/device-key.txt
 
 # 3. Clean up when done
 ./tg-viewer clean
@@ -119,7 +120,7 @@ install — `setup` does the rest.
 |---------|-------------|
 | `./tg-viewer full [DIR]` | Run complete workflow: backup, decrypt, parse, web UI |
 | `./tg-viewer backup [DIR]` | Create backup of Telegram data |
-| `./tg-viewer decrypt DIR` | Decrypt databases (App Store `.tempkeyEncrypted`) |
+| `./tg-viewer decrypt DIR` | Decrypt databases (`.tempkeyEncrypted` or `.tempkeyEncrypted.v2`) |
 | `./tg-viewer parse DIR` | Parse Postbox binary format into messages/peers/conversations |
 | `./tg-viewer webui DIR` | Start web UI to browse parsed data |
 | `./tg-viewer clean` | Remove all backup, decrypted, and parsed data |
@@ -143,7 +144,8 @@ React bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
 
 | Version | Location | Status |
 |---------|----------|--------|
-| App Store | `~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram` | Full support |
+| App Store build, legacy envelope | `~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram` | Full support |
+| Direct download 13.5.0, v2 envelope | Same container | Backup, decrypt and parse with the device key. A known message has not yet been checked in the web UI. |
 | Desktop | `~/Library/Application Support/Telegram Desktop` | Backup only |
 | Standalone | `~/Library/Application Support/Telegram` | Backup only |
 
@@ -171,6 +173,7 @@ Contributions welcome — see [docs/architecture.md](docs/architecture.md) for t
 - [docs/output-format.md](docs/output-format.md) — `parsed_data/` tree and JSON shape of messages and media entries
 - [docs/api.md](docs/api.md) — Swagger / ReDoc / OpenAPI schema endpoints
 - [docs/troubleshooting.md](docs/troubleshooting.md) — common failure modes and fixes
+- [docs/telegram-13.5-direct-download.md](docs/telegram-13.5-direct-download.md): the device-bound key envelope of newer builds: format, how to export the device key, what is verified
 
 ## License
 

@@ -65,6 +65,7 @@ You can also call the parser directly to use extra flags:
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --account 12103474868840298699) # one account
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --output ../custom-out)         # custom output dir
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password "your_passcode")     # custom passcode
+(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --device-key file:~/device-key.txt) # v2 key envelope
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --redact)                       # mask paths/IDs in logs
 ```
 
@@ -84,7 +85,8 @@ If you copied an account directory from another machine and have its `.tempkeyEn
 
 ```
 tg_imported_docs/
-  .tempkeyEncrypted              # required to decrypt
+  .tempkeyEncrypted              # required to decrypt (legacy envelope)
+  .tempkeyEncrypted.v2           # newer builds; also needs --device-key, see below
   account-11371877790030934133/
     postbox/
       db/db_sqlite
@@ -95,6 +97,8 @@ tg_imported_docs/
 (cd apps && python3 -m tool.postbox_parser ../tg_imported_docs --output ../tg_imported_docs/parsed_data)
 ./tg-viewer webui ./tg_imported_docs/parsed_data
 ```
+
+With a `.tempkeyEncrypted.v2` envelope, `make import` also needs the device key (see the v2 section below).
 
 If you have the raw `dbKey` + `dbSalt` instead of `.tempkeyEncrypted`, pass them explicitly:
 
@@ -128,10 +132,34 @@ jq '[.[] | {type: .media_type, size: .size}] | group_by(.type)
 If you've set a Telegram local passcode, pass it through the workflow:
 
 ```bash
-TG_PASSCODE="your_passcode"   # used by webui's auto-detection
+TG_PASSCODE="your_passcode"   # shell variable only; read it back without echoing it
 (cd apps && python3 -m tool.tg_appstore_decrypt ../tg_2026-04-26_01-26-40 --password "your_passcode")
 (cd apps && python3 -m tool.postbox_parser     ../tg_2026-04-26_01-26-40 --password "your_passcode")
 ```
+
+### Telegram 13.3 and later: `.tempkeyEncrypted.v2`
+
+Newer Telegram builds store the database key in `.tempkeyEncrypted.v2` (magic `TGKEY003`) instead of `.tempkeyEncrypted`. The envelope is sealed with a device key that Telegram keeps in the macOS Keychain, so a container copy alone cannot be decrypted. The format is documented in [telegram-13.5-direct-download.md](telegram-13.5-direct-download.md).
+
+Export the device key in a Terminal session on the Mac that runs Telegram and allow the access prompt:
+
+```bash
+(umask 077; mkdir -p ~/.tg-viewer && security find-generic-password \
+  -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)
+```
+
+Then run the normal workflow with `--device-key file:PATH`:
+
+```bash
+./tg-viewer full --device-key file:~/.tg-viewer/device-key.txt
+./tg-viewer decrypt ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt   # a saved snapshot
+./tg-viewer parse   ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt
+./tg-viewer --device-key file:~/.tg-viewer/device-key.txt daemon ./tg_continuous 300
+```
+
+The v2 envelope is used when both envelope files are present. Delete the exported key file when you are done. The key file contains a secret, so keep it outside any backup directory.
+
+If Telegram asks for a local passcode, add `--password PASS` to the same commands. The passcode is visible in the process list and in the shell history; a private shell variable keeps it out of the history.
 
 ### Privacy-preserving runs (`--redact`)
 
