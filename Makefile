@@ -12,6 +12,7 @@ DATA     ?=
 ACCOUNT  ?=
 PORT     ?=
 HOST     ?=
+DEVICE_KEY ?=
 OLD      ?=
 NEW      ?=
 DEST     ?=
@@ -27,7 +28,8 @@ IMPORT_DEST  ?= tg_imported
 IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 
 TG      := ./tg-viewer
-TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)')
+TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
+           $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)')
 
 .DEFAULT_GOAL := help
 
@@ -40,6 +42,7 @@ help:  ## Show this help
 	@echo ""
 	@echo "Variables:"
 	@echo "  DATA, ACCOUNT, PORT, HOST    pipeline wrappers (e.g. make webui DATA=./tg_*/parsed_data)"
+	@echo "  DEVICE_KEY                   key for v2 envelopes (prefer file:PATH, also works with import)"
 	@echo "  OLD, NEW                     ghosts diff snapshots (optional — auto-picks 2 newest)"
 	@echo "  DEST, INTERVAL               daemon dest dir + poll seconds (default ./tg_continuous, 300)"
 	@echo "  VAULT                        watcher content-addressed vault dir (default ./tg_vault)"
