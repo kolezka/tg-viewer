@@ -47,7 +47,8 @@ _resolve_device_key() {
         # value, so "file:~/.tg-viewer/key" keeps the literal tilde. Expand it
         # here the same way the Python tools do.
         if [[ "$key_path" == \~* ]]; then
-            key_path="${key_path/#\~/"$HOME"/}"
+            local home="$HOME"
+            key_path="${key_path/#\~/$home/}"
         fi
         if [[ -f "$key_path" ]]; then
             printf 'file:%s\n' "$(cd "$(dirname "$key_path")" && pwd)/$(basename "$key_path")"
@@ -666,7 +667,10 @@ main() {
                 [[ -n "${2:-}" ]] || die "--password-file requires a path"
                 local password_file="$2"
                 # A tilde inside an argument value is never expanded by the shell.
-                [[ "$password_file" != \~* ]] || password_file="${password_file/#\~/"$HOME"/}"
+                if [[ "$password_file" == \~* ]]; then
+                    local home="$HOME"
+                    password_file="${password_file/#\~/$home/}"
+                fi
                 [[ "$password_file" == /* ]] || password_file="$PWD/$password_file"
                 TG_PASSWORD_ARGS=(--password-file "$password_file")
                 shift 2 ;;
