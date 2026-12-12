@@ -39,6 +39,7 @@ _resolve_device_key() {
         if [[ -f "$key_path" ]]; then
             printf 'file:%s\n' "$(cd "$(dirname "$key_path")" && pwd)/$(basename "$key_path")"
         else
+            [[ "${TG_REDACT:-0}" == "1" ]] && die "Device key file not found"
             die "Device key file not found: $key_path"
         fi
     else
@@ -149,15 +150,20 @@ OPTIONS:
                         or a peerName from accounts-shared-data (e.g. tehacepol).
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
     --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
-                        64 hex characters, or file:PATH to a text file holding them.
+                        Prefer file:PATH to a text file with 64 hex characters.
                         Export it on the Mac that runs Telegram:
                           (umask 077; mkdir -p ~/.tg-viewer && \
                             security find-generic-password \
                             -s "org.telegram.database.device-key.v1" \
                             -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)
                         Delete the file when you are done.
-    --password PASS     Local passcode, when the key envelope was sealed with one.
+    --password-file PATH  Read the exact UTF-8 local passcode from PATH.
+                        Do not add a trailing newline unless it is part of the passcode.
+    --password PASS     Inline local passcode. Prefer --password-file.
     --help, -h          Show this help
+
+    Prefer --device-key file:PATH and --password-file PATH to keep both secrets
+    out of shell history and process arguments.
 
 NOTES:
     • First time? Run: ./tg-viewer setup && ./tg-viewer full
@@ -292,7 +298,7 @@ run_decrypt() {
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
     local key_arg=()
     [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
-    [[ -n "${TG_PASSWORD:-}" ]] && key_arg+=(--password "$TG_PASSWORD")
+    key_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
 
     log "Decrypting databases in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -320,7 +326,7 @@ run_parse() {
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
     local key_arg=()
     [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
-    [[ -n "${TG_PASSWORD:-}" ]] && key_arg+=(--password "$TG_PASSWORD")
+    key_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
 
     log "Parsing messages, peers, and conversations in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -474,7 +480,7 @@ run_daemon() {
     mkdir -p "$dest_dir"
     local daemon_arg=()
     [[ -n "${TG_DEVICE_KEY:-}" ]] && daemon_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
-    [[ -n "${TG_PASSWORD:-}" ]] && daemon_arg+=(--password "$TG_PASSWORD")
+    daemon_arg+=("${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
     # Foreground; launchd takes care of restart-on-crash when wrapped.
     (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_daemon \
         --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval" "${daemon_arg[@]+"${daemon_arg[@]}"}")
@@ -630,14 +636,25 @@ main() {
     #   ./tg-viewer full --redact
     local account_raw=""
     local device_key=""
-    local password=""
+    TG_PASSWORD_ARGS=()
     while [[ $# -gt 0 ]]; do
         case $1 in
             --port) port="$2"; shift 2 ;;
             --host) host="$2"; shift 2 ;;
             --account) account_raw="$2"; shift 2 ;;
             --device-key) device_key="$2"; shift 2 ;;
-            --password) password="$2"; shift 2 ;;
+            --password)
+                [[ "${TG_PASSWORD_ARGS[0]:-}" != --password-file ]] || die "Choose --password or --password-file, not both"
+                [[ $# -ge 2 ]] || die "--password requires a value"
+                TG_PASSWORD_ARGS=(--password "$2")
+                shift 2 ;;
+            --password-file)
+                [[ "${TG_PASSWORD_ARGS[0]:-}" != --password ]] || die "Choose --password or --password-file, not both"
+                [[ -n "${2:-}" ]] || die "--password-file requires a path"
+                local password_file="$2"
+                [[ "$password_file" == /* ]] || password_file="$PWD/$password_file"
+                TG_PASSWORD_ARGS=(--password-file "$password_file")
+                shift 2 ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option: $1" ;;
@@ -651,10 +668,7 @@ main() {
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
     fi
-    # The device key stays in this variable. run_decrypt and run_parse pass it to
-    # the Python tools as an argument; it is not exported to other child processes.
     TG_DEVICE_KEY="$device_key"
-    TG_PASSWORD="$password"
 
     set -- "${positionals[@]+"${positionals[@]}"}"
     local command="${1:-help}"

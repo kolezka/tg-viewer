@@ -174,6 +174,8 @@ def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) ->
         raise ValueError("v2 envelope has an unexpected magic")
     iterations = int.from_bytes(envelope[8:12], 'big')
     version = envelope[12]
+    if bool(version & 1) != bool(iterations):
+        raise ValueError("v2 envelope has an inconsistent header: passcode bit and iteration count disagree")
     if iterations and iterations < V2_MIN_ITERATIONS:
         raise ValueError(f"v2 envelope iteration count out of range: {iterations}")
 
@@ -210,53 +212,85 @@ def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) ->
     return plaintext[:32], plaintext[32:48]
 
 
+def _error_path(path: str) -> str:
+    return '' if redact.REDACT else f' {path!r}'
+
+
+def _read_secret_file(path: str, option: str) -> str:
+    try:
+        return Path(path).read_bytes().decode('utf-8')
+    except OSError as exc:
+        raise ValueError(f"Cannot read {option} file{_error_path(path)}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{option} file{_error_path(path)} must be UTF-8 text") from None
+
+
 def parse_hex_key(value: str, label: str) -> bytes:
-    """Decode a hex device key from a file, 'file:PATH' or plain hex."""
+    """Decode a hex device key from 'file:PATH' or plain hex."""
     text = value.strip()
     if text.startswith('file:'):
-        text = Path(text[5:]).read_text().strip()
+        text = _read_secret_file(text[5:], label).strip()
     if len(text) != 64 or any(c not in '0123456789abcdefABCDEF' for c in text):
         raise ValueError(f"{label} must be 64 hex characters (32 bytes)")
     return bytes.fromhex(text)
 
 
 def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bool]:
-    """Return (path, is_v2). Raises FileNotFoundError when neither envelope exists."""
-    if explicit:
-        return explicit, Path(explicit).name.endswith('.v2')
-    for candidate in (backup_dir / '.tempkeyEncrypted.v2', backup_dir / 'appstore' / '.tempkeyEncrypted.v2'):
-        if candidate.exists():
-            return str(candidate), True
-    for candidate in (backup_dir / '.tempkeyEncrypted', backup_dir / 'appstore' / '.tempkeyEncrypted'):
-        if candidate.exists():
-            return str(candidate), False
-    raise FileNotFoundError("No .tempkeyEncrypted or .tempkeyEncrypted.v2 found")
+    """Return (path, is_v2), identifying the format by its magic bytes."""
+    path = explicit
+    if not path:
+        for candidate in (
+            backup_dir / '.tempkeyEncrypted.v2',
+            backup_dir / 'appstore' / '.tempkeyEncrypted.v2',
+            backup_dir / '.tempkeyEncrypted',
+            backup_dir / 'appstore' / '.tempkeyEncrypted',
+        ):
+            if candidate.exists():
+                path = str(candidate)
+                break
+        else:
+            raise FileNotFoundError("No .tempkeyEncrypted or .tempkeyEncrypted.v2 found")
+    with open(path, 'rb') as envelope:
+        return path, envelope.read(8) == V2_MAGIC
 
 
 def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
-    """Pick the envelope format by file name and decrypt it. Shared by the decrypt and parse CLIs."""
-    tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
-    print(f"Using tempkey: {redact.path(tempkey_path)}")
-    if is_v2:
-        if not args.device_key:
+    """Decrypt the key envelope for the decrypt and parse CLIs."""
+    try:
+        tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
+        print(f"Using tempkey: {redact.path(tempkey_path)}")
+        if is_v2 and not args.device_key:
             print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain.")
-            print("  Export it in a Terminal session on the Mac that runs Telegram, then pass --device-key:")
+            print("  Export it in a Terminal session on the Mac that runs Telegram, then pass --device-key file:PATH:")
             print('  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)')
             sys.exit(1)
-        device_key = parse_hex_key(args.device_key, '--device-key')
-        db_key, db_salt = decrypt_tempkey_v2(tempkey_path, args.password, device_key)
-    else:
-        db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
-    return db_key, db_salt
+        password = args.password
+        if args.password_file is not None:
+            password = _read_secret_file(args.password_file, '--password-file')
+        if is_v2:
+            device_key = parse_hex_key(args.device_key, '--device-key')
+            return decrypt_tempkey_v2(tempkey_path, password, device_key)
+        return decrypt_tempkey(tempkey_path, password)
+    except OSError as exc:
+        if exc.filename is None:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        else:
+            print(f"ERROR: Cannot read key envelope{_error_path(exc.filename)}: {exc.strerror}", file=sys.stderr)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+    sys.exit(1)
 
 
 def add_key_arguments(parser) -> None:
     """Add the envelope arguments shared by the decrypt and parse CLIs."""
-    parser.add_argument('--password', default='no-matter-key',
-                        help='Local passcode (default: "no-matter-key" = no passcode)')
+    password = parser.add_mutually_exclusive_group()
+    password.add_argument('--password', default='no-matter-key',
+                          help='Local passcode (default: "no-matter-key" = no passcode). Prefer --password-file.')
+    password.add_argument('--password-file', metavar='PATH',
+                          help='Read the exact UTF-8 passcode from PATH, with no added newline')
     parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted or .tempkeyEncrypted.v2 file')
     parser.add_argument('--device-key',
-                        help='Device key for a .tempkeyEncrypted.v2 envelope: 64 hex characters, or file:PATH to a text file holding them')
+                        help='Device key for a .tempkeyEncrypted.v2 envelope: prefer file:PATH to a text file with 64 hex characters over inline hex')
 
 
 def open_database(db_path: str, db_key: bytes, db_salt: bytes):

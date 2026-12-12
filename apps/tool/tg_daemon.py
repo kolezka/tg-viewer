@@ -254,7 +254,9 @@ def main() -> None:  # pragma: no cover — entrypoint
     parser.add_argument("--interval", type=int, default=300, help="Seconds between cycles")
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
     parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots (hex or file:PATH)")
-    parser.add_argument("--password", help="Local passcode for the key envelope")
+    password = parser.add_mutually_exclusive_group()
+    password.add_argument("--password", help="Local passcode for the key envelope. Prefer --password-file.")
+    password.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
     args = parser.parse_args()
 
     extra_args: list[str] = []
@@ -264,6 +266,8 @@ def main() -> None:  # pragma: no cover — entrypoint
         extra_args += ["--device-key", _absolute_key_reference(args.device_key)]
     if args.password is not None:
         extra_args += ["--password", args.password]
+    if args.password_file is not None:
+        extra_args += ["--password-file", str(Path(args.password_file).resolve())]
 
     daemon_loop(
         repo_root=Path(args.repo).resolve(),

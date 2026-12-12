@@ -42,12 +42,14 @@ Layout of a 145-byte `TGKEY003` envelope, as built by the function at `0x4394` i
 | --- | --- | --- |
 | 0 | 8 | `TGKEY003` |
 | 8 | 4 | PBKDF2 iteration count, big-endian. `0` when no local passcode is set. |
-| 12 | 1 | Version byte. Bit 0 is set when a local passcode is set. |
+| 12 | 1 | Version byte. Bit 0 is set when the passcode differs from the default. Bit 1 is copied from a builder flag whose meaning is unknown. |
 | 13 | 4 | Device key check |
 | 17 | 16 | Salt |
 | 33 | 16 | AES IV |
 | 49 | 64 | AES-256-CBC ciphertext of the 48-byte key and salt, with PKCS7 padding |
 | 113 | 32 | HMAC-SHA256 over bytes 0 to 112 |
+
+In the device-bound `TGKEY003` builder, the default passcode produces a zero iteration count and clears bit 0. Any other passcode produces 600000 iterations and sets bit 0. The viewer rejects a disagreement before PBKDF2 and does not interpret bit 1. This check is specific to `TGKEY003`, not the app's separate non-device-bound format.
 
 Key schedule, from `envelopeKeyLocked:passcode:` and its helpers:
 
