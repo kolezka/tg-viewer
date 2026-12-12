@@ -394,6 +394,56 @@ def test_launcher_uses_project_venv_when_path_python_lacks_dependencies(tmp_path
     assert 'Database opened' in output, output
 
 
+@pytest.mark.parametrize('tilde_name', ('~otheruser/device-key.txt', '~device-key.txt'))
+def test_launcher_does_not_treat_a_literal_tilde_name_as_home(tmp_path, tilde_name):
+    """Only `~` and `~/` name the home directory. A key reference such as
+    file:~otheruser/key.txt or file:~key.txt is not a path below $HOME, so the
+    launcher must not open $HOME/otheruser/key.txt or $HOME/key.txt instead."""
+    backup = make_v2_backup(tmp_path)
+    home = tmp_path / 'home'
+    (home / 'otheruser').mkdir(parents=True)
+    # A different key sits where a wrong expansion would look, and a file of
+    # that name sits in the current directory, where the reference points.
+    (home / 'otheruser' / 'device-key.txt').write_text(bytes(32).hex() + '\n')
+    (home / 'device-key.txt').write_text(bytes(32).hex() + '\n')
+    key_file = tmp_path / tilde_name
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_text(DEVICE_KEY.hex() + '\n')
+
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--account', '1',
+         '--device-key', f'file:{tilde_name}'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'HOME': str(home), 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'},
+    )
+
+    output = result.stdout + result.stderr
+    # The wrong file holds a different key, so a wrong expansion fails the MAC check.
+    assert result.returncode == 0, output
+    assert 'Database opened' in output, output
+    assert str(home) not in output, output
+
+
+def test_launcher_reports_a_tilde_name_without_home_prefix(tmp_path):
+    """file:~key.txt with no such file in the current directory names the
+    literal path, so the error must mention that path, not a path under $HOME."""
+    backup = make_v2_backup(tmp_path)
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / 'key.txt').write_text(DEVICE_KEY.hex() + '\n')
+
+    result = subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--account', '1', '--device-key', 'file:~key.txt'],
+        cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, 'HOME': str(home), 'PATH': f'{Path(sys.executable).parent}{os.pathsep}{os.environ["PATH"]}'},
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert 'Device key file not found: ~key.txt' in output, output
+    assert str(home) not in output, output
+
+
 def _daemon_cycle(backup, *extra):
     """Run the daemon's decrypt + parse step the way daemon_loop does."""
     from pathlib import Path
