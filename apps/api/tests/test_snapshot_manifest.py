@@ -47,11 +47,12 @@ def test_backup_preserves_v2_envelope(tmp_path, with_legacy):
     subprocess.run([CLI, 'verify', snapshot], check=True)
 
 
-def test_v2_only_backup_reports_decryption_limit(tmp_path, capfd):
+def test_v2_only_backup_reports_key_requirement(tmp_path, capfd):
     backup_with_files(tmp_path, {'.tempkeyEncrypted.v2': b'synthetic v2 envelope'})
     output = capfd.readouterr().out
-    assert 'v2 decryption is not supported' in output
-    assert './tg-viewer full' not in output
+    assert 'needs the device key' in output
+    assert '--device-key' in output
+    assert './tg-viewer full --device-key' in output
 
 
 def test_media_alias_round_trip(tmp_path):

@@ -80,10 +80,12 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	  echo "       for paths with spaces or a leading '-', use the SRC= form:" >&2; \
 	  echo "         make import SRC='/path/with spaces/account-123'" >&2; exit 2; fi; \
 	if [ ! -d "$$src" ]; then echo "not a directory: $$src" >&2; exit 2; fi; \
-	key="$(TG_CONTAINER)/.tempkeyEncrypted"; \
-	if [ ! -f "$$key" ]; then echo "live key not found: $$key" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
+	key=""; \
+	for f in "$(TG_CONTAINER)/.tempkeyEncrypted.v2" "$(TG_CONTAINER)/.tempkeyEncrypted"; do \
+	  if [ -z "$$key" ] && [ -f "$$f" ]; then key="$$f"; fi; done; \
+	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
 	mkdir -p "$(IMPORT_DEST)"; \
-	cp "$$key" "$(IMPORT_DEST)/.tempkeyEncrypted"; \
+	cp "$$key" "$(IMPORT_DEST)/$$(basename "$$key")"; \
 	cp "$(TG_CONTAINER)/accounts-shared-data" "$(IMPORT_DEST)/accounts-shared-data" 2>/dev/null || true; \
 	case "$$(basename "$$src")" in \
 	  account-*) ln -sfn "$$src" "$(IMPORT_DEST)/$$(basename "$$src")" ;; \

@@ -7,6 +7,13 @@ Key derivation:
   .tempkeyEncrypted is AES-CBC encrypted with SHA-512("no-matter-key")
   Decrypted file contains: dbKey(32b) + dbSalt(16b) + hash(4b) + padding
 
+V2 key envelope (.tempkeyEncrypted.v2, Telegram 13.3 and later):
+  A "TGKEY003" envelope binds the database key to a device key. The device key is
+  32 random bytes that Telegram stores in the macOS Keychain. Without it the
+  envelope cannot be opened. The no-passcode case is confirmed against a real
+  envelope. The passcode case follows the decompiled app code and is untested
+  against a real envelope with a local passcode.
+
 SQLCipher config:
   PRAGMA cipher_plaintext_header_size = 32
   PRAGMA key = "x'<hex(dbKey + dbSalt)>'"
@@ -18,6 +25,7 @@ import sys
 import json
 import struct
 import hashlib
+import hmac
 import argparse
 from contextlib import closing
 from pathlib import Path
@@ -30,6 +38,17 @@ from . import redact
 # AES-CBC decryption
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.backends import default_backend
+
+
+V2_MAGIC = b"TGKEY003"
+V2_HEADER_LEN = 49
+V2_MAC_LEN = 32
+V2_MIN_ITERATIONS = 600_000
+# Labels from the app binary (telegram.database.* domain separation strings).
+KEK_LABEL = b"telegram.database.kek.v3"
+ENC_LABEL = b"telegram.database.encryption.v2"
+AUTH_LABEL = b"telegram.database.authentication.v2"
+DEVICE_KEY_CHECK_LABEL = b"telegram.database.device-key-check.v3"
 
 
 def murmurhash3_x86_32(data: bytes, seed: int = 0) -> int:
@@ -130,6 +149,110 @@ def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key") -> Tup
         raise ValueError("Key verification failed — wrong password or corrupt file")
 
     return db_key, db_salt
+
+
+def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) -> Tuple[bytes, bytes]:
+    """
+    Decrypt a .tempkeyEncrypted.v2 envelope to extract dbKey and dbSalt.
+
+    Layout: magic(8) iterations(4, big-endian) version(1) deviceCheck(4) salt(16)
+    iv(16) ciphertext HMAC(32). The HMAC covers everything before it. When the
+    iteration count is non-zero, the PBKDF2-HMAC-SHA256 output of the passcode
+    is appended to the KEK label before deriving the encryption key.
+    """
+    with open(encrypted_path, 'rb') as f:
+        envelope = f.read()
+
+    print(f"  Encrypted tempkey size: {len(envelope)} bytes")
+    if len(envelope) < V2_HEADER_LEN + 16 + V2_MAC_LEN:
+        raise ValueError(
+            f"v2 envelope too short: {len(envelope)} bytes (need at least {V2_HEADER_LEN + 16 + V2_MAC_LEN})"
+        )
+    if envelope[:8] != V2_MAGIC:
+        raise ValueError("v2 envelope has an unexpected magic")
+    iterations = int.from_bytes(envelope[8:12], 'big')
+    version = envelope[12]
+    if iterations and iterations < V2_MIN_ITERATIONS:
+        raise ValueError(f"v2 envelope iteration count out of range: {iterations}")
+
+    if len(device_key) != 32:
+        raise ValueError("device key must be 32 bytes")
+
+    check = hmac.new(device_key, DEVICE_KEY_CHECK_LABEL, hashlib.sha256).digest()[:4]
+    if not hmac.compare_digest(check, envelope[13:17]):
+        raise ValueError("v2 envelope does not belong to this device key")
+
+    material = hmac.new(device_key, KEK_LABEL, hashlib.sha256).digest()
+    if iterations:
+        derived = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), envelope[17:33], iterations, 32)
+        material += derived
+    enc_key = hmac.new(material, ENC_LABEL, hashlib.sha256).digest()
+    auth_key = hmac.new(material, AUTH_LABEL, hashlib.sha256).digest()
+    body, mac = envelope[:-V2_MAC_LEN], envelope[-V2_MAC_LEN:]
+    expected = hmac.new(auth_key, body, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, mac):
+        raise ValueError("v2 envelope authentication failed (wrong passcode or corrupt file)")
+
+    decryptor = Cipher(algorithms.AES(enc_key), modes.CBC(envelope[33:49]), backend=default_backend()).decryptor()
+    plaintext = decryptor.update(body[V2_HEADER_LEN:]) + decryptor.finalize()
+    pad = plaintext[-1]
+    if not 1 <= pad <= 16 or plaintext[-pad:] != bytes([pad]) * pad:
+        raise ValueError("v2 envelope padding is invalid")
+    plaintext = plaintext[:-pad]
+    if len(plaintext) < 48:
+        raise ValueError(f"v2 decrypted tempkey too short: {len(plaintext)} bytes (need at least 48)")
+
+    print(f"  Decrypted tempkey size: {len(plaintext)} bytes")
+    return plaintext[:32], plaintext[32:48]
+
+
+def parse_hex_key(value: str, label: str) -> bytes:
+    """Decode a hex device key from a file, 'file:PATH' or plain hex."""
+    text = value.strip()
+    if text.startswith('file:'):
+        text = Path(text[5:]).read_text().strip()
+    if len(text) != 64 or any(c not in '0123456789abcdefABCDEF' for c in text):
+        raise ValueError(f"{label} must be 64 hex characters (32 bytes)")
+    return bytes.fromhex(text)
+
+
+def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bool]:
+    """Return (path, is_v2). Raises FileNotFoundError when neither envelope exists."""
+    if explicit:
+        return explicit, Path(explicit).name.endswith('.v2')
+    for candidate in (backup_dir / '.tempkeyEncrypted.v2', backup_dir / 'appstore' / '.tempkeyEncrypted.v2'):
+        if candidate.exists():
+            return str(candidate), True
+    for candidate in (backup_dir / '.tempkeyEncrypted', backup_dir / 'appstore' / '.tempkeyEncrypted'):
+        if candidate.exists():
+            return str(candidate), False
+    raise FileNotFoundError("No .tempkeyEncrypted or .tempkeyEncrypted.v2 found")
+
+
+def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
+    """Pick the envelope format by file name and decrypt it. Shared by the decrypt and parse CLIs."""
+    tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
+    print(f"Using tempkey: {redact.path(tempkey_path)}")
+    if is_v2:
+        if not args.device_key:
+            print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain.")
+            print("  Export it in a Terminal session on the Mac that runs Telegram, then pass --device-key:")
+            print('  security find-generic-password -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/Desktop/tg-device-key.txt')
+            sys.exit(1)
+        device_key = parse_hex_key(args.device_key, '--device-key')
+        db_key, db_salt = decrypt_tempkey_v2(tempkey_path, args.password, device_key)
+    else:
+        db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
+    return db_key, db_salt
+
+
+def add_key_arguments(parser) -> None:
+    """Add the envelope arguments shared by the decrypt and parse CLIs."""
+    parser.add_argument('--password', default='no-matter-key',
+                        help='Local passcode (default: "no-matter-key" = no passcode)')
+    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted or .tempkeyEncrypted.v2 file')
+    parser.add_argument('--device-key',
+                        help='Device key for a .tempkeyEncrypted.v2 envelope: 64 hex characters, or file:PATH to a text file holding them')
 
 
 def open_database(db_path: str, db_key: bytes, db_salt: bytes):
@@ -322,13 +445,11 @@ def main():
         description='Decrypt Telegram App Store databases using .tempkeyEncrypted'
     )
     parser.add_argument('backup_dir', help='Backup directory with account-* folders')
-    parser.add_argument('--password', default='no-matter-key',
-                        help='Local passcode (default: "no-matter-key" = no passcode)')
     parser.add_argument('--output', help='Output directory (default: backup_dir/decrypted_data)')
-    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted file')
     parser.add_argument('--account', help='Only decrypt this account-{id} directory')
     parser.add_argument('--redact', action='store_true',
                         help='Mask sensitive values (account IDs, keys, paths) in console output')
+    add_key_arguments(parser)
 
     args = parser.parse_args()
     redact.set_enabled(args.redact)
@@ -338,29 +459,9 @@ def main():
         print(f"ERROR: Directory not found: {redact.path(backup_dir)}")
         sys.exit(1)
 
-    # Find .tempkeyEncrypted
-    tempkey_path = args.tempkey
-    if not tempkey_path:
-        candidates = [
-            backup_dir / '.tempkeyEncrypted',
-            backup_dir / 'appstore' / '.tempkeyEncrypted',
-        ]
-        for c in candidates:
-            if c.exists():
-                tempkey_path = str(c)
-                break
-
-    if not tempkey_path or not Path(tempkey_path).exists():
-        print("ERROR: .tempkeyEncrypted not found")
-        print("  Searched:", [redact.path(str(c)) for c in candidates])
-        sys.exit(1)
-
-    print(f"Using tempkey: {redact.path(tempkey_path)}")
-    print(f"Password: {'<custom>' if args.password != 'no-matter-key' else 'no-matter-key (default)'}")
-
     # Step 1: Decrypt the tempkey
-    print("\n--- Step 1: Decrypt .tempkeyEncrypted ---")
-    db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
+    print("\n--- Step 1: Decrypt the key envelope ---")
+    db_key, db_salt = load_database_key(args, backup_dir)
     print(f"  dbKey:  {redact.hexkey(db_key.hex()[:8] + '...' + db_key.hex()[-4:])}")
     print(f"  dbSalt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 

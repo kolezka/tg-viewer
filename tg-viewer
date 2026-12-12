@@ -89,7 +89,7 @@ COMMANDS:
     verify SNAPSHOT     Check snapshot contents against its SHA-256 manifest
     timestamp-request SNAPSHOT  Write an offline RFC 3161 query to stdout
     verify-timestamp SNAPSHOT RESPONSE CA  Check contents and timestamp offline
-    decrypt DIR         Decrypt databases (App Store .tempkeyEncrypted)
+    decrypt DIR         Decrypt databases (.tempkeyEncrypted or .tempkeyEncrypted.v2)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
     webui DIR           Start web UI to visualize parsed data
     dev DIR             Start dev stack (FastAPI on 5000 + Bun on 5173 with proxy)
@@ -132,6 +132,12 @@ OPTIONS:
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
+    --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
+                        64 hex characters, or file:PATH to a text file holding them.
+                        Export it on the Mac that runs Telegram:
+                          security find-generic-password \
+                            -s "org.telegram.database.device-key.v1" \
+                            -a "profile.stable" -w > ~/Desktop/tg-device-key.txt
     --help, -h          Show this help
 
 NOTES:
@@ -265,6 +271,8 @@ run_decrypt() {
 
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
+    local key_arg=()
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$TG_DEVICE_KEY")
 
     log "Decrypting databases in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -276,7 +284,7 @@ run_decrypt() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m tool.tg_appstore_decrypt "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && python3 -m tool.tg_appstore_decrypt "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_parse() {
@@ -290,6 +298,8 @@ run_parse() {
 
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
+    local key_arg=()
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$TG_DEVICE_KEY")
 
     log "Parsing messages, peers, and conversations in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -301,7 +311,7 @@ run_parse() {
         account_arg=(--account "$resolved")
         log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
     fi
-    (cd "$SCRIPT_DIR/apps" && python3 -m tool.postbox_parser "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
+    (cd "$SCRIPT_DIR/apps" && python3 -m tool.postbox_parser "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
 }
 
 run_webui() {
@@ -557,7 +567,7 @@ EOF
     backup_dir=$(find_inner_backup_dir "$dest_dir")
     log "Using backup directory: $(_redact_path "$backup_dir")"
 
-    # Step 2: Decrypt (App Store .tempkeyEncrypted → SQLCipher)
+    # Step 2: Decrypt (.tempkeyEncrypted or .tempkeyEncrypted.v2 → SQLCipher)
     run_decrypt "$backup_dir"
 
     # Step 3: Parse (Postbox binary → messages/peers/conversations)
@@ -595,11 +605,13 @@ main() {
     #   ./tg-viewer --redact full
     #   ./tg-viewer full --redact
     local account_raw=""
+    local device_key=""
     while [[ $# -gt 0 ]]; do
         case $1 in
             --port) port="$2"; shift 2 ;;
             --host) host="$2"; shift 2 ;;
             --account) account_raw="$2"; shift 2 ;;
+            --device-key) device_key="$2"; shift 2 ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option: $1" ;;
@@ -612,6 +624,9 @@ main() {
     fi
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
+    fi
+    if [[ -n "${device_key:-}" ]]; then
+        export TG_DEVICE_KEY="$device_key"
     fi
 
     set -- "${positionals[@]+"${positionals[@]}"}"

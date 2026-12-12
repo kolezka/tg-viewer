@@ -326,7 +326,9 @@ ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
 if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" && ! -f "$BACKUP_DIR/.tempkeyEncrypted" ]]; then
-  warn "Saved .tempkeyEncrypted.v2. Keep the snapshot; v2 decryption is not supported by this viewer."
+  warn "Saved .tempkeyEncrypted.v2. Decrypting it needs the device key from this Mac's Keychain:"
+  warn "  security find-generic-password -s \"org.telegram.database.device-key.v1\" -a \"profile.stable\" -w > ~/Desktop/tg-device-key.txt"
+  warn "  Then run './tg-viewer full --device-key file:$HOME/Desktop/tg-device-key.txt' with the backup directory."
 else
   log "Next steps:"
   log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
