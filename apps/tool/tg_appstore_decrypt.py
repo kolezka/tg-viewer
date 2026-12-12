@@ -239,7 +239,7 @@ def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
         if not args.device_key:
             print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain.")
             print("  Export it in a Terminal session on the Mac that runs Telegram, then pass --device-key:")
-            print('  security find-generic-password -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/Desktop/tg-device-key.txt')
+            print('  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)')
             sys.exit(1)
         device_key = parse_hex_key(args.device_key, '--device-key')
         db_key, db_salt = decrypt_tempkey_v2(tempkey_path, args.password, device_key)

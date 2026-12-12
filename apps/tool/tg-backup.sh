@@ -325,10 +325,14 @@ ok "Backup complete!"
 ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
-if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" && ! -f "$BACKUP_DIR/.tempkeyEncrypted" ]]; then
+if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" ]]; then
   warn "Saved .tempkeyEncrypted.v2. Decrypting it needs the device key from this Mac's Keychain:"
-  warn "  security find-generic-password -s \"org.telegram.database.device-key.v1\" -a \"profile.stable\" -w > ~/Desktop/tg-device-key.txt"
-  warn "  Then run './tg-viewer full --device-key file:$HOME/Desktop/tg-device-key.txt' with the backup directory."
+  warn "  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s \"org.telegram.database.device-key.v1\" -a \"profile.stable\" -w > ~/.tg-viewer/device-key.txt)"
+  warn "  Delete the file when you are done."
+  warn "  Then run './tg-viewer decrypt --device-key file:$HOME/.tg-viewer/device-key.txt',"
+  warn "  './tg-viewer parse --device-key file:$HOME/.tg-viewer/device-key.txt' and './tg-viewer webui'"
+  warn "  with the backup directory as their argument. Do not run 'full' on a saved backup:"
+  warn "  it backs up the live Telegram data first and would store a new snapshot inside this one."
 else
   log "Next steps:"
   log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."

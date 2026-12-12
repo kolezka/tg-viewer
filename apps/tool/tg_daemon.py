@@ -172,12 +172,13 @@ def _run_backup_with_link_dest(
     return dest_root / sorted(new_dirs)[-1]
 
 
-def _run_decrypt_and_parse(repo_root: Path, backup_dir: Path) -> bool:
+def _run_decrypt_and_parse(repo_root: Path, backup_dir: Path, extra_args: list[str] | None = None) -> bool:
     """Pipe the new snapshot through decryptor + parser. Returns success."""
     apps_dir = repo_root / "apps"
+    extra_args = extra_args or []
     for module in ("tool.tg_appstore_decrypt", "tool.postbox_parser"):
         proc = subprocess.run(
-            [sys.executable, "-m", module, str(backup_dir)],
+            [sys.executable, "-m", module, str(backup_dir), *extra_args],
             cwd=str(apps_dir),
             check=False,
         )
@@ -192,6 +193,7 @@ def daemon_loop(
     dest_root: Path,
     interval_seconds: int = 300,
     max_cycles: int | None = None,
+    extra_args: list[str] | None = None,
 ) -> None:
     """Periodic backup → decrypt → parse → prune cycle.
 
@@ -223,7 +225,7 @@ def daemon_loop(
         _log(f"cycle #{cycle}: prev={prev.parent.name if prev else 'none'}")
         new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev)
         if new_backup is not None:
-            _run_decrypt_and_parse(repo_root, new_backup)
+            _run_decrypt_and_parse(repo_root, new_backup, extra_args)
 
             # Pruning — runs even if SIGTERM cleared _running mid-cycle, since
             # the exit check is at the top of the next iteration.
@@ -251,14 +253,31 @@ def main() -> None:  # pragma: no cover — entrypoint
     parser.add_argument("--repo", default=".", help="Path to tg-viewer repo root")
     parser.add_argument("--interval", type=int, default=300, help="Seconds between cycles")
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
+    parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots (hex or file:PATH)")
+    parser.add_argument("--password", help="Local passcode for the key envelope")
     args = parser.parse_args()
+
+    extra_args: list[str] = []
+    if args.device_key:
+        # The tools run with apps/ as their working directory, so a key file
+        # path has to be absolute before it is handed over.
+        extra_args += ["--device-key", _absolute_key_reference(args.device_key)]
+    if args.password is not None:
+        extra_args += ["--password", args.password]
 
     daemon_loop(
         repo_root=Path(args.repo).resolve(),
         dest_root=Path(args.dest).resolve(),
         interval_seconds=args.interval,
         max_cycles=1 if args.once else None,
+        extra_args=extra_args,
     )
+
+
+def _absolute_key_reference(value: str) -> str:
+    if value.startswith("file:"):
+        return f"file:{Path(value[5:]).expanduser().resolve()}"
+    return value
 
 
 if __name__ == "__main__":

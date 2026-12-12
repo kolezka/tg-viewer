@@ -2,6 +2,9 @@
 import hashlib
 import hmac
 import json
+import sys
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -125,3 +128,81 @@ def test_decrypt_cli_names_the_missing_device_key(tmp_path):
     assert result.returncode == 1
     assert 'needs the device key' in result.stdout + result.stderr
     assert 'device-key.txt' in result.stdout
+
+
+def _daemon_cycle(backup, *extra):
+    """Run the daemon's decrypt + parse step the way daemon_loop does."""
+    from pathlib import Path
+    from tool.tg_daemon import _run_decrypt_and_parse
+    return _run_decrypt_and_parse(Path(__file__).resolve().parents[3], backup, list(extra))
+
+
+def test_daemon_forwards_device_key_to_decrypt_and_parse(tmp_path):
+    backup = make_v2_backup(tmp_path)
+    key_file = tmp_path / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex() + '\n')
+
+    assert _daemon_cycle(backup, '--device-key', f'file:{key_file}')
+    assert (backup / 'parsed_data/summary.json').exists()
+
+
+def test_daemon_forwards_passcode_to_decrypt_and_parse(tmp_path):
+    backup = make_v2_backup(tmp_path)
+    (backup / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=PASSCODE))
+
+    assert _daemon_cycle(backup, '--device-key', DEVICE_KEY.hex(), '--password', PASSCODE.decode())
+
+
+def test_daemon_fails_on_v2_snapshot_without_device_key(tmp_path):
+    backup = make_v2_backup(tmp_path)
+
+    assert not _daemon_cycle(backup)
+
+
+def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypatch):
+    """The daemon runs the tools from apps/, so a key file path relative to the
+    caller has to be resolved before the change of directory. The backup step is
+    replaced, so the cycle works on the prepared snapshot only."""
+    snapshots = tmp_path / 'snapshots'
+    backup = make_v2_backup(snapshots / 'tg_1')
+    key_file = tmp_path / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex() + '\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        'sys.argv',
+        ['tg_daemon', '--dest', str(snapshots), '--repo', str(Path(__file__).resolve().parents[3]),
+         '--device-key', f'file:{key_file.name}', '--interval', '0', '--once'],
+    )
+    import tool.tg_daemon as tg_daemon
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+
+    with mock.patch.object(tg_daemon.subprocess, 'run', wraps=tg_daemon.subprocess.run) as spy:
+        tg_daemon.main()
+
+    resolved = f'file:{key_file.resolve()}'
+    assert [call.args[0] for call in spy.call_args_list] == [
+        [sys.executable, '-m', 'tool.tg_appstore_decrypt', str(backup), '--device-key', resolved],
+        [sys.executable, '-m', 'tool.postbox_parser', str(backup), '--device-key', resolved],
+    ]
+    assert (backup / 'parsed_data/summary.json').exists()
+
+
+def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypatch):
+    """daemon_loop has to hand the key arguments on to its own decrypt and parse step."""
+    snapshots = tmp_path / 'snapshots'
+    backup = make_v2_backup(snapshots / 'tg_1')
+    import tool.tg_daemon as tg_daemon
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    seen = []
+
+    def fake_step(repo_root, backup_dir, extra_args=None):
+        seen.append(extra_args)
+        return True
+
+    monkeypatch.setattr(tg_daemon, '_run_decrypt_and_parse', fake_step)
+    tg_daemon.daemon_loop(
+        Path(__file__).resolve().parents[3], snapshots, interval_seconds=0, max_cycles=1,
+        extra_args=['--device-key', 'ab'],
+    )
+
+    assert seen == [['--device-key', 'ab']]
