@@ -30,6 +30,22 @@ _redact_path() {
     fi
 }
 
+# Turn a --device-key value into an absolute path the Python tools can open from
+# their own working directory. A plain hex key is passed through unchanged.
+_resolve_device_key() {
+    local raw="$1"
+    if [[ "$raw" == file:* ]]; then
+        local key_path="${raw#file:}"
+        if [[ -f "$key_path" ]]; then
+            printf 'file:%s\n' "$(cd "$(dirname "$key_path")" && pwd)/$(basename "$key_path")"
+        else
+            die "Device key file not found: $key_path"
+        fi
+    else
+        printf '%s\n' "$raw"
+    fi
+}
+
 # Resolve an --account value (peerName, bare id, or account-{id}) to a folder id
 # by reading accounts-shared-data inside the given search dir. Echoes the bare id
 # on success; calls die() on ambiguity / no match / missing file.
@@ -272,7 +288,7 @@ run_decrypt() {
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
     local key_arg=()
-    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$TG_DEVICE_KEY")
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
 
     log "Decrypting databases in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -299,7 +315,7 @@ run_parse() {
     local redact_arg=()
     [[ "${TG_REDACT:-0}" == "1" ]] && redact_arg=(--redact)
     local key_arg=()
-    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$TG_DEVICE_KEY")
+    [[ -n "${TG_DEVICE_KEY:-}" ]] && key_arg=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
 
     log "Parsing messages, peers, and conversations in: $(_redact_path "$backup_dir")"
     local abs_backup_dir
@@ -625,9 +641,9 @@ main() {
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
     fi
-    if [[ -n "${device_key:-}" ]]; then
-        export TG_DEVICE_KEY="$device_key"
-    fi
+    # The device key stays in this variable. run_decrypt and run_parse pass it to
+    # the Python tools as an argument; it is not exported to other child processes.
+    TG_DEVICE_KEY="$device_key"
 
     set -- "${positionals[@]+"${positionals[@]}"}"
     local command="${1:-help}"

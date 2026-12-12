@@ -157,8 +157,10 @@ def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) ->
 
     Layout: magic(8) iterations(4, big-endian) version(1) deviceCheck(4) salt(16)
     iv(16) ciphertext HMAC(32). The HMAC covers everything before it. When the
-    iteration count is non-zero, the PBKDF2-HMAC-SHA256 output of the passcode
-    is appended to the KEK label before deriving the encryption key.
+    iteration count is non-zero, the key material is
+    HMAC-SHA256(deviceKey, KEK label || PBKDF2-HMAC-SHA256(passcode, salt, iterations)).
+    The app concatenates the label and the derived bytes and keys the HMAC with
+    the device key (decompiled AppEncryptionParameters helpers).
     """
     with open(encrypted_path, 'rb') as f:
         envelope = f.read()

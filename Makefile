@@ -85,6 +85,7 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	  if [ -z "$$key" ] && [ -f "$$f" ]; then key="$$f"; fi; done; \
 	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
 	mkdir -p "$(IMPORT_DEST)"; \
+	rm -f "$(IMPORT_DEST)/.tempkeyEncrypted" "$(IMPORT_DEST)/.tempkeyEncrypted.v2"; \
 	cp "$$key" "$(IMPORT_DEST)/$$(basename "$$key")"; \
 	cp "$(TG_CONTAINER)/accounts-shared-data" "$(IMPORT_DEST)/accounts-shared-data" 2>/dev/null || true; \
 	case "$$(basename "$$src")" in \

@@ -51,7 +51,8 @@ Layout of a 145-byte `TGKEY003` envelope, as built by the function at `0x4394` i
 
 Key schedule, from `envelopeKeyLocked:passcode:` and its helpers:
 
-- `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3")`. When a local passcode is set, the output of `PBKDF2-HMAC-SHA256(passcode, salt, iterations)` is appended to the label before the HMAC. A non-zero iteration count below 600000 is rejected.
+- No local passcode: `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3")`.
+- With a local passcode: `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3" || PBKDF2-HMAC-SHA256(passcode, salt, iterations))`. The decompiled app helper builds the message as the label with the derived bytes appended and keys the HMAC with the device key. A non-zero iteration count below 600000 is rejected.
 - `encKey = HMAC-SHA256(keyMaterial, "telegram.database.encryption.v2")`
 - `authKey = HMAC-SHA256(keyMaterial, "telegram.database.authentication.v2")`
 - The device key check holds the first 4 bytes of `HMAC-SHA256(deviceKey, "telegram.database.device-key-check.v3")`, so a candidate key can be tested without decrypting anything.
