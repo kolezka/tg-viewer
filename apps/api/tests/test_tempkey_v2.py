@@ -264,7 +264,8 @@ def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
     output = result.stdout + result.stderr
     assert result.returncode == 1
     assert 'needs the device key' in output
-    assert 'Run this in a Terminal session on the Mac that runs Telegram' in output
+    assert 'interaction is not allowed' in output
+    assert 'logged-in Terminal on the source Mac' in output
     assert 'device-key.txt' in output
 
 
