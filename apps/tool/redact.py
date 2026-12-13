@@ -18,6 +18,8 @@ Then route sensitive values at print time:
 from __future__ import annotations
 
 import re
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 REDACT: bool = False
@@ -44,6 +46,18 @@ def hexkey(value) -> str:
     if not REDACT:
         return str(value)
     return "***"
+
+
+@contextmanager
+def io_boundary(diagnostic: str):
+    """Give redacted CLIs a fixed diagnostic instead of a path-bearing traceback."""
+    try:
+        yield
+    except OSError:
+        if not REDACT:
+            raise
+        print(f"ERROR: {diagnostic}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 def location(value) -> str:

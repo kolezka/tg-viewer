@@ -93,9 +93,10 @@ def main():
     redact.set_enabled(args.redact)
     backup_dir = Path(args.backup_dir)
 
-    if not backup_dir.exists():
-        print(f"ERROR: {redact.private_path(backup_dir)} not found")
-        sys.exit(1)
+    with redact.io_boundary("Cannot inspect backup directory"):
+        if not backup_dir.exists():
+            print(f"ERROR: {redact.private_path(backup_dir)} not found")
+            sys.exit(1)
 
     # Get keys
     if args.db_key and args.db_salt:
@@ -113,13 +114,15 @@ def main():
 def parse_snapshot(
     backup_dir: Path, output_dir: Path, account_id: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
 ) -> dict[str, dict[str, Any]]:
-    output_dir.mkdir(parents=True, exist_ok=True)
+    with redact.io_boundary("Cannot create parsed output directory"):
+        output_dir.mkdir(parents=True, exist_ok=True)
 
     # Find accounts
     if account_id is not None:
         account_dirs = [backup_dir / f"account-{account_id}"]
     else:
-        account_dirs = sorted(backup_dir.glob("account-*"))
+        with redact.io_boundary("Cannot list backup account directories"):
+            account_dirs = sorted(backup_dir.glob("account-*"))
 
     if not account_dirs:
         print("No account directories found")
@@ -129,19 +132,21 @@ def parse_snapshot(
     # Pre-parse logs once per backup (logs are at backup root, not per-account).
     log_events: Optional[List[Dict[str, Any]]] = None
     logs_dir = backup_dir / "logs"
-    if logs_dir.is_dir():
-        print(f"\nParsing forensic logs from {redact.private_path(logs_dir)}...")
-        log_events = log_parser.parse_logs_dir(logs_dir)
-        counts = log_parser.summarize(log_events)
-        counts.pop('__ghosts__', None)
-        breakdown = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
-        print(f"  {len(log_events)} log events ({breakdown})")
+    with redact.io_boundary("Cannot read snapshot forensic logs"):
+        if logs_dir.is_dir():
+            print(f"\nParsing forensic logs from {redact.private_path(logs_dir)}...")
+            log_events = log_parser.parse_logs_dir(logs_dir)
+            counts = log_parser.summarize(log_events)
+            counts.pop('__ghosts__', None)
+            breakdown = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+            print(f"  {len(log_events)} log events ({breakdown})")
 
     results = {}
 
     for account_dir in account_dirs:
-        if not paired and not account_dir.is_dir():
-            continue
+        with redact.io_boundary("Cannot inspect backup account directory"):
+            if not paired and not account_dir.is_dir():
+                continue
 
         account_id = account_dir.name.replace('account-', '')
         db_path = account_dir / "postbox" / "db" / "db_sqlite"
@@ -169,8 +174,7 @@ def parse_snapshot(
                 )
             results[account_id] = result
         except Exception as e:
-            if not (paired and redact.REDACT):
-                print(f"  ERROR: {e}")
+            print("  ERROR: Cannot export parsed account" if redact.REDACT else f"  ERROR: {e}")
             results[account_id] = {'error': str(e)}
 
     # Save summary
@@ -181,7 +185,7 @@ def parse_snapshot(
         'total_messages': sum(r.get('total_messages', 0) for r in results.values())
     }
 
-    with open(output_dir / 'summary.json', 'w', encoding='utf-8') as f:
+    with redact.io_boundary("Cannot write parsed summary"), open(output_dir / 'summary.json', 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
 
     print(f"\n{'='*60}")

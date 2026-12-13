@@ -290,6 +290,118 @@ def test_paired_workflow_requires_one_account_to_complete_both_stages(tmp_path, 
         assert [message['text'] for message in messages] == ([] if database == 'empty' else ['synthetic parsed text'])
 
 
+@pytest.mark.parametrize(('module', 'stage_dir', 'summary_name', 'diagnostic'), [
+    ('tg_appstore_decrypt', 'decrypted_data', 'decrypt_summary.json', 'Cannot export decrypted account'),
+    ('postbox_parser', 'parsed_data', 'summary.json', 'Cannot export parsed account'),
+])
+def test_redacted_standalone_keeps_account_error_details_in_summary(tmp_path, module, stage_dir, summary_name, diagnostic):
+    backup = make_v2_backup(tmp_path / 'private snapshot marker')
+    output = backup / stage_dir
+    output.mkdir()
+    blocker = output / 'account-1'
+    blocker.write_text('not a directory')
+    key_file = tmp_path / 'key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    env = {**os.environ, 'TG_SECURITY_TOOL': keychain_tool(tmp_path, 'exit 99\n')}
+    args = ('--device-key', f'file:{key_file}')
+
+    unredacted = run_cli(module, backup, *args, env=env)
+    redacted = run_cli(module, backup, *args, '--redact', env=env)
+
+    assert unredacted.returncode == redacted.returncode == 0
+    assert str(blocker) in unredacted.stdout + unredacted.stderr
+    output_text = redacted.stdout + redacted.stderr
+    assert 'private snapshot marker' not in output_text, output_text
+    assert 'Traceback' not in output_text
+    assert diagnostic in output_text
+    summary = json.loads((output / summary_name).read_text())
+    assert str(blocker) in summary['accounts']['1']['error']
+    assert blocker.read_text() == 'not a directory'
+
+
+def test_redacted_decrypt_keeps_per_table_write_error_out_of_console(tmp_path):
+    backup = make_v2_backup(tmp_path / 'private snapshot marker')
+    blocked_table = backup / 'decrypted_data/account-1/sentinel.json'
+    blocked_table.mkdir(parents=True)
+    key_file = tmp_path / 'key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    env = {**os.environ, 'TG_SECURITY_TOOL': keychain_tool(tmp_path, 'exit 99\n')}
+    args = ('--device-key', f'file:{key_file}')
+
+    unredacted = run_cli('tg_appstore_decrypt', backup, *args, env=env)
+    redacted = run_cli('tg_appstore_decrypt', backup, *args, '--redact', env=env)
+
+    assert unredacted.returncode == redacted.returncode == 0
+    assert str(blocked_table) in unredacted.stdout + unredacted.stderr
+    output = redacted.stdout + redacted.stderr
+    assert 'private snapshot marker' not in output, output
+    assert 'Cannot export decrypted table' in output
+    assert (blocked_table.parent / 'ft41_content.json').is_file()
+    assert blocked_table.is_dir()
+
+
+def test_redacted_parse_keeps_history_read_error_out_of_console(tmp_path):
+    backup = make_v2_backup(tmp_path / 'private snapshot marker')
+    unreadable_history = tmp_path / 'tg_private previous/parsed_data/account-1/messages.json'
+    unreadable_history.mkdir(parents=True)
+    key_file = tmp_path / 'key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    env = {**os.environ, 'TG_SECURITY_TOOL': keychain_tool(tmp_path, 'exit 99\n')}
+    args = ('--device-key', f'file:{key_file}')
+
+    unredacted = run_cli('postbox_parser', backup, *args, env=env)
+    redacted = run_cli('postbox_parser', backup, *args, '--redact', env=env)
+
+    assert unredacted.returncode == redacted.returncode == 0
+    assert str(unreadable_history) in unredacted.stdout + unredacted.stderr
+    output = redacted.stdout + redacted.stderr
+    assert 'tg_private previous' not in output, output
+    assert 'Cannot read or write account history diff' in output
+    assert json.loads((backup / 'parsed_data/summary.json').read_text())['total_messages'] == 1
+    assert unreadable_history.is_dir()
+
+
+@pytest.mark.parametrize(('module', 'stage_dir', 'summary_name', 'kind'), [
+    ('tg_appstore_decrypt', 'decrypted_data', 'decrypt_summary.json', 'decrypted'),
+    ('postbox_parser', 'parsed_data', 'summary.json', 'parsed'),
+    ('paired', 'decrypted_data', 'decrypt_summary.json', 'decrypted'),
+    ('paired', 'parsed_data', 'summary.json', 'parsed'),
+])
+@pytest.mark.parametrize('boundary', ['directory', 'summary'])
+def test_redacted_cli_reports_stage_io_failure_without_traceback(tmp_path, module, stage_dir, summary_name, kind, boundary):
+    backup = make_v2_backup(tmp_path / 'private snapshot marker')
+    output = backup / stage_dir
+    if boundary == 'directory':
+        blocker = output
+        blocker.write_text('not a directory')
+        diagnostic = f'Cannot create {kind} output directory'
+    else:
+        blocker = output / summary_name
+        blocker.mkdir(parents=True)
+        diagnostic = f'Cannot write {kind} summary'
+    key_file = tmp_path / 'key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    env = {**os.environ, 'TG_SECURITY_TOOL': keychain_tool(tmp_path, 'exit 99\n')}
+    args = ['--device-key', f'file:{key_file}']
+    if module == 'paired':
+        module = 'tg_appstore_decrypt'
+        args += ['--parse-postbox']
+
+    redacted = run_cli(module, backup, *args, '--redact', env=env)
+    unredacted = run_cli(module, backup, *args, env=env)
+
+    assert redacted.returncode == unredacted.returncode == 1
+    output_text = redacted.stdout + redacted.stderr
+    assert 'private snapshot marker' not in output_text, output_text
+    assert 'Traceback' not in output_text
+    assert diagnostic in output_text
+    assert str(blocker) in unredacted.stdout + unredacted.stderr
+    if boundary == 'directory':
+        assert blocker.read_text() == 'not a directory'
+    else:
+        assert blocker.is_dir()
+
+
 def test_decrypt_cli_opens_v2_snapshot_with_device_key_file(tmp_path):
     backup = make_v2_backup(tmp_path)
     key_file = tmp_path / 'device-key.txt'

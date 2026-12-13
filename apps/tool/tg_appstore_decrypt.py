@@ -441,7 +441,7 @@ def extract_all_data(conn, schema: Dict, output_dir: Path, account_id: str):
             print(f"    {table_name}: {len(rows)} rows")
 
         except Exception as e:
-            print(f"    {table_name}: ERROR - {e}")
+            print("    Cannot export decrypted table" if redact.REDACT else f"    {table_name}: ERROR - {e}")
 
     return total_rows, summary
 
@@ -539,9 +539,10 @@ def main():
     redact.set_enabled(args.redact)
     backup_dir = Path(args.backup_dir)
 
-    if not backup_dir.exists():
-        print(f"ERROR: Directory not found: {redact.private_path(backup_dir)}")
-        sys.exit(1)
+    with redact.io_boundary("Cannot inspect backup directory"):
+        if not backup_dir.exists():
+            print(f"ERROR: Directory not found: {redact.private_path(backup_dir)}")
+            sys.exit(1)
 
     # Step 1: Decrypt the tempkey
     print("\n--- Step 1: Decrypt the key envelope ---")
@@ -573,9 +574,11 @@ def decrypt_snapshot(
     backup_dir: Path, output_dir: Path, account: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
 ) -> dict[str, dict[str, Any]]:
     print("\n--- Step 2: Find databases ---")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    with redact.io_boundary("Cannot create decrypted output directory"):
+        output_dir.mkdir(parents=True, exist_ok=True)
 
-    account_dirs = sorted(backup_dir.glob("account-*"))
+    with redact.io_boundary("Cannot list backup account directories"):
+        account_dirs = sorted(backup_dir.glob("account-*"))
     if account:
         wanted = account if account.startswith("account-") else f"account-{account}"
         account_dirs = [d for d in account_dirs if d.name == wanted]
@@ -629,8 +632,7 @@ def decrypt_snapshot(
             }
 
         except Exception as e:
-            if not (paired and redact.REDACT):
-                print(f"  FAILED: {e}")
+            print("  FAILED: Cannot export decrypted account" if redact.REDACT else f"  FAILED: {e}")
             results[account_id] = {
                 'status': 'failed',
                 'error': str(e)
@@ -638,7 +640,7 @@ def decrypt_snapshot(
 
     # Save summary
     summary_file = output_dir / "decrypt_summary.json"
-    with open(summary_file, 'w') as f:
+    with redact.io_boundary("Cannot write decrypted summary"), open(summary_file, 'w') as f:
         json.dump({
             'timestamp': datetime.now(tz=timezone.utc).isoformat(),
             'backup_dir': redact.private_path(backup_dir),
