@@ -333,7 +333,7 @@ def main() -> None:
             p_install.exit(2, (
                 "tool.launchd_install install: unrecognized option(s): {}. "
                 "The key and the passcode go in only as file:PATH and --password-file PATH."
-                "\n").format(", ".join(unknown)))
+                "\n").format(", ".join(a.split("=", 1)[0] for a in unknown)))
 
     args = parser.parse_args()
     if args.cmd == "install":

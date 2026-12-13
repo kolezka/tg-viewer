@@ -947,6 +947,23 @@ def test_launcher_reports_an_option_without_a_value(tmp_path, option, requiremen
     assert not (tmp_path / 'calls.txt').exists()
 
 
+@pytest.mark.parametrize('option', ['--device-key', '--password', '--password-file'])
+def test_launcher_does_not_print_the_value_of_an_unknown_option(tmp_path, option):
+    """`--password=value` is not an option the launcher knows. It names the
+    option alone; the value after `=` is a secret that belongs in neither
+    the terminal nor a shell log."""
+    secret = 'synthetic-equals-secret-41c9'
+    _launcher_spy(tmp_path, 'tool.tg_appstore_decrypt')
+
+    result = _run_launcher(tmp_path, 'decrypt', 'backup', f'{option}={secret}')
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert secret not in output, output
+    assert f'Unknown option: {option}' in output, output
+    assert not (tmp_path / 'calls.txt').exists()
+
+
 def test_daemon_cli_expands_the_home_directory_in_a_password_file(tmp_path, monkeypatch):
     """The passcode file path is handed to two other programs, so it is resolved once, here."""
     import tool.tg_daemon as tg_daemon

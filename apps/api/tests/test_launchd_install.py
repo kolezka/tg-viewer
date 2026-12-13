@@ -392,3 +392,29 @@ def test_install_refuses_an_inline_secret(tmp_path, option, value, capsys):
     assert "PATH" in output
     run.assert_not_called()
     assert not (repo / "apps" / "launchd-bundles").exists()
+
+
+@pytest.mark.parametrize('option', ['--password', '--device-key'])
+def test_install_refuses_an_option_joined_to_its_value_without_printing_the_value(tmp_path, option, capsys):
+    """`--password=value` has a name argparse does not know. The refusal names the
+    option and nothing else: the value would otherwise reach the terminal and the logs."""
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkey_home = patch.object(launchd_install.Path, "home", return_value=fake_home)
+    monkey_run = patch.object(launchd_install.subprocess, "run")
+    value = 'synthetic-inline-secret-5b7e'
+    argv = ["tool.launchd_install", "install", f"{option}={value}", "--repo", str(repo)]
+    with monkey_home, monkey_run as run, patch.object(launchd_install.sys, "argv", argv):
+        with pytest.raises(SystemExit) as exit_info:
+            launchd_install.main()
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert exit_info.value.code == 2
+    assert value not in output
+    assert "unrecognized option(s):" in output or "must be file:" in output
+    run.assert_not_called()
+    assert not (repo / "apps" / "launchd-bundles").exists()

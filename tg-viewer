@@ -706,7 +706,7 @@ main() {
                 shift 2 ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
-            -*) die "Unknown option: $1" ;;
+            -*) die "Unknown option: ${1%%=*}" ;;
             *) positionals+=("$1"); shift ;;
         esac
     done
