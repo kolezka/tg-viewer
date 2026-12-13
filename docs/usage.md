@@ -98,7 +98,7 @@ tg_imported_docs/
 ./tg-viewer webui ./tg_imported_docs/parsed_data
 ```
 
-With a `.tempkeyEncrypted.v2` envelope, `make import` also needs the device key: `make import /path/to/account-<id> DEVICE_KEY=file:PATH` (see the v2 section below).
+With a v2 envelope, `make import` requests access to the source Mac's Keychain. If using a protected export instead, pass `DEVICE_KEY=file:PATH`.
 
 If you have the raw `dbKey` + `dbSalt` instead of `.tempkeyEncrypted`, pass them explicitly:
 
@@ -171,7 +171,7 @@ TG_REDACT=1 ./tg-viewer full              # equivalent via env var
 (cd apps && python3 -m tool.tg_appstore_decrypt ../data --redact)
 ```
 
-Names are masked structurally (`"Alice Smith"` → `"A**** S****"`) so the log stays readable while leaking nothing useful. Redaction applies to terminal output only — JSON outputs and the web UI are unchanged.
+Redaction limits console and daemon diagnostics. It does **not** anonymize the exported messages, per-account JSON or the web UI. The decrypt summary also masks its source directory when redaction is on. Keep the entire snapshot private.
 
 ### Multiple accounts at once
 

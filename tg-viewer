@@ -35,7 +35,7 @@ warn()   { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 die()    { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 title()  { echo -e "\n${BLUE}=== $* ===${NC}"; }
 
-# Redact tg_<timestamp> segments in paths when TG_REDACT=1
+# Hide the entire caller-selected path when redacting.
 _redact_path() {
     if [[ "${TG_REDACT:-0}" == "1" ]]; then
         echo "<path>"
@@ -108,6 +108,7 @@ _resolve_account_id() {
     for d in "$search_dir" "$search_dir/.." "$(dirname "$search_dir")" "$(dirname "$(dirname "$search_dir")")"; do
         [[ -f "$d/accounts-shared-data" ]] && { shared="$d/accounts-shared-data"; break; }
     done
+    if [[ -z "$shared" && "${TG_REDACT:-0}" == 1 ]]; then die "Cannot resolve --account: accounts-shared-data not found"; fi
     [[ -n "$shared" ]] || die "Cannot resolve --account '$raw': accounts-shared-data not found near $search_dir"
 
     local output rc
@@ -131,6 +132,7 @@ PYEOF
 )
     rc=$?
     if [[ $rc -ne 0 ]]; then
+        [[ "${TG_REDACT:-0}" != 1 ]] || die "Cannot resolve --account"
         die "Cannot resolve --account '$raw': $output"
     fi
     echo "$output"
@@ -298,7 +300,7 @@ run_backup() {
     title "Step 1: Backing up Telegram data"
     
     if [[ ! -f "$BACKUP_SCRIPT" ]]; then
-        die "Backup script not found: $BACKUP_SCRIPT"
+        die "Backup script not found: $(_redact_path "$BACKUP_SCRIPT")"
     fi
     
     log "Running Telegram backup to: $(_redact_path "$dest_dir")"
@@ -333,7 +335,7 @@ run_decrypt() {
     title "Step 2: Decrypting databases"
 
     if [[ ! -d "$backup_dir" ]]; then
-        die "Backup directory not found: $backup_dir"
+        die "Backup directory not found: $(_redact_path "$backup_dir")"
     fi
 
     local redact_arg=()
@@ -350,7 +352,7 @@ run_decrypt() {
         local resolved
         resolved=$(_resolve_account_id "$TG_ACCOUNT_RAW" "$abs_backup_dir")
         account_arg=(--account "$resolved")
-        log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
+        log "Account filter enabled"
     fi
     (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_appstore_decrypt "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}" "$@")
 }
@@ -361,7 +363,7 @@ run_parse() {
     title "Step 3: Parsing Postbox data"
 
     if [[ ! -d "$backup_dir" ]]; then
-        die "Backup directory not found: $backup_dir"
+        die "Backup directory not found: $(_redact_path "$backup_dir")"
     fi
 
     local redact_arg=()
@@ -378,7 +380,7 @@ run_parse() {
         local resolved
         resolved=$(_resolve_account_id "$TG_ACCOUNT_RAW" "$abs_backup_dir")
         account_arg=(--account "$resolved")
-        log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
+        log "Account filter enabled"
     fi
     (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.postbox_parser "$abs_backup_dir" "${redact_arg[@]+"${redact_arg[@]}"}" "${key_arg[@]+"${key_arg[@]}"}" "${account_arg[@]+"${account_arg[@]}"}")
 }
@@ -391,11 +393,11 @@ run_webui() {
     title "Step 4: Starting Web UI"
     
     if [[ ! -d "$WEBUI_SCRIPT_DIR" ]]; then
-        die "Web UI package not found: $WEBUI_SCRIPT_DIR"
+        die "Web UI package not found: $(_redact_path "$WEBUI_SCRIPT_DIR")"
     fi
 
     if [[ ! -d "$data_dir" ]]; then
-        die "Data directory not found: $data_dir"
+        die "Data directory not found: $(_redact_path "$data_dir")"
     fi
 
     # Build the React frontend if it hasn't been built yet
@@ -420,7 +422,7 @@ run_webui() {
         local resolved
         resolved=$(_resolve_account_id "$TG_ACCOUNT_RAW" "$abs_data_dir")
         account_arg=(--account "$resolved")
-        log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
+        log "Account filter enabled"
     fi
     (cd "$SCRIPT_DIR/apps" && TG_VIEWER_WEB_DIST="$SCRIPT_DIR/apps/web/dist" "$PYTHON" -m api "$abs_data_dir" --host "$host" --port "$port" "${account_arg[@]+"${account_arg[@]}"}")
 }
@@ -430,7 +432,7 @@ run_dev() {
 
     title "Dev stack: FastAPI (5000) + Bun (5173)"
 
-    [[ -d "$data_dir" ]] || die "Data directory not found: $data_dir"
+    [[ -d "$data_dir" ]] || die "Data directory not found: $(_redact_path "$data_dir")"
     [[ -d "$SCRIPT_DIR/apps/web" ]] || die "apps/web/ workspace not found at $SCRIPT_DIR/apps/web"
 
     if ! command -v bun >/dev/null 2>&1; then
@@ -454,7 +456,7 @@ run_dev() {
         local resolved
         resolved=$(_resolve_account_id "$TG_ACCOUNT_RAW" "$abs_data_dir")
         account_arg=(--account "$resolved")
-        log "Account filter: $TG_ACCOUNT_RAW → account-$(_redact_path "$resolved")"
+        log "Account filter enabled"
     fi
 
     # Start FastAPI in background
@@ -573,8 +575,8 @@ run_ghosts() {
         old_parsed="${found[1]}"
     fi
 
-    [[ -d "$old_parsed" ]] || die "Old parsed_data not found: $old_parsed"
-    [[ -d "$new_parsed" ]] || die "New parsed_data not found: $new_parsed"
+    [[ -d "$old_parsed" ]] || die "Old parsed_data not found: $(_redact_path "$old_parsed")"
+    [[ -d "$new_parsed" ]] || die "New parsed_data not found: $(_redact_path "$new_parsed")"
 
     log "Old: $(_redact_path "$old_parsed")"
     log "New: $(_redact_path "$new_parsed")"
@@ -630,7 +632,7 @@ EOF
     log "Running Telegram backup to: $(_redact_path "$dest_dir")"
 
     if [[ ! -f "$BACKUP_SCRIPT" ]]; then
-        die "Backup script not found: $BACKUP_SCRIPT"
+        die "Backup script not found: $(_redact_path "$BACKUP_SCRIPT")"
     fi
     
     # Run backup script (--batch skips interactive prompts)

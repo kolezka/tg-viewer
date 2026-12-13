@@ -297,7 +297,7 @@ def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
     """Decrypt the key envelope for the decrypt and parse CLIs."""
     try:
         tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
-        print(f"Using tempkey: {redact.under(tempkey_path, backup_dir)}")
+        print(f"Using tempkey: {redact.private_path(tempkey_path)}")
         if is_v2 and not args.device_key:
             try:
                 key_hex = read_device_key_from_keychain()
@@ -540,7 +540,7 @@ def main():
     backup_dir = Path(args.backup_dir)
 
     if not backup_dir.exists():
-        print(f"ERROR: Directory not found: {redact.path(backup_dir)}")
+        print(f"ERROR: Directory not found: {redact.private_path(backup_dir)}")
         sys.exit(1)
 
     # Step 1: Decrypt the tempkey
@@ -570,7 +570,7 @@ def decrypt_snapshot(
         wanted = account if account.startswith("account-") else f"account-{account}"
         account_dirs = [d for d in account_dirs if d.name == wanted]
         if not account_dirs:
-            print(f"ERROR: --account {account!r} matched no directory in {redact.path(backup_dir)}")
+            print(f"ERROR: --account {redact.account(account)!r} matched no directory in {redact.private_path(backup_dir)}")
             sys.exit(1)
     if not account_dirs:
         print("No account-* directories found")
@@ -588,7 +588,7 @@ def decrypt_snapshot(
             continue
 
         print(f"\n--- Account: {redact.account(account_id)} ---")
-        print(f"  Database: {redact.under(db_path, backup_dir)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
+        print(f"  Database: {redact.private_path(db_path)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
 
         try:
             with database_copy(db_path) as working_db, closing(
@@ -623,15 +623,15 @@ def decrypt_snapshot(
     with open(summary_file, 'w') as f:
         json.dump({
             'timestamp': datetime.now(tz=timezone.utc).isoformat(),
-            'backup_dir': redact.under(backup_dir, backup_dir.parent),
+            'backup_dir': redact.private_path(backup_dir),
             'total_rows': total_messages,
             'accounts': results
         }, f, indent=2)
 
     print(f"\n{'='*60}")
     print(f"DONE: {total_messages} total rows extracted")
-    print(f"Output: {redact.under(output_dir, backup_dir)}")
-    print(f"Summary: {redact.under(summary_file, backup_dir)}")
+    print(f"Output: {redact.private_path(output_dir)}")
+    print(f"Summary: {redact.private_path(summary_file)}")
 
 
 if __name__ == "__main__":

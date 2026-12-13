@@ -17,7 +17,6 @@ Then route sensitive values at print time:
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
@@ -68,19 +67,9 @@ _PATH_IN_TEXT = re.compile(
 )
 
 
-def under(value, root) -> str:
-    """Mask the directories of a path above `root`, keeping what lies below it.
-
-    The directories above a snapshot can hold a user name or a chosen folder
-    with spaces, which the free-form rule cannot mask. Under redaction the
-    result is `<path>` followed by everything below `root`, so the account,
-    the envelope name and the file names stay readable.
-    """
-    value = str(value)
-    if not REDACT:
-        return value
-    relative = os.path.relpath(os.path.abspath(value), os.path.abspath(root))
-    return "<path>" if relative == "." else "<path>/" + relative
+def private_path(value) -> str:
+    """A caller-selected path has no public components, even inside a snapshot."""
+    return "<path>" if REDACT else str(value)
 
 
 def path(value) -> str:
@@ -161,7 +150,7 @@ if __name__ == "__main__":
     assert path("/no/timestamp/here") == "/no/timestamp/here"
 
     # Back off — flag is resettable
-    assert under("/home/Alice Smith/tg_2026-04-15_12-58-12/parsed_data", "/home/Alice Smith/tg_2026-04-15_12-58-12") == "<path>parsed_data"
+    assert private_path("/some/private directory/parsed_data") == "<path>"
     set_enabled(False)
     assert account(12345678) == "12345678"
     assert name("Alice Smith") == "Alice Smith"

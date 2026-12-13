@@ -94,7 +94,7 @@ def main():
     backup_dir = Path(args.backup_dir)
 
     if not backup_dir.exists():
-        print(f"ERROR: {redact.path(backup_dir)} not found")
+        print(f"ERROR: {redact.private_path(backup_dir)} not found")
         sys.exit(1)
 
     # Get keys
@@ -129,7 +129,7 @@ def parse_snapshot(
     log_events: Optional[List[Dict[str, Any]]] = None
     logs_dir = backup_dir / "logs"
     if logs_dir.is_dir():
-        print(f"\nParsing forensic logs from {redact.under(logs_dir, backup_dir)}...")
+        print(f"\nParsing forensic logs from {redact.private_path(logs_dir)}...")
         log_events = log_parser.parse_logs_dir(logs_dir)
         counts = log_parser.summarize(log_events)
         counts.pop('__ghosts__', None)
@@ -180,7 +180,7 @@ def parse_snapshot(
     print(f"\n{'='*60}")
     print(f"EXPORT COMPLETE")
     print(f"  Total messages: {summary['total_messages']:,}")
-    print(f"  Output: {redact.under(output_dir, backup_dir)}")
+    print(f"  Output: {redact.private_path(output_dir)}")
     print(f"{'='*60}")
 
 
