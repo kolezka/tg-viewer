@@ -34,9 +34,15 @@ IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 TG      := ./tg-viewer
 # Key and redaction options, shared by every target that decrypts a snapshot.
 # Targets that expand them run with @: make prints each recipe line before
-# running it, and that line would show the key.
+# running it, and that line would show the key. `make -n` prints every line
+# it would run, @ or not, so in a dry run the key options are left out and
+# the dry run says so, because the printed command would not work as shown.
+ifeq (n,$(findstring n,$(MAKEFLAGS)))
+TG_KEY_OPTS := $(if $(REDACT),--redact) $(info make -n: DEVICE_KEY and PASSWORD_FILE are not shown in a dry run)
+else
 TG_KEY_OPTS := $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)') \
                $(if $(PASSWORD_FILE),--password-file '$(PASSWORD_FILE)') $(if $(REDACT),--redact)
+endif
 TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
            $(TG_KEY_OPTS)
 
