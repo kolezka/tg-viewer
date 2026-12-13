@@ -52,7 +52,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run codegen
       - run: git diff --exit-code HEAD -- src/api/types.ts bun.lock
-      - run: npm run typecheck
+      - run: node --run typecheck
       - run: bun run build && test -s dist/index.html
 
   secrets:
