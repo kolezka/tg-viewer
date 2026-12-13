@@ -258,16 +258,20 @@ DEVICE_KEYCHAIN_SERVICE = 'org.telegram.database.device-key.v1'
 DEVICE_KEYCHAIN_ACCOUNT = 'profile.stable'
 
 
+SECURITY_TOOL = os.environ.get('TG_SECURITY_TOOL', '/usr/bin/security')
+
+
 def read_device_key_from_keychain() -> str:
     """Read the device key from this Mac's Keychain, where Telegram stores it.
 
     Returns the key as hex text, or '' when the item is missing or cannot be
-    read without a person approving the access prompt.
+    read without a person approving the access prompt. The system tool is
+    called by its absolute path, so nothing earlier on PATH can stand in for it.
     """
     import subprocess
     try:
         proc = subprocess.run(
-            ['security', 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', DEVICE_KEYCHAIN_ACCOUNT, '-w'],
+            [SECURITY_TOOL, 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', DEVICE_KEYCHAIN_ACCOUNT, '-w'],
             capture_output=True, text=True, timeout=20,
         )
     except (OSError, subprocess.SubprocessError):

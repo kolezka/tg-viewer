@@ -108,6 +108,14 @@ def test_v2_header_checks_passcode_bit_before_deriving_key(tmp_path, passcode, i
         derive.assert_not_called()
 
 
+def keychain_tool(tmp_path, body):
+    """Write the stand-in that answers the next Keychain read; return its path."""
+    tool = tmp_path / 'fake-security'
+    tool.write_text('#!/bin/sh\n' + body)
+    tool.chmod(0o700)
+    return str(tool)
+
+
 def run_cli(module, backup, *extra, env=None):
     return subprocess.run(
         [sys.executable, '-m', f'tool.{module}', str(backup), *extra],
@@ -151,15 +159,14 @@ def test_key_cli_reads_the_device_key_from_the_keychain_when_given_none(tmp_path
     """With a v2 envelope and no --device-key, the tools read the key from the
     Keychain of the Mac that runs Telegram, so the usual case needs no key file."""
     backup = make_v2_backup(tmp_path)
-    security = tmp_path / 'fakebin'
-    security.mkdir()
-    script = security / 'security'
-    script.write_text('#!/bin/sh\n[ "$1" = find-generic-password ] || exit 2\n[ "$3" = org.telegram.database.device-key.v1 ] || exit 2\n'
-                      '[ "$5" = profile.stable ] || exit 2\n'
-                      f'[ "$6" = -w ] || exit 2\nprintf "%s\\n" {DEVICE_KEY.hex()}\n')
-    script.chmod(0o700)
-    env = {**os.environ, 'PATH': f'{security}{os.pathsep}{os.environ["PATH"]}'}
-    result = run_cli(module, backup, env=env)
+    # The stand-in checks every argument the reader has to send, so a wrong one fails the read.
+    tool = keychain_tool(tmp_path, (
+        '[ "$1" = find-generic-password ] || exit 2\n'
+        '[ "$2" = -s ] && [ "$3" = org.telegram.database.device-key.v1 ] || exit 2\n'
+        '[ "$4" = -a ] && [ "$5" = profile.stable ] || exit 2\n'
+        '[ "$6" = -w ] || exit 2\n'
+        f'printf "%s\\n" {DEVICE_KEY.hex()}\n'))
+    result = run_cli(module, backup, env={**os.environ, 'TG_SECURITY_TOOL': tool})
 
     assert result.returncode == 0, result.stdout + result.stderr
     if module == 'tg_appstore_decrypt':
@@ -170,13 +177,9 @@ def test_key_cli_reads_the_device_key_from_the_keychain_when_given_none(tmp_path
 
 def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
     backup = make_v2_backup(tmp_path)
-    fake_security = tmp_path / 'fakebin'
-    fake_security.mkdir()
-    (fake_security / 'security').write_text('#!/bin/sh\nexit 36\n')
-    (fake_security / 'security').chmod(0o700)
+    tool = keychain_tool(tmp_path, 'exit 36\n')
 
-    result = run_cli(
-        'tg_appstore_decrypt', backup, env={**os.environ, 'PATH': f'{fake_security}{os.pathsep}{os.environ["PATH"]}'})
+    result = run_cli('tg_appstore_decrypt', backup, env={**os.environ, 'TG_SECURITY_TOOL': tool})
 
     output = result.stdout + result.stderr
     assert result.returncode == 1
@@ -184,10 +187,29 @@ def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
     assert 'device-key.txt' in output
 
 
+def test_keychain_reader_calls_the_system_tool_by_absolute_path(monkeypatch):
+    """A program called `security` earlier on PATH must not receive the Keychain request."""
+    import subprocess as subprocess_module
+    import tool.tg_appstore_decrypt as decrypt
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        return subprocess_module.CompletedProcess(argv, 0, '', '')
+    monkeypatch.setattr(subprocess_module, 'run', run)
+    monkeypatch.setenv('PATH', '/nonexistent-bin')
+
+    assert decrypt.read_device_key_from_keychain() == ''
+    assert calls == [['/usr/bin/security', 'find-generic-password',
+                      '-s', 'org.telegram.database.device-key.v1', '-a', 'profile.stable', '-w']]
+
+
 def test_decrypt_cli_names_the_missing_device_key(tmp_path):
     backup = make_v2_backup(tmp_path)
+    tool = keychain_tool(tmp_path, 'exit 44\n')
 
-    result = run_cli('tg_appstore_decrypt', backup, '--output', str(tmp_path / 'out'))
+    result = run_cli('tg_appstore_decrypt', backup, '--output', str(tmp_path / 'out'),
+                     env={**os.environ, 'TG_SECURITY_TOOL': tool})
 
     assert result.returncode == 1
     assert 'needs the device key' in result.stdout + result.stderr
@@ -553,10 +575,37 @@ def test_daemon_forwards_passcode_to_decrypt_and_parse(tmp_path):
     assert _daemon_cycle(backup, '--device-key', DEVICE_KEY.hex(), '--password', PASSCODE.decode())
 
 
-def test_daemon_fails_on_v2_snapshot_without_device_key(tmp_path):
+def _daemon_cycle_output(monkeypatch, tmp_path, keychain_body):
+    """Run one daemon decrypt + parse step with a Keychain stand-in and captured tool output."""
+    from unittest import mock
+    import tool.tg_daemon as tg_daemon
+    real_run = tg_daemon.subprocess.run
+    results = []
+
+    def run(argv, **kwargs):
+        kwargs['capture_output'] = True
+        kwargs['text'] = True
+        results.append(real_run(argv, **kwargs))
+        return results[-1]
+    monkeypatch.setenv('TG_SECURITY_TOOL', keychain_tool(tmp_path, keychain_body))
+    monkeypatch.setattr(tg_daemon.subprocess, 'run', run)
+    return results
+
+
+@pytest.mark.parametrize(('keychain_body', 'reason'), [
+    ('exit 44\n', 'needs the device key'),
+    (f'printf "%s\\n" {bytes(32).hex()}\n', 'does not belong to this device key'),
+])
+def test_daemon_fails_on_v2_snapshot_without_a_matching_key(tmp_path, monkeypatch, keychain_body, reason):
+    """A missing or wrong Keychain key fails the cycle for that reason; parse does not run on a failed decrypt."""
     backup = make_v2_backup(tmp_path)
+    results = _daemon_cycle_output(monkeypatch, tmp_path, keychain_body)
 
     assert not _daemon_cycle(backup)
+
+    assert [result.args[2] for result in results] == ['tool.tg_appstore_decrypt']
+    assert results[0].returncode == 1
+    assert reason in results[0].stdout + results[0].stderr
 
 
 def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypatch):
@@ -826,12 +875,3 @@ def test_daemon_cli_refuses_an_inline_secret(tmp_path, monkeypatch, option, caps
     assert value not in output
     assert 'process list' in output
     assert started == []
-
-
-def _no_keychain_env(tmp_path):
-    """A PATH whose `security` answers like a Keychain without the item, so no test reads the real one."""
-    fake = tmp_path / 'nokeychain-bin'
-    fake.mkdir()
-    (fake / 'security').write_text('#!/bin/sh\nexit 44\n')
-    (fake / 'security').chmod(0o700)
-    return {**os.environ, 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}'}
