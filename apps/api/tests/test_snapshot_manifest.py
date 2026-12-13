@@ -51,10 +51,14 @@ def test_v2_only_backup_reports_key_requirement(tmp_path, capfd):
     backup_with_files(tmp_path, {'.tempkeyEncrypted.v2': b'synthetic v2 envelope'})
     output = capfd.readouterr().out
     assert 'needs the device key' in output
-    assert '--device-key' in output
+    assert 'read it automatically' in output
+    assert "./tg-viewer decrypt '" in output
+    assert "./tg-viewer parse '" in output
+    assert "./tg-viewer webui '" in output
+    assert 'device-key.txt' not in output
+    assert 'security find-generic-password' not in output
     # A saved snapshot must not be sent through 'full', which backs up the
     # live container first and would nest a new snapshot inside this one.
-    assert './tg-viewer decrypt --device-key' in output
     assert './tg-viewer full' not in output
 
 
@@ -65,7 +69,12 @@ def test_both_envelopes_backup_reports_key_requirement(tmp_path, capfd):
     })
     output = capfd.readouterr().out
     assert 'needs the device key' in output
-    assert '--device-key' in output
+    assert 'read it automatically' in output
+    assert "./tg-viewer decrypt '" in output
+    assert "./tg-viewer parse '" in output
+    assert "./tg-viewer webui '" in output
+    assert 'device-key.txt' not in output
+    assert 'security find-generic-password' not in output
 
 
 def test_legacy_only_backup_does_not_mention_the_device_key(tmp_path, capfd):

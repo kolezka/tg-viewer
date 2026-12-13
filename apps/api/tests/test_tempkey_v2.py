@@ -264,6 +264,7 @@ def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
     output = result.stdout + result.stderr
     assert result.returncode == 1
     assert 'needs the device key' in output
+    assert 'Run this in a Terminal session on the Mac that runs Telegram' in output
     assert 'device-key.txt' in output
 
 
@@ -406,7 +407,7 @@ def test_key_cli_accepts_password_file(module, password_backup):
 
 
 def test_launcher_redacts_missing_device_key_path(tmp_path):
-    backup = make_v2_backup(tmp_path)
+    backup = make_v2_backup(tmp_path / 'private snapshots')
     key_file = tmp_path / 'private-device-file.txt'
     key_file.write_text(DEVICE_KEY.hex())
     command = [str(REPO_ROOT / 'tg-viewer'), 'decrypt', str(backup), '--redact', '--device-key', f'file:{key_file}']
@@ -419,6 +420,7 @@ def test_launcher_redacts_missing_device_key_path(tmp_path):
     result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, env=env)
     output = result.stdout + result.stderr
     assert key_file.name not in output, output
+    assert 'private snapshots' not in output, output
     assert 'Device key file not found' in output, output
     assert result.returncode == 1
 
@@ -819,7 +821,7 @@ def test_daemon_redacts_the_backup_step_and_its_own_messages(tmp_path, monkeypat
     lines mask snapshot names: the daemon log is a file that outlives the terminal."""
     import tool.tg_daemon as tg_daemon
     dest = tmp_path / 'tg_continuous'
-    secret_dir = tmp_path / 'private-secrets'
+    secret_dir = tmp_path / 'private secrets'
     secret_dir.mkdir()
     monkeypatch.setattr(tg_daemon, '_run_decrypt_and_parse', lambda *args, **kwargs: True)
     calls = []
@@ -828,7 +830,11 @@ def test_daemon_redacts_the_backup_step_and_its_own_messages(tmp_path, monkeypat
         calls.append((list(argv), kwargs.get('env')))
         if argv[0].endswith('tg-backup.sh'):
             if backup_fails:
-                return subprocess.CompletedProcess(argv, 1, '', f'rsync: link_stat {secret_dir}/tg_x failed: No such file\n')
+                return subprocess.CompletedProcess(
+                    argv, 1, '',
+                    f'rsync: link_stat {secret_dir}/tg_x failed: No such file or directory (2)\n'
+                    f'rsync warning: private name {secret_dir}/secret file.txt not retried\n',
+                )
             (dest / 'tg_2026-01-02_03-04-05').mkdir(parents=True)
             return subprocess.CompletedProcess(argv, 0, '', '')
         raise AssertionError(f'unexpected command {argv}')
@@ -842,15 +848,15 @@ def test_daemon_redacts_the_backup_step_and_its_own_messages(tmp_path, monkeypat
     assert [env['TG_REDACT'] for _, env in calls] == ['1']
     if backup_fails:
         assert 'rsync: link_stat' not in daemon_log, daemon_log
-    if backup_fails:
-        assert 'rsync: link_stat' not in daemon_log, daemon_log
+        assert 'private name' not in daemon_log, daemon_log
     assert str(REPO_ROOT) not in daemon_log, daemon_log
     assert str(dest) not in daemon_log, daemon_log
     assert str(secret_dir) not in daemon_log, daemon_log
     if backup_fails:
         assert 'backup failed' in daemon_log, daemon_log
-        # The stderr holds a path with a space in it, so under --redact it is not repeated.
-        assert 'rsync: link_stat' not in daemon_log, daemon_log
+        # Safe failure reasons survive while rsync filenames and mixed tails do not.
+        assert 'rsync reason: No such file or directory' in daemon_log, daemon_log
+        assert 'tg_x' not in daemon_log, daemon_log
         assert calls[0][0][-2:] != ['--redact']
     else:
         assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
@@ -1374,9 +1380,9 @@ def test_daemon_masks_paths_in_the_output_of_its_decrypt_step(tmp_path, monkeypa
     assert str(snapshots) not in daemon_log, daemon_log
     assert 'private snapshots dir' not in daemon_log, daemon_log
     assert '--device-key' not in daemon_log, daemon_log
-    assert 'Database opened' in daemon_log, daemon_log
-    # The parse step ran to its end and its lines are in the log.
-    assert 'Output: <path>/parsed_data' in daemon_log, daemon_log
-    assert 'Summary: <path>/decrypted_data/decrypt_summary.json' in daemon_log, daemon_log
-    assert 'Using tempkey: <path>/.tempkeyEncrypted.v2' in daemon_log, daemon_log
+    # Arbitrary child output is withheld under redaction; successful exit and
+    # the parser's output file prove both stages completed.
+    assert 'tool.tg_appstore_decrypt failed' not in daemon_log
+    assert 'tool.postbox_parser failed' not in daemon_log
+    assert (backup / 'parsed_data/summary.json').is_file()
     assert 'tg_2026-01-02_03-04-05' in (backup / 'parsed_data/summary.json').read_text()

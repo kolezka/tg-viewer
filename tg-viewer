@@ -38,7 +38,7 @@ title()  { echo -e "\n${BLUE}=== $* ===${NC}"; }
 # Redact tg_<timestamp> segments in paths when TG_REDACT=1
 _redact_path() {
     if [[ "${TG_REDACT:-0}" == "1" ]]; then
-        echo "$1" | sed -E 's|tg_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}|<backup>|g'
+        echo "<path>"
     else
         echo "$1"
     fi

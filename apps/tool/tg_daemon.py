@@ -37,6 +37,70 @@ from . import redact as redact_lib
 _running = True
 
 
+_SAFE_ERROR_REASONS = {
+    "Permission denied",
+    "No such file or directory",
+    "Is a directory",
+    "Operation not permitted",
+}
+
+
+def _safe_backup_reason(stderr: str) -> str | None:
+    """Extract a known rsync reason while discarding every filename and tail."""
+    for line in stderr.splitlines():
+        for reason in _SAFE_ERROR_REASONS:
+            marker = f"failed: {reason}"
+            if not line.endswith(marker) and marker not in line:
+                continue
+            remainder = line.split(marker, 1)[1]
+            if not remainder:
+                return f"rsync reason: {reason}"
+            if remainder.startswith(" (") and remainder.endswith(")"):
+                code = remainder[2:-1]
+                if code.isdigit():
+                    return f"rsync reason: {reason} ({code})"
+    return None
+
+
+def _safe_diagnostic(line: str) -> str | None:
+    """Return an allowlisted error reason, never its untrusted path or tail."""
+    text = line.strip()
+    if text.startswith("ERROR: "):
+        text = text[len("ERROR: "):]
+    if text in {
+        "Invalid device key",
+        "Incorrect passcode",
+        "truncated v2 envelope",
+        ".tempkeyEncrypted not found",
+    }:
+        return text
+    prefix = "Cannot read --device-key file"
+    if text.startswith(prefix + " "):
+        for safe_reason in _SAFE_ERROR_REASONS:
+            marker = f": {safe_reason}"
+            if marker not in text:
+                continue
+            remainder = text.split(marker, 1)[1]
+            if not remainder or remainder[0] in ";,":
+                return f"{prefix}: {safe_reason}"
+            if remainder.startswith(" ("):
+                code = remainder[2:].split(")", 1)[0]
+                if code.isdigit():
+                    return f"{prefix}: {safe_reason} ({code})"
+    if text.startswith(prefix + ": "):
+        reason = text[len(prefix) + 2:]
+        for safe_reason in _SAFE_ERROR_REASONS:
+            if reason.startswith(safe_reason):
+                remainder = reason[len(safe_reason):]
+                if not remainder or remainder.startswith(";"):
+                    return f"{prefix}: {safe_reason}"
+                if remainder.startswith(" ("):
+                    code = remainder[2:].split(")", 1)[0]
+                    if code.isdigit():
+                        return f"{prefix}: {safe_reason} ({code})"
+    return None
+
+
 def _log(msg: str, redact: bool = False) -> None:
     if redact:
         # The daemon's log outlives the terminal, so a path in it is masked in full.
@@ -170,10 +234,17 @@ def _run_backup_with_link_dest(
         env={**os.environ, "TG_REDACT": "1" if redact else "0"})
     if proc.returncode not in (0, 23, 24):  # 23/24 are rsync-partial codes, fine
         _log(f"backup failed (rc={proc.returncode})")
-        # rsync quotes file names, and a name with spaces cannot be told from
-        # the words after it, so under --redact the reason is not repeated here.
-        if proc.stderr and not redact:
-            _log(f"backup stderr: {proc.stderr.strip()}")
+        # Never parse arbitrary stderr beyond its allowlisted reason, because
+        # rsync's quoted filenames can contain spaces and private names.
+        if proc.stderr:
+            if redact:
+                reason = _safe_backup_reason(proc.stderr)
+                if reason is not None:
+                    _log(reason)
+                else:
+                    _log("backup failure details withheld by --redact")
+            else:
+                _log(f"backup stderr: {proc.stderr.strip()}")
         return None
     after = {p.name for p in dest_root.glob("tg_*") if p.is_dir()}
     new_dirs = after - before
@@ -208,11 +279,9 @@ def _run_decrypt_and_parse(
             text=True,
         )
         for line in proc.stdout:
-            # A path the tool already masked (`<path>/...`) keeps its tail: the
-            # account and the envelope names are what the log is read for.
-            masked = line.rstrip("\n").replace("<path>/", "<path><")
-            masked = redact_lib.location(redact_lib.path(masked))
-            _log(masked.replace("<path><", "<path>/"))
+            diagnostic = _safe_diagnostic(line)
+            if diagnostic is not None:
+                _log(diagnostic)
         proc.wait()
     else:
         proc = subprocess.run(cmd, cwd=str(apps_dir), check=False)
@@ -243,7 +312,8 @@ def daemon_loop(
     try:
         dest_root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        _log(f"cannot create the snapshot directory ({exc.strerror}), exiting", redact=redact)
+        reason = exc.strerror if exc.strerror in _SAFE_ERROR_REASONS else "creation failed"
+        _log(f"cannot create the snapshot directory ({reason}), exiting")
         raise SystemExit(1) from None
     _log(
         f"starting daemon: repo={'<path>' if redact else repo_root}, "
