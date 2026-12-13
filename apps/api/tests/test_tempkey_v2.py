@@ -528,28 +528,47 @@ def test_launcher_reports_missing_python_instead_of_exiting_silently(tmp_path):
         assert 'Python 3.11 or newer is required' in output, arguments
 
 
-def test_launcher_rejects_a_python_older_than_the_project_requires(tmp_path):
-    """The project requires Python 3.11. A venv built from an older interpreter
-    must be reported, not used and left to fail with a SyntaxError."""
+@pytest.mark.parametrize(('version', 'accepted'), [('3.10.14', False), ('3.11.9', True), ('3.12.16', True)])
+def test_launcher_checks_the_version_of_the_interpreter_it_runs(tmp_path, version, accepted):
+    """The launcher runs the version expression on the interpreter it found. The
+    stand-in answers it from the version it is given, so a check that ignores
+    the version accepts 3.10 as well."""
     backup = make_v2_backup(tmp_path)
     key_file = tmp_path / 'device-key.txt'
     key_file.write_text(DEVICE_KEY.hex())
-    old_bin = tmp_path / 'old-venv' / 'bin'
-    old_bin.mkdir(parents=True)
-    # A stand-in for an old interpreter: it starts, and only the version
-    # check it is given decides whether it is new enough.
-    (old_bin / 'python3').write_text('#!/bin/sh\nexit 1\n')
-    (old_bin / 'python3').chmod(0o700)
+    bin_dir = tmp_path / 'some-venv' / 'bin'
+    bin_dir.mkdir(parents=True)
+    # A stand-in interpreter. The launcher's check is `-c <program>`, and the
+    # program is the one thing the stand-in must judge: it holds the version
+    # threshold the launcher asks for, so a lowered or missing threshold shows.
+    (bin_dir / 'python3').write_text(
+        '#!/bin/sh\n'
+        '[ "$1" = -c ] || exit 0\n'
+        f'version={version}\n'
+        'program="$2"\n'
+        'major=${version%%.*}; rest=${version#*.}; minor=${rest%%.*}\n'
+        '[ "$program" = "import sys; raise SystemExit(sys.version_info < (3, 11))" ] || exit 2\n'
+        'if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 11 ]; }; then exit 0; fi\n'
+        'exit 1\n')
+    (bin_dir / 'python3').chmod(0o700)
 
+    # `webui` checks dependencies before it reads anything. The data directory
+    # it is given does not exist, so the check runs and the command then stops
+    # with its own "not found" error, which is the proof that the check passed.
     result = subprocess.run(
-        [str(REPO_ROOT / 'tg-viewer'), 'decrypt', backup.name, '--device-key', f'file:{key_file}'],
+        [str(REPO_ROOT / 'tg-viewer'), 'webui', str(tmp_path / 'missing')],
         cwd=tmp_path, capture_output=True, text=True,
-        env={**os.environ, 'TG_VENV_DIR': str(old_bin.parent)},
+        env={**os.environ, 'TG_VENV_DIR': str(bin_dir.parent)},
     )
 
     output = result.stdout + result.stderr
-    assert result.returncode == 1, output
-    assert 'python3 >= 3.11' in output, output
+    if accepted:
+        assert 'Missing dependencies' not in output, output
+        assert 'Data directory not found' in output, output
+    else:
+        assert result.returncode == 1, output
+        assert 'python3 >= 3.11' in output, output
+        assert str(bin_dir / 'python3') in output, output
 
 
 def _daemon_cycle(backup, *extra):
