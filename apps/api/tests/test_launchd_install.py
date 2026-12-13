@@ -1,6 +1,7 @@
 """Tests for apps/tool/launchd_install.py."""
 import pytest
 from pathlib import Path
+from shlex import quote
 
 from tool import launchd_install
 
@@ -279,7 +280,7 @@ def test_module_help_lists_three_subcommands():
 
 def test_main_dispatches_to_install(monkeypatch):
     called = {}
-    monkeypatch.setattr(launchd_install, "install", lambda repo: called.setdefault("repo", repo))
+    monkeypatch.setattr(launchd_install, "install", lambda repo, daemon_args=None: called.setdefault("repo", repo))
     monkeypatch.setattr(_sys, "argv", ["tool.launchd_install", "install"])
     launchd_install.main()
     assert "repo" in called
@@ -299,3 +300,69 @@ def test_main_dispatches_to_status(monkeypatch):
     monkeypatch.setattr(_sys, "argv", ["tool.launchd_install", "status"])
     launchd_install.main()
     assert called["v"]
+
+
+def _install_into_fake_home(tmp_path, *cli_args):
+    """Run an install with launchctl and codesign stubbed; return the daemon launcher text."""
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkey_home = patch.object(launchd_install.Path, "home", return_value=fake_home)
+    monkey_run = patch.object(launchd_install.subprocess, "run")
+    with monkey_home, monkey_run as run:
+        run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        argv = ["tool.launchd_install", "install", *cli_args, "--repo", str(repo)]
+        with patch.object(launchd_install.sys, "argv", argv):
+            launchd_install.main()
+    launcher = repo / "apps" / "launchd-bundles" / "TG Capture Daemon.app"
+    return (launcher / "Contents" / "MacOS" / "launcher").read_text()
+
+
+def test_install_forwards_a_device_key_file_to_the_daemon(tmp_path):
+    key_file = tmp_path / "device key's.txt"
+    key_file.write_text("01" * 32)
+
+    launcher = _install_into_fake_home(tmp_path, "--device-key", f"file:{key_file}")
+
+    lines = launcher.splitlines()
+    position = lines.index("    --device-key \\")
+    assert lines[position + 1] == f"    {quote(f'file:{key_file}')} \\"
+    assert "01" * 32 not in launcher
+
+
+def test_install_makes_a_relative_device_key_file_absolute(tmp_path):
+    key_file = tmp_path / "device key.txt"
+    key_file.write_text("02" * 32)
+    monkey_cwd = patch.object(launchd_install.os, "getcwd", return_value=str(tmp_path))
+    monkey_path = patch.object(launchd_install.Path, "cwd", lambda: Path(tmp_path))
+
+    with monkey_cwd, monkey_path:
+        launcher = _install_into_fake_home(tmp_path, "--device-key", "file:device key.txt")
+
+    lines = launcher.splitlines()
+    position = lines.index("    --device-key \\")
+    assert lines[position + 1] == f"    {quote(f'file:{key_file}')} \\"
+    assert "02" * 32 not in launcher
+
+
+def test_install_forwards_a_passcode_file_and_redaction(tmp_path):
+    passcode_file = tmp_path / "pass code.txt"
+    passcode_file.write_text("synthetic passcode")
+
+    launcher = _install_into_fake_home(tmp_path, "--password-file", str(passcode_file), "--redact")
+
+    lines = launcher.splitlines()
+    position = lines.index("    --password-file \\")
+    assert lines[position + 1] == f"    {quote(str(passcode_file))} \\"
+    assert "synthetic passcode" not in launcher
+    assert "--redact" in launcher
+
+
+def test_install_without_key_arguments_adds_none(tmp_path):
+    launcher = _install_into_fake_home(tmp_path)
+
+    assert "--device-key" not in launcher
+    assert "--password-file" not in launcher
+    assert "--redact" not in launcher

@@ -134,7 +134,7 @@ def build_app_bundle(
     )
 
 
-def install(repo_root: Path) -> None:
+def install(repo_root: Path, daemon_args: list[str] | None = None) -> None:
     venv_python = repo_root / ".venv" / "bin" / "python3"
     if not venv_python.exists():
         print(
@@ -172,6 +172,7 @@ def install(repo_root: Path) -> None:
             str(daemon_dest),
             "--interval",
             "300",
+            *(daemon_args or []),
         ],
     )
 
@@ -303,12 +304,35 @@ def main() -> None:
         default=Path(__file__).resolve().parents[2],
         help="Repo root (default: auto-detected)",
     )
+    p_install.add_argument(
+        "--device-key",
+        help="Device key for .tempkeyEncrypted.v2 snapshots. Prefer file:PATH, so the key stays out of the bundle",
+    )
+    p_install.add_argument(
+        "--password-file", metavar="PATH", help="File with the exact UTF-8 local passcode"
+    )
+    p_install.add_argument(
+        "--redact", action="store_true", help="Mask paths and ids in the daemon's log output"
+    )
     sub.add_parser("uninstall", help="Remove the launchd agents")
     sub.add_parser("status", help="Show state of both launchd agents")
 
     args = parser.parse_args()
     if args.cmd == "install":
-        install(args.repo)
+        daemon_args: list[str] = []
+        if args.device_key:
+            # The daemon runs from a different working directory, so a key file
+            # path has to be absolute. Only that path is stored in the bundle.
+            if args.device_key.startswith("file:"):
+                key_ref = f"file:{Path(args.device_key[5:]).expanduser().resolve()}"
+            else:
+                key_ref = args.device_key
+            daemon_args += ["--device-key", key_ref]
+        if args.password_file is not None:
+            daemon_args += ["--password-file", str(Path(args.password_file).expanduser().resolve())]
+        if args.redact:
+            daemon_args.append("--redact")
+        install(args.repo, daemon_args)
     elif args.cmd == "uninstall":
         uninstall()
     elif args.cmd == "status":

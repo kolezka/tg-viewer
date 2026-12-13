@@ -518,7 +518,7 @@ run_watcher() {
     local vault_dir="${1:-$DEFAULT_VAULT_DIR}"
     title "FSEvents watcher (vault=$(_redact_path "$vault_dir"))"
     mkdir -p "$vault_dir"
-    (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_watcher --vault "$vault_dir")
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_watcher --vault "$vault_dir")
 }
 
 run_ghosts() {
@@ -754,13 +754,16 @@ main() {
             ;;
         install-launchd)
             check_dependencies
-            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install)
+            install_arg=()
+            [[ -n "${TG_DEVICE_KEY:-}" ]] && install_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
+            [[ "${TG_REDACT:-0}" == "1" ]] && install_arg+=(--redact)
+            (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install install "${install_arg[@]+"${install_arg[@]}"}" "${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
             ;;
         uninstall-launchd)
-            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install uninstall)
+            (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install uninstall)
             ;;
         launchd-status)
-            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install status)
+            (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install status)
             ;;
         help|--help|-h)
             show_help

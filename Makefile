@@ -13,6 +13,8 @@ ACCOUNT  ?=
 PORT     ?=
 HOST     ?=
 DEVICE_KEY ?=
+PASSWORD_FILE ?=
+REDACT   ?=
 OLD      ?=
 NEW      ?=
 DEST     ?=
@@ -28,8 +30,11 @@ IMPORT_DEST  ?= tg_imported
 IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 
 TG      := ./tg-viewer
+# Key and redaction options, shared by every target that decrypts a snapshot.
+TG_KEY_OPTS := $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)') \
+               $(if $(PASSWORD_FILE),--password-file '$(PASSWORD_FILE)') $(if $(REDACT),--redact)
 TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
-           $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)')
+           $(TG_KEY_OPTS)
 
 .DEFAULT_GOAL := help
 
@@ -43,6 +48,8 @@ help:  ## Show this help
 	@echo "Variables:"
 	@echo "  DATA, ACCOUNT, PORT, HOST    pipeline wrappers (e.g. make webui DATA=./tg_*/parsed_data)"
 	@echo "  DEVICE_KEY                   key for v2 envelopes (prefer file:PATH, also works with import)"
+	@echo "  PASSWORD_FILE                file with the exact local passcode (same targets as DEVICE_KEY)"
+	@echo "  REDACT=1                     mask ids, keys and paths in the output of the key targets"
 	@echo "  OLD, NEW                     ghosts diff snapshots (optional — auto-picks 2 newest)"
 	@echo "  DEST, INTERVAL               daemon dest dir + poll seconds (default ./tg_continuous, 300)"
 	@echo "  VAULT                        watcher content-addressed vault dir (default ./tg_vault)"
@@ -128,13 +135,13 @@ ghosts:  ## Diff two parsed_data snapshots (OLD=… NEW=…; auto-pick newest tw
 	$(TG) ghosts $(OLD) $(NEW)
 
 daemon:  ## Periodic backup→decrypt→parse loop (DEST=./tg_continuous INTERVAL=300)
-	$(TG) daemon $(DEST) $(INTERVAL)
+	@$(TG) daemon $(DEST) $(INTERVAL) $(TG_KEY_OPTS)
 
 watcher:  ## FSEvents watcher → content-addressed vault (VAULT=./tg_vault)
 	$(TG) watcher $(VAULT)
 
 install-launchd:  ## Install daemon + watcher as launchd agents (auto-start at login)
-	$(TG) install-launchd
+	@$(TG) install-launchd $(TG_KEY_OPTS)
 
 uninstall-launchd:  ## Remove the launchd agents
 	$(TG) uninstall-launchd

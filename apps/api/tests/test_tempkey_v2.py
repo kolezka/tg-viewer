@@ -670,3 +670,81 @@ def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch
     assert exit_info.value.code == 1
     assert missing_key.name not in (captured['output'] or ''), captured['output']
     assert str(secret_dir) not in (captured['output'] or ''), captured['output']
+
+
+def _launcher_spy(tmp_path, module):
+    """A stand-in python3 that records what the launcher asks it to run."""
+    fake_bin = tmp_path / 'fakebin'
+    fake_bin.mkdir()
+    calls = tmp_path / 'calls.txt'
+    spy_name = module.removeprefix('tool.')
+    (fake_bin / f'{spy_name}.py').write_text(
+        'import json, sys\n'
+        f'open({str(calls)!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n')
+    (fake_bin / 'python3').write_text(
+        '#!/bin/sh\n'
+        f'exec "{sys.executable}" "{fake_bin / f"{spy_name}.py"}" "$@"\n')
+    (fake_bin / 'python3').chmod(0o700)
+    return fake_bin, calls
+
+
+def _run_launcher(tmp_path, *args, venv=None, home=None):
+    fake_bin = tmp_path / 'fakebin'
+    env = {**os.environ,
+           'PATH': f'{fake_bin}{os.pathsep}{os.environ["PATH"]}',
+           'TG_VENV_DIR': str(venv or tmp_path / 'missing-venv')}
+    if home is not None:
+        env['HOME'] = str(home)
+    return subprocess.run(
+        [str(REPO_ROOT / 'tg-viewer'), *args], cwd=tmp_path, capture_output=True, text=True, env=env)
+
+
+def test_launcher_forwards_the_device_key_to_the_launchd_installer(tmp_path):
+    key_file = tmp_path / 'device key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    fake_bin, calls = _launcher_spy(tmp_path, 'tool.launchd_install')
+
+    result = _run_launcher(tmp_path, '--redact', 'install-launchd', '--device-key', f'file:{key_file}')
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    recorded = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert ['-m', 'tool.launchd_install', 'install', '--device-key', f'file:{key_file}', '--redact'] in recorded, output
+    assert DEVICE_KEY.hex() not in output
+
+
+def test_make_daemon_and_launchd_targets_forward_the_key(tmp_path):
+    key_file = tmp_path / 'device key.txt'
+    key_file.write_text('01' * 32)
+    launcher = tmp_path / 'tg-viewer'
+    launcher.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$0.args"\n')
+    launcher.chmod(0o700)
+    makefile = REPO_ROOT / 'Makefile'
+
+    for target in ('daemon', 'install-launchd'):
+        result = subprocess.run(
+            ['make', '-s', '-f', str(makefile), target, f'DEVICE_KEY=file:{key_file}',
+             f'PASSWORD_FILE={tmp_path / "pass code.txt"}', 'REDACT=1', f'TG={launcher}'],
+            cwd=tmp_path, capture_output=True, text=True)
+        assert result.returncode == 0, (target, result.stdout + result.stderr)
+
+    assert (tmp_path / 'tg-viewer.args').read_text().splitlines() == [
+        'daemon', '--device-key', f'file:{key_file}', '--password-file', str(tmp_path / 'pass code.txt'), '--redact',
+        'install-launchd', '--device-key', f'file:{key_file}', '--password-file', str(tmp_path / 'pass code.txt'),
+        '--redact']
+
+
+def test_make_daemon_target_echoes_no_key_when_silent(tmp_path):
+    """make prints each recipe line before it runs, with the key in it, unless the target is silent."""
+    launcher = tmp_path / 'tg-viewer'
+    launcher.write_text('#!/bin/bash\nexit 0\n')
+    launcher.chmod(0o700)
+    key = 'ab' * 32
+
+    result = subprocess.run(
+        ['make', '-f', str(REPO_ROOT / 'Makefile'), 'daemon', f'DEVICE_KEY={key}', f'TG={launcher}'],
+        cwd=tmp_path, capture_output=True, text=True)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert key not in output
