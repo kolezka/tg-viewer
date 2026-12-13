@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -88,3 +89,31 @@ def test_make_import_keeps_the_staged_envelope_when_the_copy_fails(tmp_path):
     assert result.returncode != 0, output
     assert staged.read_bytes() == b'previously staged envelope', output
     assert envelope.read_bytes() == b'TGKEY003 synthetic envelope marker'
+
+
+def _case_folded(path):
+    """A different spelling of the same path on a case-insensitive volume."""
+    import string
+    table = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    return str(path).translate(table)
+
+
+def test_make_import_refuses_a_stage_spelled_with_other_case(tmp_path):
+    """The guard must compare directories, not path strings: on a case-insensitive
+    volume another letter case names the same directory."""
+    import os
+    source, envelope, launcher = _import_fixture(tmp_path)
+    folded = _case_folded(source)
+    if not os.path.samefile(source, folded):
+        pytest.skip('case-sensitive volume')
+    before = envelope.read_bytes()
+
+    result = _run_import(('SRC', source), ('TG_CONTAINER', source), ('IMPORT_DEST', folded),
+                         ('DEVICE_KEY', 'file:/nonexistent'), ('TG', launcher), cwd=tmp_path)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert 'live Telegram container' in output, output
+    assert envelope.read_bytes() == before
+    assert not (source / '.tempkeyEncrypted').exists()
+    assert not (source / 'nested').exists()

@@ -23,7 +23,9 @@ VAULT    ?=
 SRC      ?=
 
 # Import target: Telegram macOS group container holding the live decryption key,
-# and the staging dir the copied account-* gets symlinked into.
+# and the staging dir the copied account-* gets symlinked into. The guard in the
+# recipe compares directories by their identity, not by the spelling of the path:
+# on a case-insensitive volume another letter case names the same directory.
 TG_CONTAINER ?= $(HOME)/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/appstore
 IMPORT_DEST  ?= tg_imported
 # Positional path: `make import /path/to/account-<id>` (falls back to SRC=/path).
@@ -96,15 +98,22 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	for f in "$(TG_CONTAINER)/.tempkeyEncrypted.v2" "$(TG_CONTAINER)/.tempkeyEncrypted"; do \
 	  if [ -z "$$key" ] && [ -f "$$f" ]; then key="$$f"; fi; done; \
 	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
-	if [ ! -d "$(IMPORT_DEST)" ]; then mkdir -p "$(IMPORT_DEST)"; fi; \
-	live_dir=$$(cd "$(TG_CONTAINER)" && pwd -P) || exit 2; \
-	stage_dir=$$(cd "$(IMPORT_DEST)" && pwd -P) || exit 2; \
-	case "$$stage_dir/" in \
-	  "$$live_dir/"*) \
-	    echo "refusing: IMPORT_DEST ($(IMPORT_DEST)) is inside the live Telegram container" >&2; \
-	    echo "staging replaces the staged key envelope, and there it would destroy the only copy" >&2; \
-	    exit 2 ;; \
-	esac; \
+	live_id=$$(stat -L -f "%d:%i" "$(TG_CONTAINER)") || exit 2; \
+	case ",$(IMPORT_DEST)," in *..*) echo "refusing: IMPORT_DEST must not contain '..'" >&2; exit 2 ;; esac; \
+	probe="$(IMPORT_DEST)"; inside=0; \
+	while [ "$$probe" != "/" ]; do \
+	  if [ -e "$$probe" ]; then \
+	    probe_id=$$(stat -L -f "%d:%i" "$$probe") || exit 2; \
+	    [ "$$probe_id" = "$$live_id" ] && { inside=1; break; }; \
+	  fi; \
+	  probe=$$(dirname "$$probe"); \
+	done; \
+	if [ "$$inside" = 1 ]; then \
+	  echo "refusing: IMPORT_DEST ($(IMPORT_DEST)) is inside the live Telegram container" >&2; \
+	  echo "staging replaces the staged key envelope, and there it would destroy the only copy" >&2; \
+	  exit 2; \
+	fi; \
+	mkdir -p "$(IMPORT_DEST)"; \
 	staged_key="$(IMPORT_DEST)/$$(basename "$$key")"; \
 	if ! cp "$$key" "$$staged_key.tmp"; then \
 	  rm -f "$$staged_key.tmp"; echo "cannot copy the live key envelope into the stage" >&2; exit 2; \
