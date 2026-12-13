@@ -6,7 +6,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_make_import_forwards_device_key_to_all_steps(tmp_path):
+def test_make_import_forwards_device_key_to_decrypt_and_parse_only(tmp_path):
     source = tmp_path / 'fixture container'
     (source / 'account-1').mkdir(parents=True)
     envelope = source / '.tempkeyEncrypted.v2'
@@ -30,7 +30,7 @@ def test_make_import_forwards_device_key_to_all_steps(tmp_path):
     assert (tmp_path / 'tg-viewer.args').read_text().splitlines() == [
         'decrypt', str(stage), '--device-key', f'file:{key_file}',
         'parse', str(stage), '--device-key', f'file:{key_file}',
-        'webui', str(stage / 'parsed_data'), '--device-key', f'file:{key_file}',
+        'webui', str(stage / 'parsed_data'),
     ]
 
 

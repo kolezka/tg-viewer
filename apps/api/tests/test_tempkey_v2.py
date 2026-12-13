@@ -1004,7 +1004,7 @@ def test_make_daemon_target_echoes_no_key_when_silent(tmp_path):
     assert key not in output
 
 
-@pytest.mark.parametrize('target', ['full', 'decrypt', 'parse', 'webui', 'dev', 'import'])
+@pytest.mark.parametrize('target', ['full', 'decrypt', 'parse', 'import'])
 def test_make_key_targets_echo_no_key(tmp_path, target):
     """make prints each recipe line before it runs; a target that expands the key has to be silent."""
     launcher = tmp_path / 'tg-viewer'
@@ -1036,6 +1036,113 @@ def test_make_key_targets_echo_no_key(tmp_path, target):
     else:
         assert '--device-key' in (tmp_path / 'tg-viewer.args').read_text()
     assert key not in output
+
+
+@pytest.fixture
+def make_launcher(tmp_path):
+    launcher = tmp_path / 'tg-viewer'
+    launcher.write_text(
+        f'#!{sys.executable}\n'
+        'import json, os, sys\n'
+        'with open("calls.jsonl", "a") as calls:\n'
+        '    calls.write(json.dumps([sys.argv[1:], dict(os.environ)]) + "\\n")\n')
+    launcher.chmod(0o700)
+
+    def run(target, *assignments, env=None):
+        cmd = ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./exports',
+               f'TG={launcher}', 'ACCOUNT=fixture', 'PORT=5050', 'HOST=127.0.0.1', 'REDACT=1',
+               *assignments]
+        result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True,
+                                env={'PATH': os.defpath, **(env or {})})
+        output = result.stdout + result.stderr
+        assert result.returncode == 0, output
+        calls = [json.loads(line) for line in (tmp_path / 'calls.jsonl').read_text().splitlines()]
+        return calls, output
+
+    return run
+
+
+@pytest.fixture
+def make_import_args(tmp_path):
+    source = tmp_path / 'account-7'
+    source.mkdir()
+    container = tmp_path / 'fixture container'
+    container.mkdir()
+    (container / '.tempkeyEncrypted.v2').write_bytes(b'TGKEY003 marker')
+    return (f'SRC={source}', f'TG_CONTAINER={container}', f'IMPORT_DEST={tmp_path / "stage"}')
+
+
+@pytest.mark.parametrize('target', ['webui', 'dev', 'import'])
+@pytest.mark.parametrize('input_source', ['environment', 'command-line'])
+def test_make_ui_receives_only_non_secret_options(tmp_path, make_launcher, make_import_args, target, input_source):
+    key = '3a' * 32
+    password_file = str(tmp_path / 'synthetic passcode.txt')
+    secrets = {'DEVICE_KEY': key, 'PASSWORD_FILE': password_file}
+    env = {'TG_DEVICE_KEY': 'synthetic-inherited-key'}
+    args = make_import_args if target == 'import' else ()
+    if input_source == 'environment':
+        env.update(secrets)
+    else:
+        args += tuple(f'{name}={value}' for name, value in secrets.items())
+    calls, output = make_launcher(target, *args, env=env)
+
+    common = ['--account', 'fixture', '--port', '5050', '--host', '127.0.0.1', '--redact']
+    if target == 'import':
+        assert [argv[0] for argv, _ in calls] == ['decrypt', 'parse', 'webui']
+        assert (tmp_path / 'stage/.tempkeyEncrypted.v2').read_bytes() == b'TGKEY003 marker'
+        ui = ['webui', str(tmp_path / 'stage/parsed_data')]
+    else:
+        assert len(calls) == 1
+        ui = [target, './exports']
+    argv, ui_env = calls[-1]
+    assert argv == ui + common
+    assert all(secret not in output for secret in (key, password_file, env['TG_DEVICE_KEY']))
+
+
+@pytest.mark.parametrize('target', ['webui', 'dev', 'import'])
+@pytest.mark.parametrize('input_source', ['environment', 'command-line'])
+def test_make_ui_does_not_inherit_secrets(tmp_path, make_launcher, make_import_args, target, input_source):
+    key = '3a' * 32
+    password_file = str(tmp_path / 'synthetic passcode.txt')
+    env = {'TG_DEVICE_KEY': 'synthetic-inherited-key'}
+    args = make_import_args if target == 'import' else ()
+    if input_source == 'environment':
+        env.update(DEVICE_KEY=key, PASSWORD_FILE=password_file)
+    else:
+        args += (f'DEVICE_KEY={key}', f'PASSWORD_FILE={password_file}')
+    calls, _ = make_launcher(target, *args, env=env)
+
+    argv, ui_env = calls[-1]
+    assert argv[0] == ('webui' if target == 'import' else target)
+    assert not {'DEVICE_KEY', 'PASSWORD_FILE', 'TG_DEVICE_KEY'} & ui_env.keys()
+    for secret in (key, password_file, env['TG_DEVICE_KEY']):
+        assert not any(secret in value for value in ui_env.values())
+
+
+@pytest.mark.parametrize('target', ['decrypt', 'import'])
+@pytest.mark.parametrize('input_source', ['environment', 'command-line'])
+@pytest.mark.parametrize('path_suffix', ["O'Brien's file", 'literal $(not_a_make_variable)'])
+def test_make_key_targets_forward_literal_secret_file_paths(
+        tmp_path, make_launcher, make_import_args, target, input_source, path_suffix):
+    key_file = tmp_path / f'key {path_suffix}'
+    password_file = tmp_path / f'password {path_suffix}'
+    key_file.write_text('3a' * 32)
+    password_file.write_bytes(PASSCODE)
+    args = make_import_args if target == 'import' else ()
+    env = {}
+    if input_source == 'environment':
+        env.update(DEVICE_KEY=f'file:{key_file}', PASSWORD_FILE=str(password_file))
+    else:
+        args += (f'DEVICE_KEY=file:{key_file}', f'PASSWORD_FILE={password_file}')
+    calls, output = make_launcher(target, *args, env=env)
+
+    expected_targets = ['decrypt', 'parse', 'webui'] if target == 'import' else ['decrypt']
+    assert [argv[0] for argv, _ in calls] == expected_targets
+    expected = {'--device-key': f'file:{key_file}', '--password-file': str(password_file)}
+    for argv, _ in calls[:2]:
+        assert {option: argv[argv.index(option) + 1] for option in expected} == expected
+    assert str(key_file) not in output
+    assert str(password_file) not in output
 
 
 @pytest.mark.parametrize('command', [['daemon'], ['install-launchd']])
@@ -1215,34 +1322,27 @@ def test_key_cli_names_a_truncated_v2_envelope(tmp_path, module):
     assert 'Encrypted tempkey too short' not in output, output
 
 
-@pytest.mark.parametrize('target', ['decrypt', 'parse', 'full', 'daemon', 'install-launchd'])
-def test_make_dry_run_shows_no_key(tmp_path, target):
-    """`make -n` prints every line it would run, @ or not, so the key options are
-    dropped from the recipe in a dry run."""
+@pytest.mark.parametrize('option', ['-n', '--just-print'])
+@pytest.mark.parametrize('target', ['decrypt', 'parse', 'full', 'daemon', 'install-launchd', 'webui', 'dev', 'import'])
+def test_make_dry_run_shows_no_key(tmp_path, make_import_args, target, option):
     launcher = tmp_path / 'tg-viewer'
     launcher.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$0.args"\n')
     launcher.chmod(0o700)
     key = 'ef' * 32
+    password_file = tmp_path / "synthetic passcode's $(literal)"
+    args = make_import_args if target == 'import' else ()
 
     dry = subprocess.run(
-        ['make', '-n', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}',
-         f'PASSWORD_FILE={tmp_path / "pass code.txt"}', f'TG={launcher}'],
-        cwd=tmp_path, capture_output=True, text=True)
-    real = subprocess.run(
-        ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}',
-         f'PASSWORD_FILE={tmp_path / "pass code.txt"}', f'TG={launcher}'],
+        ['make', option, '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}',
+         f'PASSWORD_FILE={password_file}', f'TG={launcher}', *args],
         cwd=tmp_path, capture_output=True, text=True)
 
     dry_output = dry.stdout + dry.stderr
     assert dry.returncode == 0, dry_output
+    assert f'{launcher} {"webui" if target == "import" else target}' in dry_output, dry_output
     assert key not in dry_output, dry_output
-    assert 'pass code' not in dry_output, dry_output
-    assert '--redact' not in dry_output, dry_output
-    # A dry run that silently drops the key looks like a working command; it says so.
-    assert 'dry run' in dry_output, dry_output
-    # The real run still receives the key.
-    assert real.returncode == 0, real.stdout + real.stderr
-    assert (tmp_path / 'tg-viewer.args').exists()
+    assert 'synthetic passcode' not in dry_output, dry_output
+    assert not (tmp_path / 'tg-viewer.args').exists()
 
 
 @pytest.mark.parametrize('module', KEY_CLIS)

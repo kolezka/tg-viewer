@@ -32,19 +32,23 @@ IMPORT_DEST  ?= tg_imported
 IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 
 TG      := ./tg-viewer
-# Key and redaction options, shared by every target that decrypts a snapshot.
-# Targets that expand them run with @: make prints each recipe line before
-# running it, and that line would show the key. `make -n` prints every line
-# it would run, @ or not, so in a dry run the key options are left out and
-# the dry run says so, because the printed command would not work as shown.
-ifeq (n,$(findstring n,$(MAKEFLAGS)))
-TG_KEY_OPTS := $(if $(REDACT),--redact) $(info make -n: DEVICE_KEY and PASSWORD_FILE are not shown in a dry run)
-else
-TG_KEY_OPTS := $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)') \
-               $(if $(PASSWORD_FILE),--password-file '$(PASSWORD_FILE)') $(if $(REDACT),--redact)
-endif
+TG_REDACT_OPT := $(if $(REDACT),--redact)
 TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
-           $(TG_KEY_OPTS)
+           $(TG_REDACT_OPT)
+
+# Do not let Make re-export command-line secrets through MAKEFLAGS.
+override MAKEOVERRIDES :=
+unexport DEVICE_KEY PASSWORD_FILE TG_DEVICE_KEY _TG_MAKE_DEVICE_KEY _TG_MAKE_PASSWORD_FILE
+
+# Read literal values into the recipe shell, not recipe text (including with make -n).
+# Remove them from the environment before running any child process.
+TG_KEY_TARGETS := decrypt parse full import daemon install-launchd
+$(TG_KEY_TARGETS): export _TG_MAKE_DEVICE_KEY := $(value DEVICE_KEY)
+$(TG_KEY_TARGETS): export _TG_MAKE_PASSWORD_FILE := $(value PASSWORD_FILE)
+TG_LOAD_KEY_OPTS = key_opts=(); \
+    if [ -n "$$_TG_MAKE_DEVICE_KEY" ]; then key_opts+=(--device-key "$$_TG_MAKE_DEVICE_KEY"); fi; \
+    if [ -n "$$_TG_MAKE_PASSWORD_FILE" ]; then key_opts+=(--password-file "$$_TG_MAKE_PASSWORD_FILE"); fi; \
+    unset _TG_MAKE_DEVICE_KEY _TG_MAKE_PASSWORD_FILE;
 
 .DEFAULT_GOAL := help
 
@@ -77,11 +81,11 @@ backup:  ## Create Telegram backup (DATA=./dest optional)
 
 decrypt:  ## Decrypt databases (DATA=./tg_.../ required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../ required" >&2; exit 2; }
-	@$(TG) decrypt '$(DATA)' $(TG_OPTS)
+	@$(TG_LOAD_KEY_OPTS) $(TG) decrypt '$(DATA)' $(TG_OPTS) "$${key_opts[@]}"
 
 parse:  ## Parse Postbox binary (DATA=./tg_.../ required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../ required" >&2; exit 2; }
-	@$(TG) parse '$(DATA)' $(TG_OPTS)
+	@$(TG_LOAD_KEY_OPTS) $(TG) parse '$(DATA)' $(TG_OPTS) "$${key_opts[@]}"
 
 webui:  ## Start web UI (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
@@ -92,10 +96,11 @@ dev:  ## FastAPI + Bun HMR dev stack (DATA=./tg_.../parsed_data required)
 	@$(TG) dev '$(DATA)' $(TG_OPTS)
 
 full:  ## Full pipeline: backup → decrypt → parse → webui
-	@$(TG) full '$(DATA)' $(TG_OPTS)
+	@$(TG_LOAD_KEY_OPTS) $(TG) full '$(DATA)' $(TG_OPTS) "$${key_opts[@]}"
 
 import:  ## Import an already-copied account-* dir + reuse live key, then serve (make import /path/to/account-<id>; use SRC='…' for paths with spaces or leading '-')
-	@src="$(IMPORT_SRC)"; \
+	@$(TG_LOAD_KEY_OPTS) \
+	src="$(IMPORT_SRC)"; \
 	if [ -z "$$src" ]; then echo "usage: make import /path/to/account-<id>   (or SRC=/path)" >&2; \
 	  echo "       for paths with spaces or a leading '-', use the SRC= form:" >&2; \
 	  echo "         make import SRC='/path/with spaces/account-123'" >&2; exit 2; fi; \
@@ -142,8 +147,8 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	     if [ "$$found" = 0 ]; then echo "no account-* dir at or under: $$src" >&2; exit 2; fi ;; \
 	esac; \
 	echo "Staged into $(IMPORT_DEST)/ — running decrypt → parse → webui"; \
-	$(TG) decrypt "$(IMPORT_DEST)" $(TG_OPTS) && \
-	$(TG) parse   "$(IMPORT_DEST)" $(TG_OPTS) && \
+	$(TG) decrypt "$(IMPORT_DEST)" $(TG_OPTS) "$${key_opts[@]}" && \
+	$(TG) parse   "$(IMPORT_DEST)" $(TG_OPTS) "$${key_opts[@]}" && \
 	$(TG) webui   "$(IMPORT_DEST)/parsed_data" $(TG_OPTS)
 
 clean:  ## Remove all backup, decrypted, and parsed data
@@ -155,13 +160,13 @@ ghosts:  ## Diff two parsed_data snapshots (OLD=… NEW=…; auto-pick newest tw
 	$(TG) ghosts $(OLD) $(NEW)
 
 daemon:  ## Periodic backup→decrypt→parse loop (DEST=./tg_continuous INTERVAL=300)
-	@$(TG) daemon $(DEST) $(INTERVAL) $(TG_KEY_OPTS)
+	@$(TG_LOAD_KEY_OPTS) $(TG) daemon $(DEST) $(INTERVAL) "$${key_opts[@]}" $(TG_REDACT_OPT)
 
 watcher:  ## FSEvents watcher → content-addressed vault (VAULT=./tg_vault)
 	$(TG) watcher $(VAULT)
 
 install-launchd:  ## Install daemon + watcher as launchd agents (auto-start at login)
-	@$(TG) install-launchd $(TG_KEY_OPTS)
+	@$(TG_LOAD_KEY_OPTS) $(TG) install-launchd "$${key_opts[@]}" $(TG_REDACT_OPT)
 
 uninstall-launchd:  ## Remove the launchd agents
 	$(TG) uninstall-launchd
