@@ -123,7 +123,7 @@ def main():
     log_events: Optional[List[Dict[str, Any]]] = None
     logs_dir = backup_dir / "logs"
     if logs_dir.is_dir():
-        print(f"\nParsing forensic logs from {redact.path(logs_dir)}...")
+        print(f"\nParsing forensic logs from {redact.under(logs_dir, backup_dir)}...")
         log_events = log_parser.parse_logs_dir(logs_dir)
         counts = log_parser.summarize(log_events)
         counts.pop('__ghosts__', None)
@@ -174,7 +174,7 @@ def main():
     print(f"\n{'='*60}")
     print(f"EXPORT COMPLETE")
     print(f"  Total messages: {summary['total_messages']:,}")
-    print(f"  Output: {redact.path(output_dir)}")
+    print(f"  Output: {redact.under(output_dir, backup_dir)}")
     print(f"{'='*60}")
 
 

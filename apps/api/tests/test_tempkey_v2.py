@@ -172,7 +172,11 @@ def test_key_cli_reads_the_device_key_from_the_keychain_when_given_none(tmp_path
     if module == 'tg_appstore_decrypt':
         assert 'Database opened' in result.stdout, result.stdout
     else:
-        assert (backup / 'parsed_data/summary.json').exists(), result.stdout + result.stderr
+        summary = json.loads((backup / 'parsed_data/summary.json').read_text())
+        # summary.json is written after an account error too, so look at what was parsed.
+        assert 'error' not in summary['accounts']['1'], summary
+        assert summary['total_messages'] == 1, summary
+        assert (backup / 'parsed_data/account-1/messages_fts.json').exists(), result.stdout + result.stderr
 
 
 def test_decrypt_cli_still_names_the_key_when_the_keychain_has_no_key(tmp_path):
@@ -693,7 +697,7 @@ def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypa
     monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
     seen = []
 
-    def fake_step(repo_root, backup_dir, extra_args=None):
+    def fake_step(repo_root, backup_dir, extra_args=None, redact=False):
         seen.append(extra_args)
         return True
 
@@ -712,38 +716,24 @@ def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch
     import tool.tg_daemon as tg_daemon
     snapshots = tmp_path / 'snapshots'
     backup = make_v2_backup(snapshots / 'tg_2026-01-02_03-04-05')
-    secret_dir = tmp_path / 'private-secrets'
+    secret_dir = tmp_path / 'private secrets'
     secret_dir.mkdir()
     missing_key = secret_dir / 'device-key.txt'
     monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
-    captured = {}
-    real_run = subprocess.run
+    monkeypatch.setattr('sys.argv', [
+        'tg_daemon', '--dest', str(snapshots), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
+        '--device-key', f'file:{missing_key}', '--redact'])
 
-    def run(argv, **kwargs):
-        captured['argv'] = argv
-        kwargs['capture_output'] = True
-        kwargs['text'] = True
-        result = real_run(argv, **kwargs)
-        raise SystemExit(result.returncode)
-
-    monkeypatch.setattr(tg_daemon.subprocess, 'run', run)
-    monkeypatch.setattr(
-        'sys.argv',
-        ['tg_daemon', '--dest', str(snapshots), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
-         '--device-key', f'file:{missing_key}', '--redact'],
-    )
-
-    with pytest.raises(SystemExit) as exit_info:
-        tg_daemon.main()
+    tg_daemon.main()
 
     daemon_log = capsys.readouterr().out
-    assert captured['argv'][1:] == [
-        '-m', 'tool.tg_appstore_decrypt', str(backup), '--redact',
-        '--device-key', f"file:{Path(missing_key).expanduser().resolve()}",
-    ]
-    assert exit_info.value.code == 1
+    # The decrypt step ran and its error reached the log, without the path in it.
+    assert 'tool.tg_appstore_decrypt failed (rc=1)' in daemon_log, daemon_log
+    assert 'Cannot read --device-key file' in daemon_log, daemon_log
     assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
     assert str(secret_dir) not in daemon_log, daemon_log
+    assert 'private secrets' not in daemon_log, daemon_log
+    assert 'device-key.txt' not in daemon_log, daemon_log
 
 
 @pytest.mark.parametrize('backup_fails', [True, False])
@@ -773,14 +763,34 @@ def test_daemon_redacts_the_backup_step_and_its_own_messages(tmp_path, monkeypat
 
     daemon_log = capsys.readouterr().out
     assert [env['TG_REDACT'] for _, env in calls] == ['1']
+    if backup_fails:
+        assert 'rsync: link_stat' not in daemon_log, daemon_log
+    if backup_fails:
+        assert 'rsync: link_stat' not in daemon_log, daemon_log
     assert str(REPO_ROOT) not in daemon_log, daemon_log
     assert str(dest) not in daemon_log, daemon_log
     assert str(secret_dir) not in daemon_log, daemon_log
     if backup_fails:
         assert 'backup failed' in daemon_log, daemon_log
+        # The stderr holds a path with a space in it, so under --redact it is not repeated.
+        assert 'rsync: link_stat' not in daemon_log, daemon_log
         assert calls[0][0][-2:] != ['--redact']
     else:
         assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
+
+
+def test_daemon_shows_the_backup_failure_reason_without_redaction(tmp_path, capsys):
+    """Dropping the backup stderr is the price of --redact only; a normal run still
+    names the file that rsync could not read."""
+    dest = tmp_path / 'snapshots'
+    reason = f'rsync: link_stat {dest}/private dir/my notes.txt failed: No such file or directory (2)\n'
+    import tool.tg_daemon as tg_daemon
+    with mock.patch.object(
+            subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', reason)) as run:
+        tg_daemon._run_backup_with_link_dest(REPO_ROOT / 'apps/tool/tg-backup.sh', dest, None)
+
+    assert run.call_args.kwargs['env']['TG_REDACT'] == '0'
+    assert reason.strip() in capsys.readouterr().out
 
 
 def test_daemon_backup_step_is_not_redacted_by_the_callers_environment(tmp_path, monkeypatch, capsys):
@@ -921,15 +931,33 @@ def test_make_daemon_target_echoes_no_key_when_silent(tmp_path):
 def test_make_key_targets_echo_no_key(tmp_path, target):
     """make prints each recipe line before it runs; a target that expands the key has to be silent."""
     launcher = tmp_path / 'tg-viewer'
-    launcher.write_text('#!/bin/bash\nexit 0\n')
+    launcher.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$0.args"\nexit 0\n')
     launcher.chmod(0o700)
     key = 'cd' * 32
+    # `import` stops at its usage line without a source, before the key is ever expanded.
+    source = tmp_path / 'account-7'
+    source.mkdir()
+    live = tmp_path / 'live container'
+    live.mkdir()
+    (live / '.tempkeyEncrypted.v2').write_bytes(b'TGKEY003 marker')
+    make_args = {
+        'import': {'SRC': source, 'TG_CONTAINER': live, 'IMPORT_DEST': tmp_path / 'stage'},
+    }.get(target, {})
 
     result = subprocess.run(
-        ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}', f'TG={launcher}'],
+        ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}', f'TG={launcher}',
+         *[f'{name}={value}' for name, value in make_args.items()]],
         cwd=tmp_path, capture_output=True, text=True)
 
     output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    # The recipe ran past its usage and guard lines, where the key is in scope.
+    if target == 'import':
+        assert (tmp_path / 'stage/.tempkeyEncrypted.v2').read_bytes() == b'TGKEY003 marker'
+        recorded = (tmp_path / 'tg-viewer.args').read_text().splitlines()
+        assert any('--device-key' in line for line in recorded), recorded
+    else:
+        assert '--device-key' in (tmp_path / 'tg-viewer.args').read_text()
     assert key not in output
 
 
@@ -1091,3 +1119,87 @@ def test_daemon_cli_does_not_print_the_value_of_an_unknown_option(monkeypatch, c
     assert 'inline-SYNTH-9c1d' not in output, output
     assert 'unrecognized option(s): --pass' in output or '--password is not accepted' in output
     assert started == []
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+def test_key_cli_names_a_truncated_v2_envelope(tmp_path, module):
+    """A v2 file cut short (an interrupted copy) used to fail with the legacy
+    decoder's size limit, which sends people looking for the wrong problem."""
+    backup = make_v2_backup(tmp_path)
+    (backup / '.tempkeyEncrypted.v2').write_bytes(b'TGKEY00')
+
+    result = run_cli(module, backup, '--device-key', DEVICE_KEY.hex())
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    errors = [line for line in output.splitlines() if line.startswith('ERROR:')]
+    assert len(errors) == 1, output
+    assert 'truncated v2 envelope' in errors[0], output
+    assert 'Encrypted tempkey too short' not in output, output
+
+
+@pytest.mark.parametrize('target', ['decrypt', 'parse', 'full', 'daemon', 'install-launchd'])
+def test_make_dry_run_shows_no_key(tmp_path, target):
+    """`make -n` prints every line it would run, @ or not, so the key options are
+    dropped from the recipe in a dry run."""
+    launcher = tmp_path / 'tg-viewer'
+    launcher.write_text('#!/bin/bash\nprintf "%s\\n" "$@" >> "$0.args"\n')
+    launcher.chmod(0o700)
+    key = 'ef' * 32
+
+    dry = subprocess.run(
+        ['make', '-n', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}',
+         f'PASSWORD_FILE={tmp_path / "pass code.txt"}', f'TG={launcher}'],
+        cwd=tmp_path, capture_output=True, text=True)
+    real = subprocess.run(
+        ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}',
+         f'PASSWORD_FILE={tmp_path / "pass code.txt"}', f'TG={launcher}'],
+        cwd=tmp_path, capture_output=True, text=True)
+
+    dry_output = dry.stdout + dry.stderr
+    assert dry.returncode == 0, dry_output
+    assert key not in dry_output, dry_output
+    assert 'pass code' not in dry_output, dry_output
+    assert '--redact' not in dry_output, dry_output
+    # A dry run that silently drops the key looks like a working command; it says so.
+    assert 'dry run' in dry_output, dry_output
+    # The real run still receives the key.
+    assert real.returncode == 0, real.stdout + real.stderr
+    assert (tmp_path / 'tg-viewer.args').exists()
+
+
+@pytest.mark.parametrize('module', KEY_CLIS)
+def test_key_cli_never_masks_a_legacy_envelope_name(tmp_path, module):
+    """The v2 file name check must not swallow a short legacy envelope."""
+    backup = make_v2_backup(tmp_path)
+    (backup / '.tempkeyEncrypted.v2').unlink()
+    (backup / '.tempkeyEncrypted').write_bytes(b'legacy-envelope-bytes')
+
+    result = run_cli(module, backup)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert 'truncated v2' not in output, output
+
+
+def test_daemon_masks_paths_in_the_output_of_its_decrypt_step(tmp_path, monkeypatch, capsys):
+    """Decrypt and parse inherit the daemon's log. The decryptor masks only the
+    snapshot and account names, so the rest of the path still reached the log."""
+    import tool.tg_daemon as tg_daemon
+    snapshots = tmp_path / 'private snapshots dir'
+    snapshots.mkdir()
+    backup = make_v2_backup(snapshots / 'tg_2026-01-02_03-04-05')
+    monkeypatch.setenv('TG_SECURITY_TOOL', keychain_tool(tmp_path, f'printf "%s\\n" {DEVICE_KEY.hex()}\n'))
+
+    assert tg_daemon._run_decrypt_and_parse(REPO_ROOT, backup, ['--redact'], redact=True)
+    daemon_log = capsys.readouterr().out
+
+    assert str(snapshots) not in daemon_log, daemon_log
+    assert 'private snapshots dir' not in daemon_log, daemon_log
+    assert '--device-key' not in daemon_log, daemon_log
+    assert 'Database opened' in daemon_log, daemon_log
+    # The parse step ran to its end and its lines are in the log.
+    assert 'Output: <path>/parsed_data' in daemon_log, daemon_log
+    assert 'Summary: <path>/decrypted_data/decrypt_summary.json' in daemon_log, daemon_log
+    assert 'Using tempkey: <path>/.tempkeyEncrypted.v2' in daemon_log, daemon_log
+    assert 'tg_2026-01-02_03-04-05' in (backup / 'parsed_data/summary.json').read_text()

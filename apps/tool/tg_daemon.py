@@ -170,8 +170,10 @@ def _run_backup_with_link_dest(
         env={**os.environ, "TG_REDACT": "1" if redact else "0"})
     if proc.returncode not in (0, 23, 24):  # 23/24 are rsync-partial codes, fine
         _log(f"backup failed (rc={proc.returncode})")
-        if proc.stderr:
-            _log(f"backup stderr: {proc.stderr.strip()}", redact=redact)
+        # rsync quotes file names, and a name with spaces cannot be told from
+        # the words after it, so under --redact the reason is not repeated here.
+        if proc.stderr and not redact:
+            _log(f"backup stderr: {proc.stderr.strip()}")
         return None
     after = {p.name for p in dest_root.glob("tg_*") if p.is_dir()}
     new_dirs = after - before
@@ -181,16 +183,47 @@ def _run_backup_with_link_dest(
     return dest_root / sorted(new_dirs)[-1]
 
 
-def _run_decrypt_and_parse(repo_root: Path, backup_dir: Path, extra_args: list[str] | None = None) -> bool:
-    """Pipe the new snapshot through decryptor + parser. Returns success."""
+def _run_decrypt_and_parse(
+    repo_root: Path, backup_dir: Path, extra_args: list[str] | None = None, redact: bool = False
+) -> bool:
+    """Pipe the new snapshot through decryptor + parser. Returns success.
+
+    With `redact`, the tools run with their output captured and each line is
+    masked before it is written to the daemon log: the tools mask only the
+    snapshot and account names, not the directories above them. A path the
+    tool already masked as `<path>/...` keeps its tail, because the free-form
+    mask would hide the account and the envelope names the log is read for.
+    """
     apps_dir = repo_root / "apps"
     extra_args = extra_args or []
+    if redact:
+        # The mask helpers read a module flag, so this step masks on its own.
+        redact_lib.set_enabled(True)
     for module in ("tool.tg_appstore_decrypt", "tool.postbox_parser"):
-        proc = subprocess.run(
+        if not redact:
+            proc = subprocess.run(
+                [sys.executable, "-m", module, str(backup_dir), *extra_args],
+                cwd=str(apps_dir),
+                check=False,
+            )
+            if proc.returncode != 0:
+                _log(f"{module} failed (rc={proc.returncode})")
+                return False
+            continue
+        proc = subprocess.Popen(
             [sys.executable, "-m", module, str(backup_dir), *extra_args],
             cwd=str(apps_dir),
-            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
         )
+        for line in proc.stdout:
+            # A path the tool already masked (`<path>/...`) keeps its tail: the
+            # account and the envelope names are what the log is read for.
+            masked = line.rstrip("\n").replace("<path>/", "<path><")
+            masked = redact_lib.location(redact_lib.path(masked))
+            _log(masked.replace("<path><", "<path>/"))
+        proc.wait()
         if proc.returncode != 0:
             _log(f"{module} failed (rc={proc.returncode})")
             return False
@@ -221,9 +254,8 @@ def daemon_loop(
         _log(f"cannot create the snapshot directory ({exc.strerror}), exiting", redact=redact)
         raise SystemExit(1) from None
     _log(
-        f"starting daemon: repo={repo_root}, dest={dest_root}, "
-        f"interval={interval_seconds}s",
-        redact=redact,
+        f"starting daemon: repo={'<path>' if redact else repo_root}, "
+        f"dest={'<path>' if redact else dest_root}, interval={interval_seconds}s"
     )
 
     cycle = 0
@@ -244,7 +276,7 @@ def daemon_loop(
         new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev, redact=redact)
         if new_backup is not None:
             _log(f"snapshot {new_backup.name} decrypts into parsed_data", redact=redact)
-            _run_decrypt_and_parse(repo_root, new_backup, extra_args)
+            _run_decrypt_and_parse(repo_root, new_backup, extra_args, redact=redact)
 
             # Pruning — runs even if SIGTERM cleared _running mid-cycle, since
             # the exit check is at the top of the next iteration.

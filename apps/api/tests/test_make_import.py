@@ -125,7 +125,11 @@ def test_make_import_refuses_a_stage_spelled_with_other_case(tmp_path):
     import os
     source, envelope, launcher = _import_fixture(tmp_path)
     folded = _case_folded(source)
-    if not os.path.samefile(source, folded):
+    try:
+        folded_exists = os.path.samefile(source, folded)
+    except OSError:
+        folded_exists = False
+    if not folded_exists:
         pytest.skip('case-sensitive volume')
     before = envelope.read_bytes()
 
