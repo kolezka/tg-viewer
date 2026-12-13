@@ -748,3 +748,19 @@ def test_make_daemon_target_echoes_no_key_when_silent(tmp_path):
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert key not in output
+
+
+@pytest.mark.parametrize('target', ['full', 'decrypt', 'parse', 'webui', 'dev', 'import'])
+def test_make_key_targets_echo_no_key(tmp_path, target):
+    """make prints each recipe line before it runs; a target that expands the key has to be silent."""
+    launcher = tmp_path / 'tg-viewer'
+    launcher.write_text('#!/bin/bash\nexit 0\n')
+    launcher.chmod(0o700)
+    key = 'cd' * 32
+
+    result = subprocess.run(
+        ['make', '-f', str(REPO_ROOT / 'Makefile'), target, 'DATA=./tg_x', f'DEVICE_KEY={key}', f'TG={launcher}'],
+        cwd=tmp_path, capture_output=True, text=True)
+
+    output = result.stdout + result.stderr
+    assert key not in output

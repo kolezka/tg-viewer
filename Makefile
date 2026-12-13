@@ -31,6 +31,8 @@ IMPORT_SRC   := $(or $(strip $(filter-out import,$(MAKECMDGOALS))),$(SRC))
 
 TG      := ./tg-viewer
 # Key and redaction options, shared by every target that decrypts a snapshot.
+# Targets that expand them run with @: make prints each recipe line before
+# running it, and that line would show the key.
 TG_KEY_OPTS := $(if $(DEVICE_KEY),--device-key '$(DEVICE_KEY)') \
                $(if $(PASSWORD_FILE),--password-file '$(PASSWORD_FILE)') $(if $(REDACT),--redact)
 TG_OPTS := $(if $(ACCOUNT),--account '$(ACCOUNT)') $(if $(PORT),--port '$(PORT)') $(if $(HOST),--host '$(HOST)') \
@@ -67,22 +69,22 @@ backup:  ## Create Telegram backup (DATA=./dest optional)
 
 decrypt:  ## Decrypt databases (DATA=./tg_.../ required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../ required" >&2; exit 2; }
-	$(TG) decrypt '$(DATA)' $(TG_OPTS)
+	@$(TG) decrypt '$(DATA)' $(TG_OPTS)
 
 parse:  ## Parse Postbox binary (DATA=./tg_.../ required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../ required" >&2; exit 2; }
-	$(TG) parse '$(DATA)' $(TG_OPTS)
+	@$(TG) parse '$(DATA)' $(TG_OPTS)
 
 webui:  ## Start web UI (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
-	$(TG) webui '$(DATA)' $(TG_OPTS)
+	@$(TG) webui '$(DATA)' $(TG_OPTS)
 
 dev:  ## FastAPI + Bun HMR dev stack (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
-	$(TG) dev '$(DATA)' $(TG_OPTS)
+	@$(TG) dev '$(DATA)' $(TG_OPTS)
 
 full:  ## Full pipeline: backup → decrypt → parse → webui
-	$(TG) full '$(DATA)' $(TG_OPTS)
+	@$(TG) full '$(DATA)' $(TG_OPTS)
 
 import:  ## Import an already-copied account-* dir + reuse live key, then serve (make import /path/to/account-<id>; use SRC='…' for paths with spaces or leading '-')
 	@src="$(IMPORT_SRC)"; \

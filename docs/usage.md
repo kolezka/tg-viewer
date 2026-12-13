@@ -65,7 +65,7 @@ You can also call the parser directly to use extra flags:
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --account 12103474868840298699) # one account
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --output ../custom-out)         # custom output dir
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password-file "$HOME/.tg-viewer/passcode.txt")  # custom passcode
-(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --device-key file:~/device-key.txt) # v2 key envelope
+(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --device-key "file:$HOME/.tg-viewer/device-key.txt") # v2 key envelope
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --redact)                       # mask paths/IDs in logs
 ```
 
@@ -138,7 +138,7 @@ Use the file forms to keep secrets out of the shell history and the process list
   --device-key "file:$HOME/.tg-viewer/device-key.txt" --password-file "$HOME/.tg-viewer/passcode.txt"
 ```
 
-Omit `--password-file` when no passcode is set and `--device-key` for legacy envelopes. Both Python tools accept the same flags. Inline `--password` and hex `--device-key` still work, but expose the values on the command line.
+Omit `--password-file` when no passcode is set and `--device-key` for legacy envelopes. The Python tools do not expand `~`, so write `$HOME` in their file paths. Both Python tools accept the same flags. Inline `--password` and hex `--device-key` still work, but expose the values on the command line.
 
 ### Telegram 13.3 and later: `.tempkeyEncrypted.v2`
 
@@ -158,7 +158,7 @@ Then run the normal workflow with `--device-key file:PATH`:
 ./tg-viewer decrypt ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt   # a saved snapshot
 ./tg-viewer parse   ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt
 ./tg-viewer --device-key file:~/.tg-viewer/device-key.txt daemon ./tg_continuous 300
-make webui DATA=./data/tg_*/parsed_data DEVICE_KEY=file:~/.tg-viewer/device-key.txt
+make full DEVICE_KEY=file:~/.tg-viewer/device-key.txt
 ```
 
 The v2 envelope is used when both envelope files are present. Delete the exported key file when you are done. The key file contains a secret, so keep it outside any backup directory.

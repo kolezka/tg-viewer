@@ -53,7 +53,7 @@ Output per account in `parsed_data/account-<id>/`: `messages.json`, `peers.json`
 ./tg-viewer clean                                # delete all backup, decrypted and parsed data
 ```
 
-Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id>` folder, a bare numeric id, or a peerName from `accounts-shared-data`), `--redact` (mask ids, keys and paths in CLI output), `--port`, `--host`. `--device-key KEY|file:PATH` supplies the device key for a v2 envelope, `--password PASS` the local passcode.
+Flags for `decrypt`/`parse`/`webui`/`full`: `--account ID|NAME` (an `account-<id>` folder, a bare numeric id, or a peerName from `accounts-shared-data`), `--redact` (mask ids, keys and paths in CLI output), `--port`, `--host`. `--device-key KEY|file:PATH` supplies the device key for a v2 envelope, `--password PASS` or `--password-file PATH` the local passcode.
 
 `make` wraps the same commands with variables (`make webui DATA=./tg_*/parsed_data ACCOUNT=name`, `make daemon DEST=... INTERVAL=...`). `make import /path/to/account-<id>` stages an already-copied account next to the live key envelope (either name) and runs decrypt, parse and webui.
 
