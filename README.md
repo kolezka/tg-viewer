@@ -1,180 +1,56 @@
-```text
-  ████████╗ ██████╗       ██╗   ██╗██╗███████╗██╗    ██╗███████╗██████╔╗
-  ╚══██╔══╝██╔════╝       ██║   ██║██║██╔════╝██║    ██║██╔════╝██╔══██╗
-     ██║   ██║  ███╗█████╗ ██║   ██║██║█████╗  ██║ █╗ ██║█████╗  ██████╔╝
-     ██║   ██║   ██║╚════╝ ╚██╗ ██╔╝██║██╔══╝  ██║███╗██║██╔══╝  ██╔══██╗
-     ██║   ╚██████╔╝        ╚████╔╝ ██║███████╗╚███╔███╔╝███████╗██║  ██║
-     ╚═╝    ╚═════╝          ╚═══╝  ╚═╝╚══════╝ ╚══╝╚══╝ ╚══════╝╚═╝  ╚═╝
-```
-
 # Telegram Data Viewer
 
-[![Project checks](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml/badge.svg)](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml)
+[![Tested with Telegram for macOS 13.5.0 (direct download)](https://img.shields.io/badge/Telegram_for_macOS-13.5.0_tested-1683B5)](docs/telegram-13.5-direct-download.md) [![Project checks](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml/badge.svg?branch=main)](https://github.com/kolezka/tg-viewer/actions/workflows/project-checks.yml)
 
-macOS toolkit for extracting, decrypting, and browsing Telegram messages — including deleted messages and secret chats.
+Browse the Telegram history stored on your Mac. `tg-viewer` copies the local app data into a snapshot, reads the messages and media it contains, and opens a searchable archive in your browser. You can reopen that archive later, even when Telegram is closed. Browsing a snapshot needs no Telegram login or API credentials.
 
-> All processing is local and offline. No network connections, no API calls.
-
-## Search synthetic parsed messages offline
-
-`tg-viewer-search` is installed with the viewer Python package. It needs standard Python SQLite with FTS5 enabled, not SQLCipher or a running server. From a checkout, use `PYTHONPATH=apps python3 -m tg_core.offline_search` in place of `tg-viewer-search`.
-
-```sh
-# Example input: synthetic-a.json contains [{"text":"Fold a paper lantern"}].
-tg-viewer-search build demo.sqlite synthetic-a.json
-tg-viewer-search search demo.sqlite 'paper lantern' --limit 5
-```
-
-`build OUTPUT INPUT [INPUT ...]` reads only the named UTF-8 JSON files, one whole array at a time. Each element must be an object with a string `text`; all other fields are ignored. Empty arrays are valid. Malformed input fails the entire build. The plaintext index stores message text and absolute input paths. The output must not exist; publishing requires hard-link support in its parent directory. To rebuild, choose a new output name.
-
-`search INDEX PHRASE` opens the finished index read-only and prints a JSON array of `{source, offset, text}` matches (or `[]`). A phrase matches adjacent tokens under SQLite's default `unicode61` tokenizer, not arbitrary substrings or FTS operators. Results are ranked by relevance, then insertion order. The limit defaults to 20 (range 1 to 1000). `offset` is the zero-based position in that input array, not a stable message ID. Duplicate inputs and duplicate records are not merged. There is no history or revision tracking.
-
-## Search one imported archive conversation
-
-```sh
-tg-viewer-archive-search ./archive.sqlite '50%_off' --account demo --peer group-a --limit 10
-```
-
-This separate command reads an explicitly named v2 SQLite archive, without opening a client session or building a second plaintext index. From a checkout, use `PYTHONPATH=apps python3 -m tg_core.archive_search`. Both scope flags are required. Matching is a case-sensitive literal substring of **current text**: `%` and `_` have no special meaning. Prior observations are not searched.
-
-JSON output includes `account`, `peer`, `backfill_finished` and `matches`. Each match contains the stable `message_id` within that account and peer, `text`, `source` and `observed_at`. Results are ordered by ascending message ID; `--limit` defaults to 20 and accepts 1 to 1000. An empty list means no match in the imported rows. When `backfill_finished` is false, further imports may add matches. A missing or unsupported archive or a scope never imported is an error, not an empty result.
-
-A rare or absent substring can require scanning the whole selected conversation even with a small limit. FTS could be a future option for larger archives; this command neither requires FTS nor writes an index.
-
-## How it works
-
-The pipeline has two stages:
-
-1. **Extract** (`apps/tool/`) — copy Telegram's data, decrypt the SQLCipher databases, parse the Postbox binary format into JSON.
-2. **View** (`apps/api/` + `apps/web/`) — a FastAPI backend serves the parsed JSON; a React + Bun frontend renders it in the browser.
-
-```mermaid
-flowchart LR
-    A["<b>apps/tool/tg-backup.sh</b><br/>Copy app data"] --> B["<b>apps/tool/tg_appstore_decrypt.py</b><br/>Decrypt SQLCipher"]
-    B --> C["<b>apps/tool/postbox_parser.py</b><br/>Parse messages"]
-    C --> D["<b>apps/api</b> + <b>apps/web</b><br/>Browse in browser"]
-
-    style A fill:#4a9eff,color:#fff,stroke:none
-    style B fill:#ff6b6b,color:#fff,stroke:none
-    style C fill:#ffa94d,color:#fff,stroke:none
-    style D fill:#51cf66,color:#fff,stroke:none
-```
-
-`./tg-viewer full` runs the entire pipeline in one command.
-
-## Snapshot integrity
-
-Every new backup records a `snapshot-manifest.json` before decrypt or parse. Pass the **inner snapshot directory** containing that file, not the destination enclosing it:
-
-```bash
-./tg-viewer verify "$snapshot"
-```
-
-Exit 0 means the recorded paths, regular-file SHA-256 digests and media link targets match. Under `account-*/postbox/media/`, a file symlink is recorded as `{"symlink": "<target>"}` without opening its target. A dangling link records the link text, not evidence that the photo exists. Directory links and symlinks elsewhere in the evidence tree are still rejected. Verification also fails on missing, added or changed evidence, unreadable files, special files, or an absent manifest (including old backups). It ignores the manifest itself and the top-level `decrypted_data/` and `parsed_data/` output directories. It does not check empty directories, ownership, permissions, timestamps or hardlink identity. Keep the snapshot stationary during hashing. Every scan reads every evidence file, including hardlinked files in successive captures.
-
-This checks the bytes **copied**, not whether Telegram's live database was consistent, whether rsync missed a file, or who captured it. Someone able to replace both files and manifest can pass an unanchored check. Keep a protected copy of the original manifest outside the snapshot; its paths may be sensitive.
-
-### Optional RFC 3161 timestamp
-
-With `openssl ts` on PATH, create a binary request outside the snapshot. Nothing contacts a timestamp authority automatically:
-
-```bash
-./tg-viewer timestamp-request "$snapshot" > capture.tsq
-```
-
-Have a trusted TSA sign the query locally, or explicitly send **only the query** to your chosen TSA (HTTP content type `application/timestamp-query`). The query includes the manifest digest and a nonce, not file names or contents. An external TSA sees that digest and your connection details. Retain its DER timestamp response, the request and an independently trusted CA bundle outside the snapshot.
-
-```bash
-./tg-viewer verify-timestamp "$snapshot" capture.tsr trusted-tsa-ca.pem
-openssl ts -verify -queryfile capture.tsq -in capture.tsr -CAfile trusted-tsa-ca.pem
-```
-
-The first command checks the snapshot and binds the signed time to the exact manifest bytes; the second also checks the original request nonce. The TSA must include any required intermediate certificates in its response. A valid timestamp establishes that the digest existed by the TSA's stated time, not when acquisition happened. Offline verification does not fetch revocation information or establish a full chain of custody.
+[Get started](#quick-start) · [Check your Telegram client](#compatibility) · [Read the usage guide](docs/usage.md)
 
 ## Quick start
 
+You need macOS, Python **3.11 or newer**, [Bun](https://bun.sh), and a [supported Telegram client](#compatibility) with local data. Run these commands in Terminal on the Mac that holds the account. Quit Telegram before copying its databases so they are not changing during the backup.
+
 ```bash
-# 1. One-shot setup: creates .venv/, installs Python + Bun deps, builds the frontend
+git clone https://github.com/kolezka/tg-viewer.git
+cd tg-viewer
 ./tg-viewer setup
-source .venv/bin/activate
-
-# 2. Full pipeline: backup → decrypt → parse → web UI on http://127.0.0.1:5000
 ./tg-viewer full
-# For a v2 envelope, approve the Keychain prompt in a logged-in Terminal on the source Mac.
-
-# 3. Clean up when done
-./tg-viewer clean
 ```
 
-> Quit Telegram before running backup to avoid database locks.
+Setup installs dependencies and builds the viewer. On the tested direct-download build, approve the macOS Keychain request if prompted; you do not need to export a key. When `full` asks whether to start the web UI, press **Return**, then open **<http://127.0.0.1:5000>**. If that port is in use, run `./tg-viewer webui /path/to/parsed_data --port 5001` against the snapshot you just created. You don't need to repeat the backup.
 
-`./tg-viewer setup` handles everything: a project-local `.venv/` for the
-Python backend (`apps/api`) and extraction tool (`apps/tool`), plus
-`bun install && bun run build` for the React frontend (`apps/web`).
-On a fresh clone you only need Python 3.11+, Bun, and a working Telegram
-install — `setup` does the rest.
+## What you can do with a snapshot
 
-## Commands
+| Task | Where to start |
+| --- | --- |
+| Find a message without remembering the chat | Search across conversations in **Messages**, or open a specific conversation in **Chats**. |
+| Find a cached attachment | Browse thumbnails in **Media**. A storage record can remain after the file itself is gone. |
+| See what changed between two captures | Run `./tg-viewer ghosts OLD NEW` with two `parsed_data` directories. A message missing from the second snapshot is a difference, not proof of who removed it or why. |
+| Check that a copy still matches the capture | Run `./tg-viewer verify /path/to/snapshot` on the inner directory containing `snapshot-manifest.json`. Keep a protected copy of the original manifest separately. |
+| Use the data outside the viewer | Read the [per-account JSON exports](docs/output-format.md), query the [local API](docs/api.md), or [search from the command line](docs/search-and-integrity.md). |
 
-| Command | Description |
-|---------|-------------|
-| `./tg-viewer full [DIR]` | Run complete workflow: backup, decrypt, parse, web UI |
-| `./tg-viewer backup [DIR]` | Create backup of Telegram data |
-| `./tg-viewer decrypt DIR` | Decrypt databases (`.tempkeyEncrypted` or `.tempkeyEncrypted.v2`) |
-| `./tg-viewer parse DIR` | Parse Postbox binary format into messages/peers/conversations |
-| `./tg-viewer webui DIR` | Start web UI to browse parsed data |
-| `./tg-viewer clean` | Remove all backup, decrypted, and parsed data |
-| `./tg-viewer setup` | Create `.venv/`, install Python + Bun deps, build the frontend |
+The archive reflects **what the Mac retained**. It can include cached secret-chat messages or text left in the local search index. It cannot reconstruct a conversation or attachment that is absent from all available sources.
 
-## Web UI
+## Compatibility
 
-Served at `http://127.0.0.1:5000`. The FastAPI app at `apps/api/` mounts the
-React bundle from `apps/web/dist/` and serves the JSON-over-HTTP API at
-`/api/*`.
+| Telegram client on macOS | What works | Verification scope |
+| --- | --- | --- |
+| **Native direct download, 13.5.0 (build 283726)** | Backup, decrypt, parse and browse with the device-bound `.tempkeyEncrypted.v2` format. | A known message was read in the viewer using a protected key file. A separate run read the key automatically from the logged-in user's Keychain. A real profile with a local passcode was not tested. |
+| **Native Mac App Store, legacy format** | Backup, decrypt, parse and browse snapshots using `.tempkeyEncrypted`. | The legacy path has automated coverage. The 13.5.0 result above is not a test of the current App Store binary. |
+| **Telegram Desktop (`tdata`) and standalone Application Support directories** | Backup only. | Copying these directories does not make their contents browsable. |
 
-| Tab | What it shows |
-|-----|---------------|
-| **Messages** | Flat list of all messages, search across all conversations |
-| **Chats** | Conversation list with type filters (Secret, Cached/Deleted, Users, Channels, Bots, Groups) |
-| **Media** | Grid of every cached file with thumbnails, type filters, and lightbox preview |
-| **Users** | All peers with names, usernames, and phone numbers |
-| **Databases** | Per-account decryption status |
+For a v2 snapshot, copying the container alone is not enough. See the [13.5.0 compatibility notes](docs/telegram-13.5-direct-download.md) for the tested configuration and the [usage guide](docs/usage.md) for authorized key files, local passcodes and unattended runs.
 
-## Supported Telegram versions
+## Working with private data
 
-| Version | Location | Status |
-|---------|----------|--------|
-| App Store build, legacy envelope | `~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram` | Full support |
-| Direct download 13.5.0, v2 envelope | Same container | Known message viewed with an explicit key file; automatic Keychain lookup tested separately in a logged-in Terminal. |
-| Desktop | `~/Library/Application Support/Telegram Desktop` | Backup only |
-| Standalone | `~/Library/Application Support/Telegram` | Backup only |
+Use `tg-viewer` only with accounts and data you are authorized to access. The viewer listens on loopback by default. Keep snapshots, decrypted databases, search indexes and JSON exports in a private location: they can contain readable messages and media. `--redact` masks diagnostic output, **not** the archive or what appears in the browser.
 
-## Roadmap
-
-Planned sources beyond the macOS App Store client:
-
-- **iPhone (iOS)** — extract Telegram data from local iTunes/Finder backups (`~/Library/Application Support/MobileSync/Backup/`), or from a jailbroken device's app container. Targets the same Postbox database format that ships with the iOS app, so most of the existing decrypt + parse pipeline should apply with adjusted paths and a different keychain unwrap step.
-- **Android** — pull Telegram's app data via ADB on rooted devices (`/data/data/org.telegram.messenger/`) or from a full device backup. Android uses a different on-disk schema (SQLite + `cache4.db`, not Postbox), so this needs a separate parser alongside the existing one.
-- **Telegram Desktop (tdesktop)** — the official cross-platform desktop client (distinct from the macOS App Store build that's already supported). Stores data under `tdata/` with its own MTProto-based encryption scheme. Currently `tg-viewer` only backs these directories up; full decrypt + parse support is on the roadmap.
-
-Contributions welcome — see [docs/architecture.md](docs/architecture.md) for the decryption and parsing flow that any new source would need to plug into.
-
-## Requirements
-
-- macOS with Telegram installed
-- Python 3.7+
-- Dependencies: `sqlcipher3`, `cryptography`, `fastapi`, `uvicorn`, `pydantic`
-- Bun (for the React frontend) — install from [bun.sh](https://bun.sh)
+A one-time capture does not require a background service. For recurring snapshots, `./tg-viewer daemon` runs a foreground capture loop. The separate `watcher` command saves newly observed media to a local vault. Run `./tg-viewer help` for capture options before enabling either one. `--account` narrows decryption, parsing and browsing; it does not limit which accounts are copied during backup.
 
 ## Documentation
 
-- [docs/usage.md](docs/usage.md) — step-by-step usage and common scenarios (re-parse, custom passcode, `--redact`, multi-account, jq queries)
-- [docs/architecture.md](docs/architecture.md) — subsystem layout, scripts table, decryption flow, key derivation, Postbox schema
-- [docs/output-format.md](docs/output-format.md) — `parsed_data/` tree and JSON shape of messages and media entries
-- [docs/api.md](docs/api.md) — Swagger / ReDoc / OpenAPI schema endpoints
-- [docs/troubleshooting.md](docs/troubleshooting.md) — common failure modes and fixes
-- [docs/telegram-13.5-direct-download.md](docs/telegram-13.5-direct-download.md): the device-bound key envelope of newer builds: format, access requirements and verified workflows
+- [Usage and troubleshooting](docs/usage.md) · [Common errors and fixes](docs/troubleshooting.md)
+- [Offline search, snapshot verification and optional timestamps](docs/search-and-integrity.md)
+- [System architecture](docs/architecture.md) · [JSON output format](docs/output-format.md) · [HTTP API](docs/api.md)
 
-## License
-
-MIT — see [LICENSE](LICENSE).
+[MIT license](LICENSE)
