@@ -521,6 +521,7 @@ run_daemon() {
     local dest_dir="${1:-$DEFAULT_DAEMON_DEST}"
     local interval="${2:-300}"
     _require_file_secrets daemon
+    [[ "$interval" =~ ^[0-9]+$ ]] || die "daemon interval must be a nonnegative integer"
     title "Periodic backup daemon (dest=$(_redact_path "$dest_dir"), every ${interval}s)"
     mkdir -p "$dest_dir"
     local daemon_arg=()
@@ -703,7 +704,7 @@ main() {
                 shift 2 ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
-            -*) die "Unknown option: ${1%%=*}" ;;
+            -*) die "Unknown option. Run './tg-viewer help' for usage information." ;;
             *) positionals+=("$1"); shift ;;
         esac
     done
@@ -790,9 +791,7 @@ main() {
             show_help
             ;;
         *)
-            echo "Unknown command: $command"
-            echo "Run './tg-viewer help' for usage information"
-            exit 1
+            die "Unknown command. Run './tg-viewer help' for usage information."
             ;;
     esac
 }

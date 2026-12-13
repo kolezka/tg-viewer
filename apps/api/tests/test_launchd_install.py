@@ -415,30 +415,33 @@ def test_install_refuses_an_option_joined_to_its_value_without_printing_the_valu
     output = captured.out + captured.err
     assert exit_info.value.code == 2
     assert value not in output
-    assert "unrecognized option(s):" in output or "must be file:" in output
+    assert "use --password-file" in output or "must be file:" in output
     run.assert_not_called()
     assert not (repo / "apps" / "launchd-bundles").exists()
 
 
-def test_install_refuses_a_stray_argument_without_printing_it(tmp_path, capsys):
-    """argparse echoes an unexpected positional in its error message."""
-    repo = tmp_path / "repo"
-    (repo / ".venv" / "bin").mkdir(parents=True)
-    (repo / ".venv" / "bin" / "python3").touch()
-    fake_home = tmp_path / "home"
-    fake_home.mkdir()
-    value = 'synthetic-stray-argument-3d61'
-    argv = ["tool.launchd_install", "install", "--repo", str(repo), value]
-    with (patch.object(launchd_install.Path, "home", return_value=fake_home),
-          patch.object(launchd_install.subprocess, "run") as run,
-          patch.object(launchd_install.sys, "argv", argv)):
-        with pytest.raises(SystemExit) as exit_info:
-            launchd_install.main()
+@pytest.mark.parametrize(('argv', 'diagnostic'), [
+    (['install', '--password', '-synthetic-marker'], 'use --password-file'),
+    (['install', '--device-key', '-synthetic-marker'], 'invalid arguments'),
+    (['install', '--password-file', '-synthetic-marker'], 'invalid arguments'),
+    (['install', '--password-file', '~synthetic-marker/passcode'], '--password-file path could not be resolved'),
+    (['install', 'synthetic-marker'], 'invalid arguments'),
+    (['install', '--synthetic-marker=value'], 'invalid arguments'),
+    (['synthetic-marker'], 'invalid arguments'),
+    (['status', 'synthetic-marker'], 'invalid arguments'),
+    (['uninstall', '-synthetic-marker'], 'invalid arguments'),
+])
+def test_launchd_cli_argument_errors_do_not_echo_input(monkeypatch, capsys, argv, diagnostic):
+    called = []
+    for command in ('install', 'status', 'uninstall'):
+        monkeypatch.setattr(launchd_install, command, lambda *args: called.append(args))
+    monkeypatch.setattr(_sys, 'argv', ['tool.launchd_install', *argv])
+
+    with pytest.raises(SystemExit) as exit_info:
+        launchd_install.main()
 
     captured = capsys.readouterr()
-    output = captured.out + captured.err
     assert exit_info.value.code == 2
-    assert value not in output
-    assert "unexpected argument(s)" in output
-    run.assert_not_called()
-    assert not (repo / "apps" / "launchd-bundles").exists()
+    assert 'synthetic-marker' not in captured.out + captured.err
+    assert diagnostic in captured.err
+    assert called == []

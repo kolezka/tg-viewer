@@ -1174,6 +1174,21 @@ def test_launcher_refuses_an_inline_secret_for_persistent_targets(tmp_path, comm
     assert not any('--repo' in call or 'install' in call for call in calls), calls
 
 
+def test_launcher_refuses_a_malformed_daemon_interval_before_creating_the_destination(tmp_path):
+    dest = tmp_path / 'fixture destination'
+    _, calls = _launcher_spy(tmp_path, 'tool.tg_daemon')
+
+    result = _run_launcher(tmp_path, 'daemon', str(dest), 'synthetic-marker')
+
+    output = result.stdout + result.stderr
+    assert 'synthetic-marker' not in output, output
+    assert result.returncode == 1, output
+    assert 'daemon interval must be a nonnegative integer' in output, output
+    assert not dest.exists()
+    recorded = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    assert not any(argv[:2] == ['-m', 'tool.tg_daemon'] for argv in recorded)
+
+
 def test_launcher_accepts_a_secret_file_for_persistent_targets(tmp_path):
     dest = tmp_path / 'capture'
     key_file = tmp_path / 'device key.txt'
@@ -1210,21 +1225,23 @@ def test_launcher_reports_an_option_without_a_value(tmp_path, option, requiremen
     assert not (tmp_path / 'calls.txt').exists()
 
 
-@pytest.mark.parametrize('option', ['--device-key', '--password', '--password-file'])
-def test_launcher_does_not_print_the_value_of_an_unknown_option(tmp_path, option):
-    """`--password=value` is not an option the launcher knows. It names the
-    option alone; the value after `=` is a secret that belongs in neither
-    the terminal nor a shell log."""
-    # A synthetic marker, not a credential: it stands in for a refused option value.
-    secret = 'equals-form-marker-41c9'
-    _launcher_spy(tmp_path, 'tool.tg_appstore_decrypt')
+@pytest.mark.parametrize(('argv', 'diagnostic'), [
+    (['decrypt', 'backup', '--device-key=synthetic-marker'], 'Unknown option'),
+    (['decrypt', 'backup', '--password=synthetic-marker'], 'Unknown option'),
+    (['decrypt', 'backup', '--password-file=synthetic-marker'], 'Unknown option'),
+    (['daemon', '-synthetic-marker'], 'Unknown option'),
+    (['install-launchd', '--synthetic-marker=value'], 'Unknown option'),
+    (['synthetic-marker'], 'Unknown command'),
+])
+def test_launcher_does_not_echo_unrecognized_arguments(tmp_path, argv, diagnostic):
+    _launcher_spy(tmp_path, 'tool.launchd_install')
 
-    result = _run_launcher(tmp_path, 'decrypt', 'backup', f'{option}={secret}')
+    result = _run_launcher(tmp_path, *argv)
 
     output = result.stdout + result.stderr
     assert result.returncode != 0, output
-    assert secret not in output, output
-    assert f'Unknown option: {option}' in output, output
+    assert 'synthetic-marker' not in output, output
+    assert diagnostic in output, output
     assert not (tmp_path / 'calls.txt').exists()
 
 
@@ -1291,24 +1308,30 @@ def test_daemon_cli_refuses_an_inline_secret(tmp_path, monkeypatch, option, caps
     assert started == []
 
 
-@pytest.mark.parametrize('argv', [
-    ['--dest', '/nonexistent', '--pass', 'inline-SYNTH-9c1d'],
-    ['--dest', '/nonexistent', '--password=inline-SYNTH-9c1d'],
+@pytest.mark.parametrize(('argv', 'diagnostic'), [
+    (['--pass', 'synthetic-marker'], 'invalid arguments'),
+    (['--password=synthetic-marker'], 'use --password-file'),
+    (['--password', '-synthetic-marker'], 'use --password-file'),
+    (['--device-key', '-synthetic-marker'], 'invalid arguments'),
+    (['--password-file', '-synthetic-marker'], 'invalid arguments'),
+    (['--password-file', '~synthetic-marker/passcode'], '--password-file path could not be resolved'),
+    (['--interval', 'synthetic-marker'], 'invalid arguments'),
+    (['synthetic-marker'], 'invalid arguments'),
+    (['--synthetic-marker=value'], 'invalid arguments'),
 ])
-def test_daemon_cli_does_not_print_the_value_of_an_unknown_option(monkeypatch, capsys, argv):
-    """argparse quotes every unknown argument in its error, value included."""
+def test_daemon_cli_argument_errors_do_not_echo_input(monkeypatch, capsys, argv, diagnostic):
     import tool.tg_daemon as tg_daemon
     started = []
     monkeypatch.setattr(tg_daemon, 'daemon_loop', lambda **kwargs: started.append(kwargs))
-    monkeypatch.setattr(sys, 'argv', ['tg_daemon', *argv])
+    monkeypatch.setattr(sys, 'argv', ['tg_daemon', '--dest', '/nonexistent', *argv])
 
     with pytest.raises(SystemExit) as exit_info:
         tg_daemon.main()
 
-    output = capsys.readouterr().err
+    captured = capsys.readouterr()
     assert exit_info.value.code == 2
-    assert 'inline-SYNTH-9c1d' not in output, output
-    assert 'unrecognized option(s): --pass' in output or '--password is not accepted' in output
+    assert 'synthetic-marker' not in captured.out + captured.err
+    assert diagnostic in captured.err
     assert started == []
 
 

@@ -20,7 +20,6 @@ remains greppable. SIGTERM exits cleanly between cycles.
 """
 from __future__ import annotations
 
-import argparse
 import os
 import shutil
 import signal
@@ -32,6 +31,7 @@ from pathlib import Path
 from typing import Iterable
 
 from . import redact as redact_lib
+from .capture_cli import CaptureArgumentParser, RefuseInlinePassword, resolve_cli_path
 
 
 _running = True
@@ -361,32 +361,20 @@ def daemon_loop(
 
 
 def main() -> None:  # pragma: no cover — entrypoint
-    parser = argparse.ArgumentParser(description="tg-viewer periodic backup daemon")
+    parser = CaptureArgumentParser(prog="tool.tg_daemon", description="tg-viewer periodic backup daemon",
+                                   allow_abbrev=False)
     parser.add_argument("--dest", required=True, help="Snapshot root directory")
     parser.add_argument("--repo", default=".", help="Path to tg-viewer repo root")
     parser.add_argument("--interval", type=int, default=300, help="Seconds between cycles")
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
     parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots, only as file:PATH (hex is refused)")
     parser.add_argument("--redact", action="store_true", help="Mask paths and ids in the output of the backup, decrypt and parse steps")
-    password = parser.add_mutually_exclusive_group()
-    password.add_argument("--password", help="Refused: use --password-file")
-    password.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
-    parser.allow_abbrev = False
-    # argparse quotes every unknown argument in its error message, which may
-    # be an option value that holds a secret. Unknown tokens are refused by name.
-    known_options = {"--dest", "--repo", "--interval", "--once", "--device-key", "--redact",
-                     "--password", "--password-file", "-h", "--help"}
-    unknown = [a for a in sys.argv[1:] if a.startswith("-") and a.split("=", 1)[0] not in known_options]
-    if unknown:
-        parser.exit(2, "tg_daemon: unrecognized option(s): {}. "
-                       "The key goes in only as file:PATH and the passcode as --password-file PATH.\n".format(
-                           ", ".join(a.split("=", 1)[0] for a in unknown)))
+    parser.add_argument("--password", nargs="?", action=RefuseInlinePassword, help="Refused: use --password-file")
+    parser.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
     args = parser.parse_args()
 
     if args.device_key and not args.device_key.startswith("file:"):
-        parser.error("--device-key must be file:PATH: the daemon shows its arguments in the process list")
-    if args.password is not None:
-        parser.error("--password is not accepted: the daemon shows its arguments in the process list; use --password-file")
+        parser.refuse("--device-key must be file:PATH: the daemon shows its arguments in the process list")
 
     extra_args: list[str] = []
     if args.redact:
@@ -394,26 +382,20 @@ def main() -> None:  # pragma: no cover — entrypoint
     if args.device_key:
         # The tools run with apps/ as their working directory, so a key file
         # path has to be absolute before it is handed over.
-        extra_args += ["--device-key", _absolute_key_reference(args.device_key)]
-    if args.password is not None:
-        extra_args += ["--password", args.password]
+        key_path = resolve_cli_path(parser, "--device-key", args.device_key[5:], expand_user=True)
+        extra_args += ["--device-key", f"file:{key_path}"]
     if args.password_file is not None:
-        extra_args += ["--password-file", str(Path(args.password_file).expanduser().resolve())]
+        password_path = resolve_cli_path(parser, "--password-file", args.password_file, expand_user=True)
+        extra_args += ["--password-file", str(password_path)]
 
     daemon_loop(
-        repo_root=Path(args.repo).resolve(),
-        dest_root=Path(args.dest).resolve(),
+        repo_root=resolve_cli_path(parser, "--repo", args.repo),
+        dest_root=resolve_cli_path(parser, "--dest", args.dest),
         interval_seconds=args.interval,
         max_cycles=1 if args.once else None,
         extra_args=extra_args,
         redact=args.redact,
     )
-
-
-def _absolute_key_reference(value: str) -> str:
-    if value.startswith("file:"):
-        return f"file:{Path(value[5:]).expanduser().resolve()}"
-    return value
 
 
 if __name__ == "__main__":
