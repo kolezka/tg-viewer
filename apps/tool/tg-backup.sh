@@ -68,7 +68,7 @@ RSYNC_OPTS=(
   --ignore-errors
   --exclude='*_partial.*'
 )
-if [[ "$BATCH_MODE" == false ]]; then
+if [[ "$BATCH_MODE" == false && "${TG_REDACT:-0}" != "1" ]]; then
   RSYNC_OPTS+=(--progress)
 fi
 
@@ -142,7 +142,13 @@ for path in "${TG_PATHS[@]}"; do
   fi
 done
 
-[[ -n "$SOURCE" ]] || die "No Telegram data directory found. Paths checked:\n$(printf '  %s\n' "${TG_PATHS[@]}")"
+if [[ -z "$SOURCE" ]]; then
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "No Telegram data directory found; checked paths withheld by --redact"
+  else
+    die "No Telegram data directory found. Paths checked:\n$(printf '  %s\n' "${TG_PATHS[@]}")"
+  fi
+fi
 
 log "Found Telegram data at: $(_redact_path "$SOURCE")"
 
@@ -150,7 +156,11 @@ log "Found Telegram data at: $(_redact_path "$SOURCE")"
 # App Store layout: <SOURCE>/appstore/account-<id>/postbox/db/db_sqlite
 APPSTORE_DIR="$SOURCE/appstore"
 if [[ ! -d "$APPSTORE_DIR" ]]; then
-  die "Expected appstore directory not found at: $APPSTORE_DIR"
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "Expected appstore directory not found; path withheld by --redact"
+  else
+    die "Expected appstore directory not found at: $APPSTORE_DIR"
+  fi
 fi
 
 ACCOUNT_DIRS=()
@@ -159,7 +169,11 @@ for d in "$APPSTORE_DIR"/account-*; do
 done
 
 if [[ ${#ACCOUNT_DIRS[@]} -eq 0 ]]; then
-  die "No account directories found in $APPSTORE_DIR"
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "No account directories found; path withheld by --redact"
+  else
+    die "No account directories found in $APPSTORE_DIR"
+  fi
 fi
 
 # Read peerName from accounts-shared-data for nicer labels

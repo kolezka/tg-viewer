@@ -87,7 +87,11 @@ def _safe_diagnostic(line: str) -> str | None:
         return "v2 envelope authentication failed"
     if text.startswith("ERROR: ") or text.startswith("WARNING: "):
         return None
-    if has_error_prefix and text.startswith("Keychain approval timed out after ") and text.endswith(" seconds"):
+    if (
+        has_error_prefix
+        and text.startswith(".tempkeyEncrypted.v2 needs the device key: Keychain approval timed out after ")
+        and text.endswith(" seconds.")
+    ):
         return "Keychain approval timed out"
     if has_error_prefix and "is a truncated v2 envelope:" in text:
         return "truncated v2 envelope"
@@ -261,13 +265,10 @@ def _run_backup_with_link_dest(
 def _run_decrypt_and_parse(
     repo_root: Path, backup_dir: Path, extra_args: list[str] | None = None, redact: bool = False
 ) -> bool:
-    """Pipe the new snapshot through decryptor + parser. Returns success.
+    """Run the paired decrypt-and-parse child, returning success.
 
-    With `redact`, the tools run with their output captured and each line is
-    masked before it is written to the daemon log: the tools mask only the
-    snapshot and account names, not the directories above them. A path the
-    tool already masked as `<path>/...` keeps its tail, because the free-form
-    mask would hide the account and the envelope names the log is read for.
+    Redacted mode captures output and emits only fixed allowlisted diagnostics;
+    arbitrary child lines and path tails never reach the daemon log.
     """
     apps_dir = repo_root / "apps"
     module = "tool.tg_appstore_decrypt"
