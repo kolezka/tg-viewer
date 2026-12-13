@@ -21,6 +21,6 @@ For `.tempkeyEncrypted.v2` or a missing `appstore` directory on the Telegram 13.
 <summary><b>Custom passcode set</b></summary>
 
 - Use `./tg-viewer decrypt ./data --password-file "$HOME/.tg-viewer/passcode.txt"`. The file must contain the exact UTF-8 passcode, with no added newline.
-- For a `TGKEY003` envelope, also pass `--device-key "file:$HOME/.tg-viewer/device-key.txt"`. The file forms keep the secrets out of the shell history and the process list.
+- For a `TGKEY003` envelope, approve the Keychain prompt on the source Mac. If using a protected export instead, pass `--device-key "file:$HOME/.tg-viewer/device-key.txt"`. The file forms keep the secrets out of the shell history and the process list.
 
 </details>

@@ -193,13 +193,8 @@ OPTIONS:
                         or a peerName from accounts-shared-data (e.g. tehacepol).
     --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
     --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
-                        Prefer file:PATH to a text file with 64 hex characters.
-                        Export it on the Mac that runs Telegram:
-                          (umask 077; mkdir -p ~/.tg-viewer && \
-                            security find-generic-password \
-                            -s "org.telegram.database.device-key.v1" \
-                            -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)
-                        Delete the file when you are done.
+                        Omit to request access from the local Keychain (default: profile.stable).
+                        For an authorized export use file:PATH to a protected hex key file.
     --password-file PATH  Read the exact UTF-8 local passcode from PATH.
                         Do not add a trailing newline unless it is part of the passcode.
     --password PASS     Inline local passcode. Prefer --password-file.

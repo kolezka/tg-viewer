@@ -1,6 +1,6 @@
 # Telegram 13.5 direct-download compatibility
 
-**Status: backup, decrypt and parse now run on the direct-download build when the device key is supplied. Viewing a known message in the web UI is still unverified.** This note tracks [issue #47](https://github.com/kolezka/tg-viewer/issues/47) for the direct-download macOS build. It does not establish when the format changed or what the App Store build does.
+**Status: the owner viewed a known test message from build 283726. Keychain lookup without a key file was verified in a separate run.** This note tracks [issue #47](https://github.com/kolezka/tg-viewer/issues/47) for the direct-download macOS build. It does not establish when the format changed or what the App Store build does.
 
 ## Target and evidence
 
@@ -14,7 +14,7 @@ The input was `Telegram-13.5.0.283726.app.zip`, SHA-256 `22d3f1f6af7a04841829d4d
 
 A flavour name is not an observed filesystem write. An export menu label does not establish that the action is enabled for a given account, what JSON it produces, or that `tg-viewer` can import it.
 
-## What the viewer does today
+## Historical directory and backup checks
 
 Tested at `723949d` with synthetic files and no live account:
 
@@ -54,23 +54,19 @@ In the device-bound `TGKEY003` builder, the default passcode produces a zero ite
 Key schedule, from `envelopeKeyLocked:passcode:` and its helpers:
 
 - No local passcode: `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3")`.
-- With a local passcode: `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3" || PBKDF2-HMAC-SHA256(passcode, salt, iterations))`. The decompiled app helper builds the message as the label with the derived bytes appended and keys the HMAC with the device key. A non-zero iteration count below 600000 is rejected.
+- With a local passcode: `keyMaterial = HMAC-SHA256(deviceKey, "telegram.database.kek.v3" || PBKDF2-HMAC-SHA256(passcode, salt, iterations))`. The decompiled app helper builds the message as the label with the derived bytes appended and keys the HMAC with the device key. The viewer accepts only the two counts emitted by this builder, 0 and 600000. An unauthenticated header cannot request more work.
 - `encKey = HMAC-SHA256(keyMaterial, "telegram.database.encryption.v2")`
 - `authKey = HMAC-SHA256(keyMaterial, "telegram.database.authentication.v2")`
 - The device key check holds the first 4 bytes of `HMAC-SHA256(deviceKey, "telegram.database.device-key-check.v3")`, so a candidate key can be tested without decrypting anything.
 
 The device key is 32 random bytes that Telegram stores as a generic password in the macOS Keychain: service `org.telegram.database.device-key.v1`, account `profile.<last path component of the app base path>` (`profile.stable` on the checked Mac). The app queries it with `kSecUseDataProtectionKeychain` set, `kSecAttrSynchronizable` unset, and its shared access group, and adds new items with `kSecAttrAccessibleAfterFirstUnlock`. A consequence for the viewer: a container copy alone cannot decrypt a `TGKEY003` envelope. The keychain entry from the same Mac is also required.
 
-Export it in a Terminal session on the Mac that runs Telegram, allow the access prompt, then pass the file with `--device-key file:PATH`. Delete the export after use. The key opens every account database in that container.
+Normally no export is needed: approve the Keychain prompt in a logged-in Terminal on the source Mac. Treat a separately supplied key file as a secret for all accounts in the container.
 
 Observed on the test Mac (macOS 27.0.1): the keychain item exists (created 2026-12-10 02:38 UTC). Reading its value with `security find-generic-password -w` from an SSH session failed with error 36. In a GUI session the owner exported it successfully. The export was deleted from the Mac after the check.
 
 ## Result on the test account
 
-Parts of the container for the smallest test account were copied from the test Mac to a gitignored directory and were never committed. With the device key, `tool.tg_appstore_decrypt` opened the database (73 schema objects) and `tool.postbox_parser` produced 28 messages across 4 conversations and 254 peers, without an error in `summary.json`. No message text was checked against a known message, and the web UI was not run on this data.
+A run with a protected key file opened the SQLCipher database, parsed 29 messages across four conversations, and showed the expected test message in the web UI. A separate no-key-argument run in a logged-in Terminal parsed 29 messages across four conversations. The second run did not independently recheck the message text in the browser.
 
-## Acceptance test still needed
-
-1. On a disposable macOS profile, use this exact build with a dedicated test account and a chat containing one unique, non-personal message. Record the expected text and the lane used by the app. Do not use a production account or commit any profile, export, key, or binary.
-2. Exercise the normal user-authorized workflow. For an independent reference, if Telegram offers a JSON export for the test account, export only the test conversation and verify that it contains the expected message. Respect any confirmation or delay Telegram requests.
-3. Run the viewer's original backup, decrypt, parse and view workflow with `--device-key`. In the viewer, verify the expected text **in the expected conversation**. Keep the issue open until that succeeds. A successful vendor export is a reference for comparison, not a replacement for this test.
+These checks cover the direct-download build, the observed `stable -> appstore` layout, and a profile without a local passcode. A real passcode-protected v2 envelope and a current App Store build were not part of those checks. The tests use synthetic passcode and legacy fixtures; they do not establish compatibility with every Telegram version or layout.

@@ -86,7 +86,7 @@ If you copied an account directory from another machine and have its `.tempkeyEn
 ```
 tg_imported_docs/
   .tempkeyEncrypted              # required to decrypt (legacy envelope)
-  .tempkeyEncrypted.v2           # newer builds; also needs --device-key, see below
+  .tempkeyEncrypted.v2           # newer builds; reads the local Keychain by default, see below
   account-11371877790030934133/
     postbox/
       db/db_sqlite
@@ -144,28 +144,21 @@ Omit `--password-file` when no passcode is set and `--device-key` for legacy env
 
 Newer Telegram builds store the database key in `.tempkeyEncrypted.v2` (magic `TGKEY003`) instead of `.tempkeyEncrypted`. The envelope is sealed with a device key that Telegram keeps in the macOS Keychain, so a container copy alone cannot be decrypted. The format is documented in [telegram-13.5-direct-download.md](telegram-13.5-direct-download.md).
 
-Export the device key in a Terminal session on the Mac that runs Telegram and allow the access prompt:
+On the Mac that runs Telegram, start `./tg-viewer full` from a logged-in Terminal and approve the macOS Keychain prompt. No export is needed. `full` and each daemon cycle open the envelope once per snapshot. Standalone `decrypt` and `parse` each request access separately. Legacy snapshots do not request Keychain access.
+
+For a saved snapshot, use its actual directory rather than starting another backup:
 
 ```bash
-(umask 077; mkdir -p ~/.tg-viewer && security find-generic-password \
-  -s "org.telegram.database.device-key.v1" -a "profile.stable" -w > ~/.tg-viewer/device-key.txt)
+./tg-viewer decrypt "$SNAPSHOT"
+./tg-viewer parse "$SNAPSHOT"
+./tg-viewer webui "$SNAPSHOT/parsed_data"
 ```
 
-Then run the normal workflow with `--device-key file:PATH`:
+The default lookup is for `profile.stable`. If you know your installation uses a different profile, set `TG_KEYCHAIN_PROFILE` to its suffix in the invoking environment. The viewer does not search other profiles. For an unattended agent, use an explicitly supplied, protected key file if a login-session prompt is unavailable. A file from the wrong profile does not work.
 
-```bash
-./tg-viewer full --device-key file:~/.tg-viewer/device-key.txt
-./tg-viewer decrypt ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt   # a saved snapshot
-./tg-viewer parse   ./data/tg_*/ --device-key file:~/.tg-viewer/device-key.txt
-./tg-viewer --device-key file:~/.tg-viewer/device-key.txt daemon ./tg_continuous 300
-make full DEVICE_KEY=file:~/.tg-viewer/device-key.txt
-```
+If you already have an authorized export, pass `--device-key "file:$HOME/.tg-viewer/device-key.txt"`, or `DEVICE_KEY="file:$HOME/.tg-viewer/device-key.txt"` with Make. Keep it outside the snapshot, readable only by you. When Telegram has a local passcode, also use `--password-file PATH` or `make full PASSWORD_FILE=PATH`. With no local passcode, omit that option.
 
-The v2 envelope is used when both envelope files are present. Delete the exported key file when you are done. The key file contains a secret, so keep it outside any backup directory.
-
-If Telegram asks for a local passcode, add `--password-file PATH` to the same commands (see the passcode section above).
-
-`daemon` and `install-launchd` take the key and the passcode only from a file (`--device-key file:PATH`, `--password-file PATH`), or read the key from the Keychain when no key is given. They refuse both values in plain text: the daemon shows its arguments in the process list, and `install-launchd` writes them into a launcher script that every user of the Mac can read. `make daemon` and `make install-launchd` follow the same rule, so pass `DEVICE_KEY=file:PATH`.
+`daemon` and `install-launchd` refuse inline keys and passcodes. File options refer to paths, not contents: an installed agent needs its configured files to remain available for as long as it runs. The v2 envelope is preferred if both formats exist.
 
 ### Privacy-preserving runs (`--redact`)
 
