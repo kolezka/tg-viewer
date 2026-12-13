@@ -253,12 +253,18 @@ def main() -> None:  # pragma: no cover — entrypoint
     parser.add_argument("--repo", default=".", help="Path to tg-viewer repo root")
     parser.add_argument("--interval", type=int, default=300, help="Seconds between cycles")
     parser.add_argument("--once", action="store_true", help="Run one cycle and exit")
-    parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots (hex or file:PATH)")
+    parser.add_argument("--device-key", help="Device key for .tempkeyEncrypted.v2 snapshots, only as file:PATH (hex is refused)")
     parser.add_argument("--redact", action="store_true", help="Mask paths and ids in the output of the backup, decrypt and parse steps")
     password = parser.add_mutually_exclusive_group()
-    password.add_argument("--password", help="Local passcode for the key envelope. Prefer --password-file.")
+    password.add_argument("--password", help="Refused: use --password-file")
     password.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
+    parser.allow_abbrev = False
     args = parser.parse_args()
+
+    if args.device_key and not args.device_key.startswith("file:"):
+        parser.error("--device-key must be file:PATH: the daemon shows its arguments in the process list")
+    if args.password is not None:
+        parser.error("--password is not accepted: the daemon shows its arguments in the process list; use --password-file")
 
     extra_args: list[str] = []
     if args.redact:

@@ -591,11 +591,13 @@ def test_daemon_cli_forwards_relative_password_file(tmp_path, monkeypatch, passw
     from tool import tg_daemon
 
     backup, password_file, _ = password_backup
+    key_file = tmp_path / 'device-key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         'sys.argv',
         ['tg_daemon', '--dest', str(tmp_path), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
-         '--device-key', DEVICE_KEY.hex(), '--password-file', password_file.name],
+         '--device-key', f'file:{key_file}', '--password-file', password_file.name],
     )
     monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
 
@@ -605,7 +607,7 @@ def test_daemon_cli_forwards_relative_password_file(tmp_path, monkeypatch, passw
         except SystemExit as exc:
             pytest.fail(f'daemon did not process the synthetic backup: exit {exc.code}')
 
-    args = ['--device-key', DEVICE_KEY.hex(), '--password-file', str(password_file.resolve())]
+    args = ['--device-key', f'file:{key_file}', '--password-file', str(password_file.resolve())]
     assert [call.args[0] for call in spy.call_args_list] == [
         [sys.executable, '-m', f'tool.{module}', str(backup), *args] for module in KEY_CLIS
     ]
@@ -804,3 +806,32 @@ def test_launcher_accepts_a_secret_file_for_persistent_targets(tmp_path):
     assert ['-m', 'tool.tg_daemon', '--repo', str(REPO_ROOT), '--dest', str(dest), '--interval', '0',
             '--device-key', f'file:{key_file}', '--password-file', str(passcode_file), '--redact'] in calls
     assert DEVICE_KEY.hex() not in output
+
+
+@pytest.mark.parametrize('option', ['--device-key', '--password'])
+def test_daemon_cli_refuses_an_inline_secret(tmp_path, monkeypatch, option, capsys):
+    """The daemon keeps its arguments in the process list for as long as it runs."""
+    import tool.tg_daemon as tg_daemon
+    value = 'ab' * 32 if option == '--device-key' else 'inline-passcode-9c1d'
+    started = []
+    monkeypatch.setattr(tg_daemon, 'daemon_loop', lambda **kwargs: started.append(kwargs))
+    monkeypatch.setattr(sys, 'argv', ['tg_daemon', '--dest', str(tmp_path), option, value])
+
+    with pytest.raises(SystemExit) as exit_info:
+        tg_daemon.main()
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert exit_info.value.code == 2
+    assert value not in output
+    assert 'process list' in output
+    assert started == []
+
+
+def _no_keychain_env(tmp_path):
+    """A PATH whose `security` answers like a Keychain without the item, so no test reads the real one."""
+    fake = tmp_path / 'nokeychain-bin'
+    fake.mkdir()
+    (fake / 'security').write_text('#!/bin/sh\nexit 44\n')
+    (fake / 'security').chmod(0o700)
+    return {**os.environ, 'PATH': f'{fake}{os.pathsep}{os.environ["PATH"]}'}

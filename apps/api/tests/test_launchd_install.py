@@ -366,3 +366,29 @@ def test_install_without_key_arguments_adds_none(tmp_path):
     assert "--device-key" not in launcher
     assert "--password-file" not in launcher
     assert "--redact" not in launcher
+
+
+@pytest.mark.parametrize(('option', 'value'), [
+    ("--device-key", "ab" * 32), ("--password", "inline-passcode-9c1d"),
+])
+def test_install_refuses_an_inline_secret(tmp_path, option, value, capsys):
+    """The bundle launcher is readable by every user, so no secret may reach its arguments."""
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkey_home = patch.object(launchd_install.Path, "home", return_value=fake_home)
+    monkey_run = patch.object(launchd_install.subprocess, "run")
+    argv = ["tool.launchd_install", "install", option, value, "--repo", str(repo)]
+    with monkey_home, monkey_run as run, patch.object(launchd_install.sys, "argv", argv):
+        with pytest.raises(SystemExit) as exit_info:
+            launchd_install.main()
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert exit_info.value.code == 2
+    assert value not in output
+    assert "PATH" in output
+    run.assert_not_called()
+    assert not (repo / "apps" / "launchd-bundles").exists()

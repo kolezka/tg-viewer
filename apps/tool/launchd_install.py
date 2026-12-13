@@ -306,7 +306,7 @@ def main() -> None:
     )
     p_install.add_argument(
         "--device-key",
-        help="Device key for .tempkeyEncrypted.v2 snapshots. Prefer file:PATH, so the key stays out of the bundle",
+        help="Device key for .tempkeyEncrypted.v2 snapshots, only as file:PATH (hex is refused)",
     )
     p_install.add_argument(
         "--password-file", metavar="PATH", help="File with the exact UTF-8 local passcode"
@@ -317,8 +317,30 @@ def main() -> None:
     sub.add_parser("uninstall", help="Remove the launchd agents")
     sub.add_parser("status", help="Show state of both launchd agents")
 
+    # Without this, argparse accepts `--password` as an abbreviation of --password-file.
+    p_install.allow_abbrev = False
+
+    # argparse quotes every unknown argument in its error message, so an
+    # option it does not know would print its value, which may be a secret.
+    # Unknown options are refused here without their values.
+    raw_argv = sys.argv[1:]
+    if raw_argv and raw_argv[0] == "install":
+        known_options = {"--repo", "--device-key", "--password-file", "--redact", "-h", "--help"}
+        unknown = [a for a in raw_argv[1:] if a.startswith("-") and a.split("=", 1)[0] not in known_options]
+        if unknown:
+            # --password is the option a caller is most likely to pass; its
+            # value would otherwise be printed by argparse.
+            p_install.exit(2, (
+                "tool.launchd_install install: unrecognized option(s): {}. "
+                "The key and the passcode go in only as file:PATH and --password-file PATH."
+                "\n").format(", ".join(unknown)))
+
     args = parser.parse_args()
     if args.cmd == "install":
+        if args.device_key and not args.device_key.startswith("file:"):
+            p_install.error(
+                "--device-key must be file:PATH: the launchd bundle shows every argument it was given"
+            )
         daemon_args: list[str] = []
         if args.device_key:
             # The daemon runs from a different working directory, so a key file
