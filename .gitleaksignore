@@ -1,0 +1,7 @@
+# gitleaks reads this file from the checked out tree. CI scans the whole history
+# of a branch, so an entry stays here for as long as its commit is reachable.
+# Both entries below are synthetic test data, not credentials:
+#   test_tempkey_v2.py:955   a marker string assigned to a variable named `secret`
+#   test_make_import.py:179  a list of two envelope file names
+321e10cb8d0d038e15636ce57d69d374f97456c1:apps/api/tests/test_tempkey_v2.py:generic-api-key:955
+3de44f39ff52b16ef3b3cc88265d64a0cf85ef0e:apps/api/tests/test_make_import.py:generic-api-key:179

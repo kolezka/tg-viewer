@@ -994,7 +994,8 @@ def test_launcher_does_not_print_the_value_of_an_unknown_option(tmp_path, option
     """`--password=value` is not an option the launcher knows. It names the
     option alone; the value after `=` is a secret that belongs in neither
     the terminal nor a shell log."""
-    secret = 'synthetic-equals-secret-41c9'
+    # A synthetic marker, not a credential: it stands in for a refused option value.
+    secret = 'equals-form-marker-41c9'
     _launcher_spy(tmp_path, 'tool.tg_appstore_decrypt')
 
     result = _run_launcher(tmp_path, 'decrypt', 'backup', f'{option}={secret}')
