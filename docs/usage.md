@@ -165,6 +165,8 @@ The v2 envelope is used when both envelope files are present. Delete the exporte
 
 If Telegram asks for a local passcode, add `--password-file PATH` to the same commands (see the passcode section above).
 
+`daemon` and `install-launchd` take the key and the passcode only from a file (`--device-key file:PATH`, `--password-file PATH`), or read the key from the Keychain when no key is given. They refuse both values in plain text: the daemon shows its arguments in the process list, and `install-launchd` writes them into a launcher script that every user of the Mac can read. `make daemon` and `make install-launchd` follow the same rule, so pass `DEVICE_KEY=file:PATH`.
+
 ### Privacy-preserving runs (`--redact`)
 
 Mask account IDs, encryption keys, absolute paths, and personal names in console output — useful for sharing logs or screen-recording:

@@ -74,6 +74,20 @@ _resolve_device_key() {
     fi
 }
 
+# Secrets that a command keeps beyond its own run: the daemon shows its
+# arguments in the process list, and the launchd installer writes them into a
+# launcher script every user can read. Those commands take the key and the
+# passcode only from a file, or from the Keychain when no key is given.
+_require_file_secrets() {
+    local command_name="$1"
+    if [[ -n "${TG_DEVICE_KEY:-}" && "$TG_DEVICE_KEY" != file:* ]]; then
+        die "$command_name does not accept a device key in plain text, because it would be written into the launchd bundle or shown in the process list. Use --device-key file:PATH, or give no key and let the Keychain be read."
+    fi
+    if [[ "${TG_PASSWORD_ARGS[0]:-}" == --password ]]; then
+        die "$command_name does not accept a passcode in plain text, because it would be written into the launchd bundle or shown in the process list. Use --password-file PATH."
+    fi
+}
+
 # Resolve an --account value (peerName, bare id, or account-{id}) to a folder id
 # by reading accounts-shared-data inside the given search dir. Echoes the bare id
 # on success; calls die() on ambiguity / no match / missing file.
@@ -191,6 +205,9 @@ OPTIONS:
 
     Prefer --device-key file:PATH and --password-file PATH to keep both secrets
     out of shell history and process arguments.
+    daemon and install-launchd accept only --device-key file:PATH and
+    --password-file, or no key at all: a key or passcode in plain text would
+    be shown in the process list or written into the launchd bundle.
 
 NOTES:
     • First time? Run: ./tg-viewer setup && ./tg-viewer full
@@ -503,6 +520,7 @@ DEFAULT_VAULT_DIR="$SCRIPT_DIR/tg_vault"
 run_daemon() {
     local dest_dir="${1:-$DEFAULT_DAEMON_DEST}"
     local interval="${2:-300}"
+    _require_file_secrets daemon
     title "Periodic backup daemon (dest=$(_redact_path "$dest_dir"), every ${interval}s)"
     mkdir -p "$dest_dir"
     local daemon_arg=()
@@ -754,6 +772,7 @@ main() {
             ;;
         install-launchd)
             check_dependencies
+            _require_file_secrets install-launchd
             install_arg=()
             [[ -n "${TG_DEVICE_KEY:-}" ]] && install_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
             [[ "${TG_REDACT:-0}" == "1" ]] && install_arg+=(--redact)
