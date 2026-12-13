@@ -290,7 +290,7 @@ def main() -> None:  # pragma: no cover — entrypoint
     if args.password is not None:
         extra_args += ["--password", args.password]
     if args.password_file is not None:
-        extra_args += ["--password-file", str(Path(args.password_file).resolve())]
+        extra_args += ["--password-file", str(Path(args.password_file).expanduser().resolve())]
 
     daemon_loop(
         repo_root=Path(args.repo).resolve(),

@@ -890,20 +890,21 @@ def test_make_key_targets_echo_no_key(tmp_path, target):
 
 
 @pytest.mark.parametrize('command', [['daemon'], ['install-launchd']])
-@pytest.mark.parametrize('option', ['--device-key', '--password'])
-def test_launcher_refuses_an_inline_secret_for_persistent_targets(tmp_path, command, option):
+@pytest.mark.parametrize(('option', 'refusal'), [
+    ('--device-key', 'does not accept a device key in plain text'),
+    ('--password', 'does not accept a passcode in plain text'),
+])
+def test_launcher_refuses_an_inline_secret_for_persistent_targets(tmp_path, command, option, refusal):
     """A hex key or an inline passcode would be written into the launchd bundle or the process list."""
     _launcher_spy(tmp_path, 'tool.launchd_install')
     secret = 'ab' * 32 if option == '--device-key' else 'inline-passcode-9c1d'
-    secret_file = tmp_path / 'secret.txt'
-    secret_file.write_text(secret)
 
     result = _run_launcher(tmp_path, command[0], option, secret)
 
     output = result.stdout + result.stderr
     assert result.returncode != 0, output
     assert secret not in output
-    assert 'plain text' in output, output
+    assert refusal in output, output
     # The launcher runs its Python version probe first; the command itself must not start.
     calls = [json.loads(line) for line in (tmp_path / 'calls.txt').read_text().splitlines()] \
         if (tmp_path / 'calls.txt').exists() else []
@@ -927,6 +928,39 @@ def test_launcher_accepts_a_secret_file_for_persistent_targets(tmp_path):
     assert ['-m', 'tool.tg_daemon', '--repo', str(REPO_ROOT), '--dest', str(dest), '--interval', '0',
             '--device-key', f'file:{key_file}', '--password-file', str(passcode_file), '--redact'] in calls
     assert DEVICE_KEY.hex() not in output
+
+
+@pytest.mark.parametrize(('option', 'requirement'), [
+    ('--port', 'a value'), ('--host', 'a value'), ('--account', 'a value'),
+    ('--device-key', 'a key or file:PATH'),
+])
+def test_launcher_reports_an_option_without_a_value(tmp_path, option, requirement):
+    """A missing value used to end `--device-key` with an unbound variable error."""
+    _launcher_spy(tmp_path, 'tool.tg_appstore_decrypt')
+
+    result = _run_launcher(tmp_path, 'decrypt', 'backup', option)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert f'{option} requires {requirement}' in output, output
+    assert 'unbound variable' not in output, output
+    assert not (tmp_path / 'calls.txt').exists()
+
+
+def test_daemon_cli_expands_the_home_directory_in_a_password_file(tmp_path, monkeypatch):
+    """The passcode file path is handed to two other programs, so it is resolved once, here."""
+    import tool.tg_daemon as tg_daemon
+    home = tmp_path / 'home'
+    home.mkdir()
+    (home / 'passcode.txt').write_text('synthetic-passcode')
+    monkeypatch.setenv('HOME', str(home))
+    started = []
+    monkeypatch.setattr(tg_daemon, 'daemon_loop', lambda **kwargs: started.append(kwargs))
+    monkeypatch.setattr(sys, 'argv', ['tg_daemon', '--dest', str(tmp_path), '--password-file', '~/passcode.txt'])
+
+    tg_daemon.main()
+
+    assert started[0]['extra_args'] == ['--password-file', str(home / 'passcode.txt')]
 
 
 @pytest.mark.parametrize('option', ['--device-key', '--password'])

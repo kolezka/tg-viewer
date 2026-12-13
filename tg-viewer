@@ -685,10 +685,12 @@ main() {
     TG_PASSWORD_ARGS=()
     while [[ $# -gt 0 ]]; do
         case $1 in
-            --port) port="$2"; shift 2 ;;
-            --host) host="$2"; shift 2 ;;
-            --account) account_raw="$2"; shift 2 ;;
-            --device-key) device_key="$2"; shift 2 ;;
+            --port) [[ $# -ge 2 ]] || die "--port requires a value"; port="$2"; shift 2 ;;
+            --host) [[ $# -ge 2 ]] || die "--host requires a value"; host="$2"; shift 2 ;;
+            --account) [[ $# -ge 2 ]] || die "--account requires a value"; account_raw="$2"; shift 2 ;;
+            --device-key)
+                [[ $# -ge 2 && -n "${2:-}" ]] || die "--device-key requires a key or file:PATH (pass no key to read it from the Keychain)"
+                device_key="$2"; shift 2 ;;
             --password)
                 [[ "${TG_PASSWORD_ARGS[0]:-}" != --password-file ]] || die "Choose --password or --password-file, not both"
                 [[ $# -ge 2 ]] || die "--password requires a value"
