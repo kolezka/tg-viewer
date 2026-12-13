@@ -135,7 +135,8 @@ def build_app_bundle(
 
 
 def install(repo_root: Path, daemon_args: list[str] | None = None) -> None:
-    venv_python = repo_root / ".venv" / "bin" / "python3"
+    venv_root = Path(os.environ.get('TG_VENV_DIR') or repo_root / '.venv').absolute()
+    venv_python = venv_root / 'bin' / 'python3'
     if not venv_python.exists():
         print(
             f".venv missing at {venv_python} — run ./tg-viewer setup first",
