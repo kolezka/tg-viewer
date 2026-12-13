@@ -138,3 +138,78 @@ def test_make_import_refuses_a_stage_spelled_with_other_case(tmp_path):
     assert envelope.read_bytes() == before
     assert not (source / '.tempkeyEncrypted').exists()
     assert not (source / 'nested').exists()
+
+
+def test_make_import_refuses_a_stage_that_is_an_alias_into_the_live_container(tmp_path):
+    """A symlink outside the live container can point straight at a directory
+    inside it. The guard has to follow the link before it walks the ancestors."""
+    source, envelope, launcher = _import_fixture(tmp_path)
+    (source / 'nested').mkdir()
+    alias = tmp_path / 'outside-alias'
+    alias.symlink_to(source / 'nested', target_is_directory=True)
+    before = envelope.read_bytes()
+
+    result = _run_import(('SRC', source), ('TG_CONTAINER', source), ('IMPORT_DEST', alias),
+                         ('DEVICE_KEY', 'file:/nonexistent'), ('TG', launcher), cwd=tmp_path)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert 'live Telegram container' in output, output
+    assert sorted(p.name for p in (source / 'nested').iterdir()) == [], 'staged inside the live container'
+    assert envelope.read_bytes() == before
+
+
+def test_make_import_stops_when_the_staged_envelope_cannot_be_published(tmp_path):
+    """A failed rename or a failed removal of the stale envelope used to be
+    followed by decrypt against whatever the stage held."""
+    source, envelope, launcher = _import_fixture(tmp_path)
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    stale = stage / '.tempkeyEncrypted'
+    stale.mkdir()
+    (stale / 'keep').write_text('sentinel')
+
+    result = _run_import(('SRC', source), ('TG_CONTAINER', source), ('IMPORT_DEST', stage),
+                         ('DEVICE_KEY', 'file:/nonexistent'), ('TG', launcher), cwd=tmp_path)
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert 'cannot remove the stale .tempkeyEncrypted' in output, output
+    assert (stale / 'keep').exists(), 'rm -f would have removed the directory contents'
+    assert sorted(p.name for p in stage.iterdir()) == ['.tempkeyEncrypted', '.tempkeyEncrypted.v2']
+    assert not (tmp_path / 'tg-viewer.args').exists(), 'decrypt ran against an unfinished stage'
+
+
+def test_make_import_ignores_a_link_planted_at_the_old_staging_name(tmp_path):
+    """The envelope used to be copied to `<stage>/<envelope>.tmp`, a name that
+    anyone with write access to the stage could replace with a link. The copy
+    now goes to a fresh private file, so the planted link is neither followed
+    nor overwritten."""
+    source, envelope, launcher = _import_fixture(tmp_path)
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    planted_target = tmp_path / 'planted-target.txt'
+    planted_target.write_text('sentinel')
+    (stage / '.tempkeyEncrypted.v2.tmp').symlink_to(planted_target)
+
+    result = _run_import(('SRC', source), ('TG_CONTAINER', source), ('IMPORT_DEST', stage),
+                         ('DEVICE_KEY', 'file:/nonexistent'), ('TG', launcher), cwd=tmp_path)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert planted_target.read_text() == 'sentinel', 'the copy followed the planted link'
+    assert (stage / '.tempkeyEncrypted.v2').read_bytes() == envelope.read_bytes()
+
+
+def test_make_import_leaves_no_staging_file_behind(tmp_path):
+    """The envelope is copied to a private temporary file before it replaces the staged one."""
+    source, envelope, launcher = _import_fixture(tmp_path)
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+
+    result = _run_import(('SRC', source), ('TG_CONTAINER', source), ('IMPORT_DEST', stage),
+                         ('DEVICE_KEY', 'file:/nonexistent'), ('TG', launcher), cwd=tmp_path)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert sorted(p.name for p in stage.iterdir()) == ['.tempkeyEncrypted.v2', 'account-1']

@@ -101,12 +101,13 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	live_id=$$(stat -L -f "%d:%i" "$(TG_CONTAINER)") || exit 2; \
 	case ",$(IMPORT_DEST)," in *..*) echo "refusing: IMPORT_DEST must not contain '..'" >&2; exit 2 ;; esac; \
 	dest="$(IMPORT_DEST)"; case "$$dest" in /*) ;; *) dest="$$(cd "$(CURDIR)" && pwd -P)/$$dest" ;; esac; \
-	probe="$$dest"; inside=0; \
+	probe="$$dest"; \
+	while [ ! -e "$$probe" ]; do parent=$$(dirname "$$probe"); [ "$$parent" != "$$probe" ] || break; probe="$$parent"; done; \
+	if [ -e "$$probe" ]; then probe=$$(cd -P "$$probe" && pwd -P) || exit 2; fi; \
+	inside=0; \
 	while [ "$$probe" != "/" ]; do \
-	  if [ -e "$$probe" ]; then \
-	    probe_id=$$(stat -L -f "%d:%i" "$$probe") || exit 2; \
-	    [ "$$probe_id" = "$$live_id" ] && { inside=1; break; }; \
-	  fi; \
+	  probe_id=$$(stat -L -f "%d:%i" "$$probe") || exit 2; \
+	  [ "$$probe_id" = "$$live_id" ] && { inside=1; break; }; \
 	  probe=$$(dirname "$$probe"); \
 	done; \
 	if [ "$$inside" = 1 ]; then \
@@ -116,17 +117,18 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	fi; \
 	mkdir -p "$(IMPORT_DEST)"; \
 	staged_key="$(IMPORT_DEST)/$$(basename "$$key")"; \
-	if ! cp "$$key" "$$staged_key.tmp"; then \
-	  rm -f "$$staged_key.tmp"; echo "cannot copy the live key envelope into the stage" >&2; exit 2; \
+	staging=$$(mktemp "$(IMPORT_DEST)/.staged-key.XXXXXX") || { echo "cannot create a staging file in IMPORT_DEST" >&2; exit 2; }; \
+	if ! cp "$$key" "$$staging"; then \
+	  rm -f "$$staging"; echo "cannot copy the live key envelope into the stage" >&2; exit 2; \
 	fi; \
-	if ! cmp -s "$$key" "$$staged_key.tmp"; then \
-	  rm -f "$$staged_key.tmp"; echo "staged key envelope does not match the live one" >&2; exit 2; \
+	if ! cmp -s "$$key" "$$staging"; then \
+	  rm -f "$$staging"; echo "staged key envelope does not match the live one" >&2; exit 2; \
 	fi; \
-	mv -f "$$staged_key.tmp" "$$staged_key" && \
-	case "$$(basename "$$key")" in \
-	  .tempkeyEncrypted) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted.v2" ;; \
-	  .tempkeyEncrypted.v2) rm -f "$(IMPORT_DEST)/.tempkeyEncrypted" ;; \
-	esac; \
+	if ! mv -f "$$staging" "$$staged_key"; then \
+	  rm -f "$$staging"; echo "cannot publish the staged key envelope" >&2; exit 2; \
+	fi; \
+	other=.tempkeyEncrypted.v2; [ "$$(basename "$$key")" = .tempkeyEncrypted.v2 ] && other=.tempkeyEncrypted; \
+	if ! rm -f "$(IMPORT_DEST)/$$other"; then echo "cannot remove the stale $$other from the stage" >&2; exit 2; fi; \
 	cp "$(TG_CONTAINER)/accounts-shared-data" "$(IMPORT_DEST)/accounts-shared-data" 2>/dev/null || true; \
 	case "$$(basename "$$src")" in \
 	  account-*) ln -sfn "$$src" "$(IMPORT_DEST)/$$(basename "$$src")" ;; \
