@@ -306,7 +306,7 @@ run_backup() {
     log "Running Telegram backup to: $(_redact_path "$dest_dir")"
     "$BACKUP_SCRIPT" "$dest_dir"
 
-    echo "$dest_dir"  # Return the backup directory (used as pipe value — do not redact)
+    echo "$(_redact_path "$dest_dir")"  # Preserve raw dataflow unless --redact was requested.
 }
 
 # Find the inner tg_* backup directory created by tg-backup.sh

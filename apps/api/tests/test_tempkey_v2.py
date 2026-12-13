@@ -407,6 +407,36 @@ def test_key_cli_accepts_password_file(module, password_backup):
     assert 'Database opened' in result.stdout, result.stdout + result.stderr
 
 
+def test_launcher_backup_redacts_returned_path_but_keeps_unredacted_output(tmp_path):
+    fake_root = tmp_path / 'synthetic repo'
+    (fake_root / 'apps/tool').mkdir(parents=True)
+    (fake_root / 'apps/api').mkdir()
+    (fake_root / 'apps/tool/tg_appstore_decrypt.py').touch()
+    (fake_root / 'apps/tool/postbox_parser.py').touch()
+    fake_backup = fake_root / 'apps/tool/tg-backup.sh'
+    fake_backup.write_text('#!/bin/bash\\necho "Location: $1"\\n')
+    fake_backup.chmod(0o700)
+    fake_launcher = fake_root / 'tg-viewer'
+    fake_launcher.write_text((REPO_ROOT / 'tg-viewer').read_text())
+    fake_launcher.chmod(0o700)
+    output_path = tmp_path / 'private backup parent'
+
+    redacted = subprocess.run(
+        [str(fake_launcher), 'backup', str(output_path), '--redact'],
+        capture_output=True, text=True, check=False,
+    )
+    unredacted = subprocess.run(
+        [str(fake_launcher), 'backup', str(output_path)],
+        capture_output=True, text=True, check=False,
+    )
+
+    assert redacted.returncode == 0, redacted.stdout + redacted.stderr
+    assert str(output_path) not in redacted.stdout + redacted.stderr
+    assert '<path>' in redacted.stdout
+    assert unredacted.returncode == 0, unredacted.stdout + unredacted.stderr
+    assert str(output_path) in unredacted.stdout
+
+
 def test_launcher_redacts_missing_device_key_path(tmp_path):
     backup = make_v2_backup(tmp_path / 'private snapshots')
     key_file = tmp_path / 'private-device-file.txt'

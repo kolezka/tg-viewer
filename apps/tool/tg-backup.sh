@@ -93,7 +93,7 @@ die()    { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 # Redact tg_<timestamp> segments in paths when TG_REDACT=1
 _redact_path() {
     if [[ "${TG_REDACT:-0}" == "1" ]]; then
-        echo "$1" | sed -E 's|tg_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}|<backup>|g'
+        echo "<path>"
     else
         echo "$1"
     fi
@@ -144,7 +144,7 @@ done
 
 [[ -n "$SOURCE" ]] || die "No Telegram data directory found. Paths checked:\n$(printf '  %s\n' "${TG_PATHS[@]}")"
 
-log "Found Telegram data at: $SOURCE"
+log "Found Telegram data at: $(_redact_path "$SOURCE")"
 
 # ── Discover accounts ────────────────────────────────────────────────────────
 # App Store layout: <SOURCE>/appstore/account-<id>/postbox/db/db_sqlite
@@ -326,9 +326,10 @@ ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
 if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" ]]; then
+  local_saved_path="$(_redact_path "$BACKUP_DIR")"
   warn "Saved .tempkeyEncrypted.v2. It needs the device key from this Mac's Keychain; run decrypt on the Mac that runs Telegram to read it automatically."
-  warn "  From the repository root: ./tg-viewer decrypt '$BACKUP_DIR' then ./tg-viewer parse '$BACKUP_DIR'"
-  warn "  Start the UI with: ./tg-viewer webui '$BACKUP_DIR/parsed_data'"
+  warn "  From the repository root: ./tg-viewer decrypt '$local_saved_path' then ./tg-viewer parse '$local_saved_path'"
+  warn "  Start the UI with: ./tg-viewer webui '$local_saved_path/parsed_data'"
   warn "  Do not run 'full' on a saved backup: it backs up live Telegram data first and would create a new snapshot inside this one."
 else
   log "Next steps:"

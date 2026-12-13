@@ -43,6 +43,17 @@ _SAFE_ERROR_REASONS = {
     "Is a directory",
     "Operation not permitted",
 }
+_SAFE_CHILD_DIAGNOSTICS = {
+    "Keychain item not found": "Keychain item not found",
+    "Keychain interaction is not allowed": "Keychain interaction is not allowed",
+    "v2 envelope does not belong to this device key": "v2 envelope does not belong to this device key",
+    "Keychain item is not hex text": "Keychain item is not a valid key",
+    "Keychain item is not a 32-byte hex key": "Keychain item is not a valid key",
+    "Incorrect passcode": "Incorrect passcode",
+    "No account-* directories found": "No account directories found",
+    "No accounts completed both decrypt and parse": "No accounts completed both decrypt and parse",
+    "Some accounts did not complete both decrypt and parse": "Some accounts did not complete both decrypt and parse",
+}
 
 
 def _safe_backup_reason(stderr: str) -> str | None:
@@ -53,51 +64,44 @@ def _safe_backup_reason(stderr: str) -> str | None:
             if not line.endswith(marker) and marker not in line:
                 continue
             remainder = line.split(marker, 1)[1]
-            if not remainder:
+            if not remainder or remainder.startswith(" ("):
                 return f"rsync reason: {reason}"
-            if remainder.startswith(" (") and remainder.endswith(")"):
-                code = remainder[2:-1]
-                if code.isdigit():
-                    return f"rsync reason: {reason} ({code})"
     return None
 
 
 def _safe_diagnostic(line: str) -> str | None:
-    """Return an allowlisted error reason, never its untrusted path or tail."""
+    """Return a fixed child failure reason without echoing untrusted fields."""
     text = line.strip()
-    if text.startswith("ERROR: "):
-        text = text[len("ERROR: "):]
-    if text in {
-        "Invalid device key",
-        "Incorrect passcode",
-        "truncated v2 envelope",
-        ".tempkeyEncrypted not found",
-    }:
-        return text
+    has_error_prefix = text.startswith("ERROR: ")
+    has_warning_prefix = text.startswith("WARNING: ")
+    if has_error_prefix or has_warning_prefix:
+        text = text.split(": ", 1)[1]
+    for phrase, diagnostic in _SAFE_CHILD_DIAGNOSTICS.items():
+        if text == phrase and (has_error_prefix or has_warning_prefix or not line.strip().startswith(("ERROR:", "WARNING:"))):
+            return diagnostic
+        if text.startswith(phrase + " ("):
+            return diagnostic
+        if text.startswith(".tempkeyEncrypted.v2 needs the device key: ") and phrase in text:
+            return diagnostic
+    if text.startswith("v2 envelope authentication failed ("):
+        return "v2 envelope authentication failed"
+    if text.startswith("ERROR: ") or text.startswith("WARNING: "):
+        return None
+    if has_error_prefix and text.startswith("Keychain approval timed out after ") and text.endswith(" seconds"):
+        return "Keychain approval timed out"
+    if has_error_prefix and "is a truncated v2 envelope:" in text:
+        return "truncated v2 envelope"
+    if has_error_prefix and text.startswith("Cannot read --password-file ") and ": Permission denied" in text:
+        return "Cannot read --password-file file: Permission denied"
+    if has_error_prefix and text == ".tempkeyEncrypted.v2 not found":
+        return ".tempkeyEncrypted.v2 not found"
+    if not has_error_prefix and not has_warning_prefix and text.startswith("No account-*") and " directories found" in text:
+        return "No account directories found"
     prefix = "Cannot read --device-key file"
-    if text.startswith(prefix + " "):
+    if text.startswith(prefix + " ") or text.startswith(prefix + ": "):
         for safe_reason in _SAFE_ERROR_REASONS:
-            marker = f": {safe_reason}"
-            if marker not in text:
-                continue
-            remainder = text.split(marker, 1)[1]
-            if not remainder or remainder[0] in ";,":
+            if f": {safe_reason}" in text:
                 return f"{prefix}: {safe_reason}"
-            if remainder.startswith(" ("):
-                code = remainder[2:].split(")", 1)[0]
-                if code.isdigit():
-                    return f"{prefix}: {safe_reason} ({code})"
-    if text.startswith(prefix + ": "):
-        reason = text[len(prefix) + 2:]
-        for safe_reason in _SAFE_ERROR_REASONS:
-            if reason.startswith(safe_reason):
-                remainder = reason[len(safe_reason):]
-                if not remainder or remainder.startswith(";"):
-                    return f"{prefix}: {safe_reason}"
-                if remainder.startswith(" ("):
-                    code = remainder[2:].split(")", 1)[0]
-                    if code.isdigit():
-                        return f"{prefix}: {safe_reason} ({code})"
     return None
 
 
