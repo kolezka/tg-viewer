@@ -199,7 +199,8 @@ def test_keychain_reader_calls_the_system_tool_by_absolute_path(monkeypatch):
 
     def run(argv, **kwargs):
         calls.append(list(argv))
-        return subprocess_module.CompletedProcess(argv, 0, '', '')
+        return subprocess_module.CompletedProcess(argv, 0, b'', b'')
+    monkeypatch.delenv('TG_KEYCHAIN_PROFILE', raising=False)
     monkeypatch.setattr(subprocess_module, 'run', run)
     monkeypatch.setenv('PATH', '/nonexistent-bin')
     # The tool path is read at import, so an inherited override is removed here.

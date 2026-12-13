@@ -43,7 +43,7 @@ from cryptography.hazmat.backends import default_backend
 V2_MAGIC = b"TGKEY003"
 V2_HEADER_LEN = 49
 V2_MAC_LEN = 32
-V2_MIN_ITERATIONS = 600_000
+V2_PASSCODE_ITERATIONS = 600_000
 # Labels from the app binary (telegram.database.* domain separation strings).
 KEK_LABEL = b"telegram.database.kek.v3"
 ENC_LABEL = b"telegram.database.encryption.v2"
@@ -176,7 +176,7 @@ def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) ->
     version = envelope[12]
     if bool(version & 1) != bool(iterations):
         raise ValueError("v2 envelope has an inconsistent header: passcode bit and iteration count disagree")
-    if iterations and iterations < V2_MIN_ITERATIONS:
+    if iterations not in (0, V2_PASSCODE_ITERATIONS):
         raise ValueError(f"v2 envelope iteration count out of range: {iterations}")
 
     if len(device_key) != 32:
@@ -261,7 +261,7 @@ def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bo
 
 
 DEVICE_KEYCHAIN_SERVICE = 'org.telegram.database.device-key.v1'
-DEVICE_KEYCHAIN_ACCOUNT = 'profile.stable'
+KEYCHAIN_TIMEOUT_SECONDS = 120
 
 
 SECURITY_TOOL = os.environ.get('TG_SECURITY_TOOL', '/usr/bin/security')
@@ -270,21 +270,27 @@ SECURITY_TOOL = os.environ.get('TG_SECURITY_TOOL', '/usr/bin/security')
 def read_device_key_from_keychain() -> str:
     """Read the device key from this Mac's Keychain, where Telegram stores it.
 
-    Returns the key as hex text, or '' when the item is missing or cannot be
-    read without a person approving the access prompt. The system tool is
-    called by its absolute path, so nothing earlier on PATH can stand in for it.
+    Request one explicitly selected profile. Never enumerate other items or
+    include tool output in a diagnostic: stdout can contain the secret.
     """
     import subprocess
+    account = 'profile.' + os.environ.get('TG_KEYCHAIN_PROFILE', 'stable')
     try:
         proc = subprocess.run(
-            [SECURITY_TOOL, 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', DEVICE_KEYCHAIN_ACCOUNT, '-w'],
-            capture_output=True, text=True, timeout=20,
+            [SECURITY_TOOL, 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', account, '-w'],
+            capture_output=True, timeout=KEYCHAIN_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    if proc.returncode != 0:
-        return ''
-    return proc.stdout.strip()
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'Keychain approval timed out after {KEYCHAIN_TIMEOUT_SECONDS} seconds') from None
+    except OSError:
+        raise ValueError('could not start the Keychain tool') from None
+    if proc.returncode:
+        reasons = {44: 'Keychain item not found', 36: 'Keychain interaction is not allowed'}
+        raise ValueError(reasons.get(proc.returncode, f'Keychain tool exited with status {proc.returncode}'))
+    try:
+        return proc.stdout.strip().decode('ascii')
+    except UnicodeDecodeError:
+        raise ValueError('Keychain item is not hex text') from None
 
 
 def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
@@ -293,14 +299,15 @@ def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
         tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
         print(f"Using tempkey: {redact.under(tempkey_path, backup_dir)}")
         if is_v2 and not args.device_key:
-            key_hex = read_device_key_from_keychain()
-            if len(key_hex) == 64 and all(c in '0123456789abcdefABCDEF' for c in key_hex):
+            try:
+                key_hex = read_device_key_from_keychain()
+                if len(key_hex) != 64 or any(c not in '0123456789abcdefABCDEF' for c in key_hex):
+                    raise ValueError('Keychain item is not a 32-byte hex key')
                 args.device_key = key_hex
-            else:
-                print("ERROR: .tempkeyEncrypted.v2 needs the device key from this Mac's Keychain, and it could not be read.")
-                print("  Run this in a Terminal session on the Mac that runs Telegram, then pass --device-key file:PATH:")
-                print(f'  (umask 077; mkdir -p ~/.tg-viewer && security find-generic-password -s "{DEVICE_KEYCHAIN_SERVICE}" '
-                      f'-a "{DEVICE_KEYCHAIN_ACCOUNT}" -w > ~/.tg-viewer/device-key.txt)')
+            except ValueError as exc:
+                print(f"ERROR: .tempkeyEncrypted.v2 needs the device key: {exc}.")
+                print('  Retry in a logged-in Terminal on the source Mac, or use --device-key file:PATH')
+                print('  with a protected export such as ~/.tg-viewer/device-key.txt (see docs/usage.md).')
                 sys.exit(1)
         password = args.password
         if args.password_file is not None:
