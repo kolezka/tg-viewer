@@ -71,6 +71,27 @@ def test_make_import_refuses_a_stage_inside_the_live_container(tmp_path):
         assert not (source / '.tempkeyEncrypted').exists(), f'legacy envelope created for stage {stage}'
 
 
+def test_make_import_accepts_a_relative_stage(tmp_path):
+    """The default stage `tg_imported` is relative to the caller's directory.
+    The guard walk must reach the root from a relative path; an absolute
+    stage is not the only spelling that reaches the staging step."""
+    source, envelope, launcher = _import_fixture(tmp_path)
+    runner_dir = tmp_path / 'runner'
+    runner_dir.mkdir()
+
+    result = subprocess.run(
+        ['make', '-s', '-f', str(REPO_ROOT / 'Makefile'), 'import', f'SRC={source}',
+         f'TG_CONTAINER={source}', 'IMPORT_DEST=tg_imported', f'DEVICE_KEY=file:/nonexistent',
+         f'TG={launcher}'],
+        cwd=runner_dir, capture_output=True, text=True, timeout=30,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert (runner_dir / 'tg_imported' / '.tempkeyEncrypted.v2').read_bytes() == envelope.read_bytes()
+    assert (runner_dir / 'tg_imported' / 'account-1').is_symlink()
+
+
 def test_make_import_keeps_the_staged_envelope_when_the_copy_fails(tmp_path):
     """A failed copy of the live envelope must not leave the stage without one."""
     source, envelope, launcher = _import_fixture(tmp_path)

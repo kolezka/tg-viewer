@@ -100,7 +100,8 @@ import:  ## Import an already-copied account-* dir + reuse live key, then serve 
 	if [ -z "$$key" ]; then echo "live key not found: $(TG_CONTAINER)/.tempkeyEncrypted{,.v2}" >&2; echo "(is Telegram installed for this user?)" >&2; exit 2; fi; \
 	live_id=$$(stat -L -f "%d:%i" "$(TG_CONTAINER)") || exit 2; \
 	case ",$(IMPORT_DEST)," in *..*) echo "refusing: IMPORT_DEST must not contain '..'" >&2; exit 2 ;; esac; \
-	probe="$(IMPORT_DEST)"; inside=0; \
+	dest="$(IMPORT_DEST)"; case "$$dest" in /*) ;; *) dest="$$(cd "$(CURDIR)" && pwd -P)/$$dest" ;; esac; \
+	probe="$$dest"; inside=0; \
 	while [ "$$probe" != "/" ]; do \
 	  if [ -e "$$probe" ]; then \
 	    probe_id=$$(stat -L -f "%d:%i" "$$probe") || exit 2; \
