@@ -852,13 +852,14 @@ def _launcher_spy(tmp_path, module):
     return fake_bin, calls
 
 
-def _run_launcher(tmp_path, *args, venv=None, home=None):
+def _run_launcher(tmp_path, *args, venv=None, home=None, env_extra=None):
     fake_bin = tmp_path / 'fakebin'
     env = {**os.environ,
            'PATH': f'{fake_bin}{os.pathsep}{os.environ["PATH"]}',
            'TG_VENV_DIR': str(venv or tmp_path / 'missing-venv')}
     if home is not None:
         env['HOME'] = str(home)
+    env.update(env_extra or {})
     return subprocess.run(
         [str(REPO_ROOT / 'tg-viewer'), *args], cwd=tmp_path, capture_output=True, text=True, env=env)
 
@@ -1003,6 +1004,33 @@ def test_launcher_does_not_print_the_value_of_an_unknown_option(tmp_path, option
     assert secret not in output, output
     assert f'Unknown option: {option}' in output, output
     assert not (tmp_path / 'calls.txt').exists()
+
+
+def test_launcher_does_not_pass_a_new_key_through_an_exported_variable(tmp_path):
+    """A plain assignment keeps the export attribute of an inherited variable,
+    so a key given on the command line would reach every child process."""
+    key_file = tmp_path / 'device key.txt'
+    key_file.write_text(DEVICE_KEY.hex())
+    backup = make_v2_backup(tmp_path)
+    fake_bin, calls = _launcher_spy(tmp_path, 'tool.tg_appstore_decrypt')
+    # The spy's child is the only process that runs under the launcher; it writes
+    # down the environment the launcher handed it.
+    spy = fake_bin / 'tg_appstore_decrypt.py'
+    spy.write_text(spy.read_text().replace(
+        'import json, sys\n',
+        'import json, os, sys\n'
+        f'open({str(tmp_path / "child-env.json")!r}, "w").write(json.dumps({{"TG_DEVICE_KEY": os.environ.get("TG_DEVICE_KEY", "<absent>")}}))\n'))
+    inherited = 'file:/previous-run/key.txt'
+
+    result = _run_launcher(tmp_path, 'decrypt', backup.name, '--device-key', f'file:{key_file}',
+                           env_extra={'TG_DEVICE_KEY': inherited})
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    recorded = [json.loads(line) for line in (tmp_path / 'calls.txt').read_text().splitlines()]
+    assert ['-m', 'tool.tg_appstore_decrypt', str(backup.resolve()), '--device-key', f'file:{key_file.resolve()}'] in recorded, recorded
+    child_env = json.loads((tmp_path / 'child-env.json').read_text())
+    assert child_env['TG_DEVICE_KEY'] == '<absent>', child_env['TG_DEVICE_KEY']
 
 
 def test_daemon_cli_expands_the_home_directory_in_a_password_file(tmp_path, monkeypatch):

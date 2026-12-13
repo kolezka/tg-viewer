@@ -717,6 +717,9 @@ main() {
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
     fi
+    # A plain assignment would keep the export attribute of an inherited
+    # TG_DEVICE_KEY and hand the key to every child process.
+    export -n TG_DEVICE_KEY 2>/dev/null || true
     TG_DEVICE_KEY="$device_key"
 
     set -- "${positionals[@]+"${positionals[@]}"}"
