@@ -418,3 +418,27 @@ def test_install_refuses_an_option_joined_to_its_value_without_printing_the_valu
     assert "unrecognized option(s):" in output or "must be file:" in output
     run.assert_not_called()
     assert not (repo / "apps" / "launchd-bundles").exists()
+
+
+def test_install_refuses_a_stray_argument_without_printing_it(tmp_path, capsys):
+    """argparse echoes an unexpected positional in its error message."""
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python3").touch()
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    value = 'synthetic-stray-argument-3d61'
+    argv = ["tool.launchd_install", "install", "--repo", str(repo), value]
+    with (patch.object(launchd_install.Path, "home", return_value=fake_home),
+          patch.object(launchd_install.subprocess, "run") as run,
+          patch.object(launchd_install.sys, "argv", argv)):
+        with pytest.raises(SystemExit) as exit_info:
+            launchd_install.main()
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert exit_info.value.code == 2
+    assert value not in output
+    assert "unexpected argument(s)" in output
+    run.assert_not_called()
+    assert not (repo / "apps" / "launchd-bundles").exists()

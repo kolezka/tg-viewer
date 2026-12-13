@@ -278,6 +278,15 @@ def main() -> None:  # pragma: no cover — entrypoint
     password.add_argument("--password", help="Refused: use --password-file")
     password.add_argument("--password-file", metavar="PATH", help="Read the exact UTF-8 passcode from PATH")
     parser.allow_abbrev = False
+    # argparse quotes every unknown argument in its error message, which may
+    # be an option value that holds a secret. Unknown tokens are refused by name.
+    known_options = {"--dest", "--repo", "--interval", "--once", "--device-key", "--redact",
+                     "--password", "--password-file", "-h", "--help"}
+    unknown = [a for a in sys.argv[1:] if a.startswith("-") and a.split("=", 1)[0] not in known_options]
+    if unknown:
+        parser.exit(2, "tg_daemon: unrecognized option(s): {}. "
+                       "The key goes in only as file:PATH and the passcode as --password-file PATH.\n".format(
+                           ", ".join(a.split("=", 1)[0] for a in unknown)))
     args = parser.parse_args()
 
     if args.device_key and not args.device_key.startswith("file:"):

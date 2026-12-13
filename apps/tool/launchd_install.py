@@ -325,7 +325,8 @@ def main() -> None:
     # Unknown options are refused here without their values.
     raw_argv = sys.argv[1:]
     if raw_argv and raw_argv[0] == "install":
-        known_options = {"--repo", "--device-key", "--password-file", "--redact", "-h", "--help"}
+        value_options = {"--repo", "--device-key", "--password-file"}
+        known_options = value_options | {"--redact", "-h", "--help"}
         unknown = [a for a in raw_argv[1:] if a.startswith("-") and a.split("=", 1)[0] not in known_options]
         if unknown:
             # --password is the option a caller is most likely to pass; its
@@ -334,6 +335,18 @@ def main() -> None:
                 "tool.launchd_install install: unrecognized option(s): {}. "
                 "The key and the passcode go in only as file:PATH and --password-file PATH."
                 "\n").format(", ".join(a.split("=", 1)[0] for a in unknown)))
+        # A stray positional would be echoed by argparse too. A value follows
+        # only its option, and an option may carry its value after `=`.
+        expects_value = False
+        for a in raw_argv[1:]:
+            if expects_value:
+                expects_value = False
+            elif a in value_options:
+                expects_value = True
+            elif not a.startswith("-"):
+                p_install.exit(2, (
+                    "tool.launchd_install install: unexpected argument(s). "
+                    "It takes only the options --repo, --device-key, --password-file and --redact.\n"))
 
     args = parser.parse_args()
     if args.cmd == "install":

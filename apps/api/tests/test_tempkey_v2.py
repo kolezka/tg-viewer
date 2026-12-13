@@ -198,6 +198,8 @@ def test_keychain_reader_calls_the_system_tool_by_absolute_path(monkeypatch):
         return subprocess_module.CompletedProcess(argv, 0, '', '')
     monkeypatch.setattr(subprocess_module, 'run', run)
     monkeypatch.setenv('PATH', '/nonexistent-bin')
+    # The tool path is read at import, so an inherited override is removed here.
+    monkeypatch.setattr(decrypt, 'SECURITY_TOOL', '/usr/bin/security')
 
     assert decrypt.read_device_key_from_keychain() == ''
     assert calls == [['/usr/bin/security', 'find-generic-password',
@@ -1067,4 +1069,25 @@ def test_daemon_cli_refuses_an_inline_secret(tmp_path, monkeypatch, option, caps
     assert exit_info.value.code == 2
     assert value not in output
     assert 'process list' in output
+    assert started == []
+
+
+@pytest.mark.parametrize('argv', [
+    ['--dest', '/nonexistent', '--pass', 'inline-SYNTH-9c1d'],
+    ['--dest', '/nonexistent', '--password=inline-SYNTH-9c1d'],
+])
+def test_daemon_cli_does_not_print_the_value_of_an_unknown_option(monkeypatch, capsys, argv):
+    """argparse quotes every unknown argument in its error, value included."""
+    import tool.tg_daemon as tg_daemon
+    started = []
+    monkeypatch.setattr(tg_daemon, 'daemon_loop', lambda **kwargs: started.append(kwargs))
+    monkeypatch.setattr(sys, 'argv', ['tg_daemon', *argv])
+
+    with pytest.raises(SystemExit) as exit_info:
+        tg_daemon.main()
+
+    output = capsys.readouterr().err
+    assert exit_info.value.code == 2
+    assert 'inline-SYNTH-9c1d' not in output, output
+    assert 'unrecognized option(s): --pass' in output or '--password is not accepted' in output
     assert started == []
