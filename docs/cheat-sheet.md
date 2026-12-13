@@ -25,6 +25,7 @@ Quick reference for working with Telegram macOS App Store data: decryption, Post
 | **Saved Messages** | Telegram's per-user "notes to self" chat. Conventionally `peer_id == own_user_id`. Not specially handled; appears as a regular user-type peer pointing at the account owner. |
 | **Group Container** | macOS sandbox-shared directory under `~/Library/Group Containers/`. Telegram App Store uses `6N38VWS5BX.ru.keepcoder.Telegram` (Team ID + bundle ID) so its main app and extensions can share data. |
 | **`.tempkeyEncrypted`** | The on-disk file holding the encrypted tempkey. Lives at the root of `appstore/`. |
+| **`.tempkeyEncrypted.v2`** | The v2 key envelope (magic `TGKEY003`, 145 bytes) written by newer builds. It is sealed with a device key from the macOS Keychain, so a container copy alone cannot be decrypted. Format in `telegram-13.5-direct-download.md`. |
 
 ---
 
@@ -34,6 +35,7 @@ Quick reference for working with Telegram macOS App Store data: decryption, Post
 ~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/
 └── appstore/
     ├── .tempkeyEncrypted         # AES-CBC encrypted db key (~52 bytes)
+    ├── .tempkeyEncrypted.v2      # newer builds: device-bound envelope (145 bytes)
     ├── accounts-shared-data      # JSON: account_id ↔ peerName
     ├── accounts-metadata/        # login tokens, guard DB
     └── account-{id}/
@@ -75,6 +77,10 @@ Ref: `apps/tool/tg-backup.sh:140-152`.
 | Plaintext layout | `dbKey(32) ‖ dbSalt(16) ‖ hash(4) ‖ padding` |
 
 Refs: `apps/tool/tg_appstore_decrypt.py:85-86`.
+
+### `.tempkeyEncrypted.v2` (`TGKEY003`) to raw db key
+
+The envelope holds the iteration count, a version byte, a device key check, salt, IV, the AES-256-CBC ciphertext of the 48-byte key and salt, and an HMAC-SHA256. Without a local passcode the key material is `HMAC-SHA256(deviceKey, "telegram.database.kek.v3")`. The app takes the device key, a 32-byte Keychain generic password (service `org.telegram.database.device-key.v1`, account `profile.<lane>`), and `tool.tg_appstore_decrypt --device-key file:PATH` opens the envelope. The layout, the passcode branch and the limits of the evidence are in [telegram-13.5-direct-download.md](telegram-13.5-direct-download.md).
 
 ### Key verification (MurmurHash3 x86 32-bit)
 

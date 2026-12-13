@@ -7,7 +7,6 @@ with a stable CDHash lets TCC remember consent.
 """
 from __future__ import annotations
 
-import argparse
 import html
 import os
 import shutil
@@ -15,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 from shlex import quote
+
+from .capture_cli import CaptureArgumentParser, RefuseInlinePassword, resolve_cli_path
 
 DEFAULT_DAEMON_DEST_NAME = "tg_continuous"
 DEFAULT_VAULT_DIR_NAME = "tg_vault"
@@ -134,8 +135,9 @@ def build_app_bundle(
     )
 
 
-def install(repo_root: Path) -> None:
-    venv_python = repo_root / ".venv" / "bin" / "python3"
+def install(repo_root: Path, daemon_args: list[str] | None = None) -> None:
+    venv_root = Path(os.environ.get('TG_VENV_DIR') or repo_root / '.venv').absolute()
+    venv_python = venv_root / 'bin' / 'python3'
     if not venv_python.exists():
         print(
             f".venv missing at {venv_python} — run ./tg-viewer setup first",
@@ -172,6 +174,7 @@ def install(repo_root: Path) -> None:
             str(daemon_dest),
             "--interval",
             "300",
+            *(daemon_args or []),
         ],
     )
 
@@ -287,14 +290,15 @@ def status() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
+    parser = CaptureArgumentParser(
         prog="tool.launchd_install",
         description="Install/uninstall/status for tg-viewer launchd agents (macOS).",
+        allow_abbrev=False,
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_install = sub.add_parser(
-        "install", help="Install daemon + watcher as launchd agents"
+        "install", help="Install daemon + watcher as launchd agents", allow_abbrev=False
     )
     # parents[2] from apps/tool/launchd_install.py → repo root.
     p_install.add_argument(
@@ -303,12 +307,38 @@ def main() -> None:
         default=Path(__file__).resolve().parents[2],
         help="Repo root (default: auto-detected)",
     )
+    p_install.add_argument(
+        "--device-key",
+        help="Device key for .tempkeyEncrypted.v2 snapshots, only as file:PATH (hex is refused)",
+    )
+    p_install.add_argument("--password", nargs="?", action=RefuseInlinePassword, help="Refused: use --password-file")
+    p_install.add_argument(
+        "--password-file", metavar="PATH", help="File with the exact UTF-8 local passcode"
+    )
+    p_install.add_argument(
+        "--redact", action="store_true", help="Mask paths and ids in the daemon's log output"
+    )
     sub.add_parser("uninstall", help="Remove the launchd agents")
     sub.add_parser("status", help="Show state of both launchd agents")
 
     args = parser.parse_args()
     if args.cmd == "install":
-        install(args.repo)
+        if args.device_key and not args.device_key.startswith("file:"):
+            p_install.refuse(
+                "--device-key must be file:PATH: the launchd bundle shows every argument it was given"
+            )
+        daemon_args: list[str] = []
+        if args.device_key:
+            # The daemon runs from a different working directory, so a key file
+            # path has to be absolute. Only that path is stored in the bundle.
+            key_path = resolve_cli_path(p_install, "--device-key", args.device_key[5:], expand_user=True)
+            daemon_args += ["--device-key", f"file:{key_path}"]
+        if args.password_file is not None:
+            password_path = resolve_cli_path(p_install, "--password-file", args.password_file, expand_user=True)
+            daemon_args += ["--password-file", str(password_path)]
+        if args.redact:
+            daemon_args.append("--redact")
+        install(args.repo, daemon_args)
     elif args.cmd == "uninstall":
         uninstall()
     elif args.cmd == "status":
