@@ -111,8 +111,8 @@ def main():
 
 
 def parse_snapshot(
-    backup_dir: Path, output_dir: Path, account_id: str | None, db_key: bytes, db_salt: bytes
-) -> None:
+    backup_dir: Path, output_dir: Path, account_id: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
+) -> dict[str, dict[str, Any]]:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Find accounts
@@ -123,7 +123,8 @@ def parse_snapshot(
 
     if not account_dirs:
         print("No account directories found")
-        sys.exit(1)
+        if not paired:
+            sys.exit(1)
 
     # Pre-parse logs once per backup (logs are at backup root, not per-account).
     log_events: Optional[List[Dict[str, Any]]] = None
@@ -139,31 +140,37 @@ def parse_snapshot(
     results = {}
 
     for account_dir in account_dirs:
-        if not account_dir.is_dir():
+        if not paired and not account_dir.is_dir():
             continue
 
         account_id = account_dir.name.replace('account-', '')
         db_path = account_dir / "postbox" / "db" / "db_sqlite"
 
-        if not db_path.exists():
-            print(f"\nAccount {redact.account(account_id)}: no database")
-            continue
-
-        db_size_mb = db_path.stat().st_size / 1024 / 1024
-        print(f"\n{'='*60}")
-        print(f"Account: {redact.account(account_id)} ({db_size_mb:.1f} MB)")
-        print(f"{'='*60}")
-
         try:
+            try:
+                size = db_path.stat().st_size
+            except FileNotFoundError:
+                if paired:
+                    results[account_id] = {'error': 'No database found'}
+                if not (paired and redact.REDACT):
+                    print(f"\nAccount {redact.account(account_id)}: no database")
+                continue
+            if paired and size == 0:
+                raise ValueError('Database file is empty')
+
+            print(f"\n{'='*60}")
+            print(f"Account: {redact.account(account_id)} ({size / 1024 / 1024:.1f} MB)")
+            print(f"{'='*60}")
             with database_copy(db_path) as working_db, closing(
                 open_database(str(working_db), db_key, db_salt)
             ) as conn:
                 result = export_account(
                     conn, account_id, output_dir, backup_dir, log_events=log_events
                 )
-                results[account_id] = result
+            results[account_id] = result
         except Exception as e:
-            print(f"  ERROR: {e}")
+            if not (paired and redact.REDACT):
+                print(f"  ERROR: {e}")
             results[account_id] = {'error': str(e)}
 
     # Save summary
@@ -178,10 +185,12 @@ def parse_snapshot(
         json.dump(summary, f, indent=2, ensure_ascii=False)
 
     print(f"\n{'='*60}")
-    print(f"EXPORT COMPLETE")
+    if not paired:
+        print("EXPORT COMPLETE")
     print(f"  Total messages: {summary['total_messages']:,}")
     print(f"  Output: {redact.private_path(output_dir)}")
     print(f"{'='*60}")
+    return results
 
 
 if __name__ == '__main__':

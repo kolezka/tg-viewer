@@ -146,26 +146,7 @@ def make_v2_backup(root):
     return backup
 
 
-@pytest.mark.parametrize('workflow', ['full', 'daemon'])
-@pytest.mark.parametrize('source', ['keychain', 'explicit-files', 'legacy'])
-def test_paired_workflow_loads_one_key_and_produces_both_exports(tmp_path, workflow, source):
-    fixture = make_v2_backup(tmp_path)
-    key_args = []
-    if source == 'explicit-files':
-        key_file = tmp_path / 'device key.txt'
-        key_file.write_text(DEVICE_KEY.hex() + '\n')
-        password_file = tmp_path / 'passcode.txt'
-        password_file.write_bytes(PASSCODE)
-        (fixture / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=PASSCODE))
-        key_args = ['--device-key', f'file:{key_file.name}', '--password-file', password_file.name]
-    elif source == 'legacy':
-        (fixture / '.tempkeyEncrypted.v2').unlink()
-        material = DB_KEY + DB_SALT
-        checksum = struct.pack('<i', murmurhash3_x86_32(material, seed=0xF7CA7FD2))
-        digest = hashlib.sha512(b'no-matter-key').digest()
-        encrypt = Cipher(algorithms.AES(digest[:32]), modes.CBC(digest[-16:])).encryptor()
-        (fixture / '.tempkeyEncrypted').write_bytes(encrypt.update(material + checksum + bytes(12)) + encrypt.finalize())
-
+def run_paired_workflow(tmp_path, workflow, fixture, key_args=(), *, keychain=True, account=None):
     repo = tmp_path / 'repo'
     apps = repo / 'apps'
     for package in ('tool', 'tg_core'):
@@ -191,32 +172,122 @@ def test_paired_workflow_loads_one_key_and_produces_both_exports(tmp_path, workf
 
     counter = tmp_path / 'keychain-calls'
     counter.touch()
-    response = f'printf "%s\\n" {DEVICE_KEY.hex()}\n' if source == 'keychain' else 'exit 1\n'
+    response = f'printf "%s\\n" {DEVICE_KEY.hex()}\n' if keychain else 'exit 1\n'
     fake = keychain_tool(tmp_path, f'printf "read\\n" >> {shlex.quote(str(counter))}\n' + response)
     env = {**os.environ, 'TG_SECURITY_TOOL': fake, 'TG_VENV_DIR': str(repo / '.venv'),
-           'TG_ACCOUNT_RAW': '', 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}
+           'TG_ACCOUNT_RAW': '', 'PYTHONPATH': str(apps), 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}
     dest = tmp_path / 'snapshots'
     if workflow == 'full':
-        cmd = [str(launcher), 'full', str(dest), '--account', 'account-1']
+        cmd = [str(launcher), 'full', str(dest)]
+        if account is not None:
+            cmd += ['--account', f'account-{account}']
     else:
         cmd = [sys.executable, '-m', 'tool.tg_daemon', '--dest', str(dest), '--repo', str(repo),
                '--interval', '0', '--once']
-        env['PYTHONPATH'] = str(apps)
     result = subprocess.run(cmd + ['--redact', *key_args], cwd=tmp_path, env=env,
                             input='y\n', capture_output=True, text=True, timeout=30)
+    return result, dest / snapshot_name, counter.read_text().splitlines()
 
+
+@pytest.mark.parametrize('workflow', ['full', 'daemon'])
+@pytest.mark.parametrize('source', ['keychain', 'explicit-files', 'legacy'])
+def test_paired_workflow_loads_one_key_and_produces_both_exports(tmp_path, workflow, source):
+    fixture = make_v2_backup(tmp_path)
+    key_args = []
+    if source == 'explicit-files':
+        key_file = tmp_path / 'device key.txt'
+        key_file.write_text(DEVICE_KEY.hex() + '\n')
+        password_file = tmp_path / 'passcode.txt'
+        password_file.write_bytes(PASSCODE)
+        (fixture / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=PASSCODE))
+        key_args = ['--device-key', f'file:{key_file.name}', '--password-file', password_file.name]
+    elif source == 'legacy':
+        (fixture / '.tempkeyEncrypted.v2').unlink()
+        material = DB_KEY + DB_SALT
+        checksum = struct.pack('<i', murmurhash3_x86_32(material, seed=0xF7CA7FD2))
+        digest = hashlib.sha512(b'no-matter-key').digest()
+        encrypt = Cipher(algorithms.AES(digest[:32]), modes.CBC(digest[-16:])).encryptor()
+        (fixture / '.tempkeyEncrypted').write_bytes(encrypt.update(material + checksum + bytes(12)) + encrypt.finalize())
+
+    result, backup, reads = run_paired_workflow(tmp_path, workflow, fixture, key_args,
+                                                keychain=source == 'keychain', account=1)
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     if workflow == 'full':
         assert 'webui stub reached' in output, output
-    backup = dest / snapshot_name
     dumped = json.loads((backup / 'decrypted_data/account-1/sentinel.json').read_text())
     assert dumped == [{'value': 'v2 synthetic row'}]
     parsed = json.loads((backup / 'parsed_data/account-1/all_messages.json').read_text())
     assert [message['text'] for message in parsed] == ['synthetic parsed text']
     assert DEVICE_KEY.hex() not in output
     assert DB_KEY.hex()[:8] not in output
-    assert counter.read_text().splitlines() == (['read'] if source == 'keychain' else [])
+    assert reads == (['read'] if source == 'keychain' else [])
+
+
+@pytest.mark.parametrize('workflow', ['full', 'daemon'])
+@pytest.mark.parametrize('database', ['missing', 'corrupt', 'zero-byte', 'parse-blocked', 'empty', 'partial'])
+def test_paired_workflow_requires_one_account_to_complete_both_stages(tmp_path, workflow, database):
+    fixture = make_v2_backup(tmp_path)
+    failing_id = '503789' if database == 'partial' else '1'
+    db = fixture / f'account-{failing_id}/postbox/db/db_sqlite'
+    if database == 'missing':
+        db.unlink()
+    elif database == 'corrupt':
+        db.write_bytes(b'not a database' * 1024)
+    elif database == 'zero-byte':
+        db.write_bytes(b'')
+    elif database == 'parse-blocked':
+        account_export = fixture / 'parsed_data/account-1'
+        account_export.mkdir(parents=True)
+        (account_export / 'all_messages.json').mkdir()
+    elif database == 'partial':
+        db.parent.mkdir(parents=True)  # Account present, database never backed up.
+    else:
+        import sqlcipher3
+        conn = sqlcipher3.connect(str(db))
+        try:
+            conn.execute('pragma cipher_default_plaintext_header_size = 32')
+            conn.execute(f'''pragma key = "x'{(DB_KEY + DB_SALT).hex()}'"''')
+            conn.execute('delete from ft41_content')
+            conn.commit()
+        finally:
+            conn.close()
+
+    result, backup, reads = run_paired_workflow(tmp_path, workflow, fixture)
+    output = result.stdout + result.stderr
+    succeeds = database in {'empty', 'partial'}
+    assert result.returncode == (0 if succeeds else 1), output
+    assert reads == ['read']
+    if workflow == 'full':
+        assert ('webui stub reached' in output) == succeeds, output
+        assert ('Workflow complete!' in output) == succeeds, output
+        assert ('No accounts completed both decrypt and parse' in output) == (not succeeds), output
+        assert ('Some accounts did not complete both decrypt and parse' in output) == (database == 'partial'), output
+    else:
+        assert ('tool.tg_appstore_decrypt failed (rc=1)' in output) == (not succeeds), output
+        assert 'tg_2026-01-02_03-04-05' not in output
+        assert str(tmp_path) not in output
+    assert '503789' not in output
+    if not succeeds:
+        assert 'EXPORT COMPLETE' not in output
+    decrypted = json.loads((backup / 'decrypted_data/decrypt_summary.json').read_text())['accounts']
+    parsed = json.loads((backup / 'parsed_data/summary.json').read_text())['accounts']
+    if database == 'parse-blocked':
+        assert decrypted['1']['status'] == 'success'
+        assert 'Is a directory' in parsed['1']['error']
+        assert 'Is a directory' not in output
+        assert (backup / 'parsed_data/account-1/all_messages.json').is_dir()
+    elif database != 'empty':
+        reason = {'corrupt': 'not a database', 'zero-byte': 'Database file is empty'}.get(database, 'No database found')
+        assert decrypted[failing_id]['status'] == 'failed'
+        assert reason in decrypted[failing_id]['error']
+        assert reason in parsed[failing_id]['error']
+        assert not (backup / f'parsed_data/account-{failing_id}/all_messages.json').exists()
+    if succeeds:
+        assert decrypted['1']['status'] == 'success'
+        assert parsed['1']['total_messages'] == (0 if database == 'empty' else 1)
+        messages = json.loads((backup / 'parsed_data/account-1/all_messages.json').read_text())
+        assert [message['text'] for message in messages] == ([] if database == 'empty' else ['synthetic parsed text'])
 
 
 def test_decrypt_cli_opens_v2_snapshot_with_device_key_file(tmp_path):
@@ -820,6 +891,27 @@ def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypa
     assert seen == [['--device-key', 'ab']]
 
 
+def test_continuous_daemon_retries_after_failed_pair(tmp_path, monkeypatch):
+    from tool import tg_daemon
+
+    attempts = []
+    monkeypatch.setattr(tg_daemon, '_running', True)
+    monkeypatch.setattr(tg_daemon.signal, 'signal', lambda *_: None)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *_, **__: tmp_path / 'tg_fixture')
+
+    def run_pair(*_, **__):
+        attempts.append(1)
+        if len(attempts) == 2:
+            monkeypatch.setattr(tg_daemon, '_running', False)
+            return True
+        return False
+
+    monkeypatch.setattr(tg_daemon, '_run_decrypt_and_parse', run_pair)
+    tg_daemon.daemon_loop(REPO_ROOT, tmp_path, interval_seconds=0)
+
+    assert len(attempts) == 2
+
+
 def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch, capsys):
     """`tg-viewer daemon --redact` used to leave the decrypt step unredacted, so a
     missing key or passcode file was reported with its full path."""
@@ -834,8 +926,10 @@ def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch
         'tg_daemon', '--dest', str(snapshots), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
         '--device-key', f'file:{missing_key}', '--redact'])
 
-    tg_daemon.main()
+    with pytest.raises(SystemExit) as exit_info:
+        tg_daemon.main()
 
+    assert exit_info.value.code == 1
     daemon_log = capsys.readouterr().out
     # The decrypt step ran and its error reached the log, without the path in it.
     assert 'tool.tg_appstore_decrypt failed (rc=1)' in daemon_log, daemon_log

@@ -325,6 +325,7 @@ def daemon_loop(
     )
 
     cycle = 0
+    pair_failed = False
     # The exit check lives at the top of the loop (not mid-cycle) so that a
     # SIGTERM arriving during backup/decrypt/parse still lets the current
     # cycle finish its prune step before we break. Otherwise snapshots would
@@ -341,8 +342,8 @@ def daemon_loop(
         _log(f"cycle #{cycle}: prev={prev_name}")
         new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev, redact=redact)
         if new_backup is not None:
-            _log(f"snapshot {new_backup.name} decrypts into parsed_data", redact=redact)
-            _run_decrypt_and_parse(repo_root, new_backup, extra_args, redact=redact)
+            _log(f"processing snapshot {new_backup.name}", redact=redact)
+            pair_failed = not _run_decrypt_and_parse(repo_root, new_backup, extra_args, redact=redact)
 
             # Pruning — runs even if SIGTERM cleared _running mid-cycle, since
             # the exit check is at the top of the next iteration.
@@ -361,6 +362,8 @@ def daemon_loop(
                 break
             time.sleep(1)
 
+    if max_cycles == 1 and pair_failed:
+        raise SystemExit(1)
     _log("clean exit")
 
 

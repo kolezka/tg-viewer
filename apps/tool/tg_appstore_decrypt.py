@@ -550,18 +550,28 @@ def main():
     print(f"  dbSalt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
     output_dir = Path(args.output) if args.output else backup_dir / "decrypted_data"
-    decrypt_snapshot(backup_dir, output_dir, args.account, db_key, db_salt)
+    decrypted = decrypt_snapshot(backup_dir, output_dir, args.account, db_key, db_salt, paired=args.parse_postbox)
     if args.parse_postbox:
         from .postbox_parser import parse_snapshot
 
         print("\n=== Step 3: Parsing Postbox data ===")
         account_id = args.account.removeprefix('account-') if args.account else None
-        parse_snapshot(backup_dir, backup_dir / "parsed_data", account_id, db_key, db_salt)
+        parsed = parse_snapshot(backup_dir, backup_dir / "parsed_data", account_id, db_key, db_salt, paired=True)
+        completed = {a for a, result in decrypted.items() if result['status'] == 'success'} & {
+            a for a, result in parsed.items() if 'error' not in result
+        }
+        if not completed:
+            print("ERROR: No accounts completed both decrypt and parse", file=sys.stderr)
+            sys.exit(1)
+        if completed != (decrypted.keys() | parsed.keys()):
+            print("WARNING: Some accounts did not complete both decrypt and parse", file=sys.stderr)
+        else:
+            print("EXPORT COMPLETE")
 
 
 def decrypt_snapshot(
-    backup_dir: Path, output_dir: Path, account: str | None, db_key: bytes, db_salt: bytes
-) -> None:
+    backup_dir: Path, output_dir: Path, account: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
+) -> dict[str, dict[str, Any]]:
     print("\n--- Step 2: Find databases ---")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -574,7 +584,8 @@ def decrypt_snapshot(
             sys.exit(1)
     if not account_dirs:
         print("No account-* directories found")
-        sys.exit(1)
+        if not paired:
+            sys.exit(1)
 
     total_messages = 0
     results = {}
@@ -583,14 +594,20 @@ def decrypt_snapshot(
         account_id = account_dir.name.replace('account-', '')
         db_path = account_dir / "postbox" / "db" / "db_sqlite"
 
-        if not db_path.exists():
-            print(f"\n  account-{redact.account(account_id)}: No database found")
-            continue
-
-        print(f"\n--- Account: {redact.account(account_id)} ---")
-        print(f"  Database: {redact.private_path(db_path)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
-
         try:
+            try:
+                size = db_path.stat().st_size
+            except FileNotFoundError:
+                if paired:
+                    results[account_id] = {'status': 'failed', 'error': 'No database found'}
+                if not (paired and redact.REDACT):
+                    print(f"\n  account-{redact.account(account_id)}: No database found")
+                continue
+            if paired and size == 0:
+                raise ValueError('Database file is empty')
+
+            print(f"\n--- Account: {redact.account(account_id)} ---")
+            print(f"  Database: {redact.private_path(db_path)} ({size / 1024 / 1024:.1f} MB)")
             with database_copy(db_path) as working_db, closing(
                 open_database(str(working_db), db_key, db_salt)
             ) as conn:
@@ -603,16 +620,17 @@ def decrypt_snapshot(
                 print("\n  Decoding messages:")
                 messages = try_decode_postbox_messages(conn, output_dir, account_id)
 
-                total_messages += row_count
-                results[account_id] = {
-                    'status': 'success',
-                    'tables': summary,
-                    'total_rows': row_count,
-                    'message_fragments': len(messages)
-                }
+            total_messages += row_count
+            results[account_id] = {
+                'status': 'success',
+                'tables': summary,
+                'total_rows': row_count,
+                'message_fragments': len(messages)
+            }
 
         except Exception as e:
-            print(f"  FAILED: {e}")
+            if not (paired and redact.REDACT):
+                print(f"  FAILED: {e}")
             results[account_id] = {
                 'status': 'failed',
                 'error': str(e)
@@ -629,9 +647,11 @@ def decrypt_snapshot(
         }, f, indent=2)
 
     print(f"\n{'='*60}")
-    print(f"DONE: {total_messages} total rows extracted")
+    if not paired:
+        print(f"DONE: {total_messages} total rows extracted")
     print(f"Output: {redact.private_path(output_dir)}")
     print(f"Summary: {redact.private_path(summary_file)}")
+    return results
 
 
 if __name__ == "__main__":
