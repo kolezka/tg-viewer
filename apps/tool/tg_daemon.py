@@ -31,11 +31,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
 
+from . import redact as redact_lib
+
 
 _running = True
 
 
-def _log(msg: str) -> None:
+def _log(msg: str, redact: bool = False) -> None:
+    if redact:
+        # The daemon's log outlives the terminal, so a path in it is masked in full.
+        msg = redact_lib.location(redact_lib.path(msg))
     print(f"[daemon {datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
@@ -147,7 +152,7 @@ def _delete_snapshot(snapshot: Path) -> None:
 
 
 def _run_backup_with_link_dest(
-    backup_script: Path, dest_root: Path, link_dest: Path | None
+    backup_script: Path, dest_root: Path, link_dest: Path | None, redact: bool = False
 ) -> Path | None:
     """Invoke tg-backup.sh, optionally with --link-dest for hardlink dedup."""
     cmd = [str(backup_script), str(dest_root), "--batch"]
@@ -158,11 +163,15 @@ def _run_backup_with_link_dest(
     before = {p.name for p in dest_root.glob("tg_*") if p.is_dir()}
     # Capture output rather than inheriting our stdout/stderr (which would
     # produce an unbounded, untagged log). Surface stderr only on failure.
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    # The backup script redacts through TG_REDACT in its environment, and it
+    # must not inherit a redaction setting from whoever started the daemon.
+    proc = subprocess.run(
+        cmd, check=False, capture_output=True, text=True,
+        env={**os.environ, "TG_REDACT": "1" if redact else "0"})
     if proc.returncode not in (0, 23, 24):  # 23/24 are rsync-partial codes, fine
         _log(f"backup failed (rc={proc.returncode})")
         if proc.stderr:
-            _log(f"backup stderr: {proc.stderr.strip()}")
+            _log(f"backup stderr: {proc.stderr.strip()}", redact=redact)
         return None
     after = {p.name for p in dest_root.glob("tg_*") if p.is_dir()}
     new_dirs = after - before
@@ -194,6 +203,7 @@ def daemon_loop(
     interval_seconds: int = 300,
     max_cycles: int | None = None,
     extra_args: list[str] | None = None,
+    redact: bool = False,
 ) -> None:
     """Periodic backup → decrypt → parse → prune cycle.
 
@@ -202,11 +212,14 @@ def daemon_loop(
     signal.signal(signal.SIGTERM, _handle_sigterm)
     signal.signal(signal.SIGINT, _handle_sigterm)
 
+    if redact:
+        redact_lib.set_enabled(True)
     backup_script = repo_root / "apps" / "tool" / "tg-backup.sh"
     dest_root.mkdir(parents=True, exist_ok=True)
     _log(
         f"starting daemon: repo={repo_root}, dest={dest_root}, "
-        f"interval={interval_seconds}s"
+        f"interval={interval_seconds}s",
+        redact=redact,
     )
 
     cycle = 0
@@ -223,8 +236,9 @@ def daemon_loop(
 
         prev = _find_latest_backup(dest_root)
         _log(f"cycle #{cycle}: prev={prev.parent.name if prev else 'none'}")
-        new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev)
+        new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev, redact=redact)
         if new_backup is not None:
+            _log(f"snapshot {new_backup.name} decrypts into parsed_data", redact=redact)
             _run_decrypt_and_parse(repo_root, new_backup, extra_args)
 
             # Pruning — runs even if SIGTERM cleared _running mid-cycle, since
@@ -284,6 +298,7 @@ def main() -> None:  # pragma: no cover — entrypoint
         interval_seconds=args.interval,
         max_cycles=1 if args.once else None,
         extra_args=extra_args,
+        redact=args.redact,
     )
 
 

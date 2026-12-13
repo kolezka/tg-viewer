@@ -46,6 +46,27 @@ def hexkey(value) -> str:
     return "***"
 
 
+def location(value) -> str:
+    """Mask path-like text in a free-form message, for lines that may hold
+    paths the structured helpers do not know (rsync errors, the daemon's log).
+
+    Anything that contains a slash and is bounded by start, whitespace or one of
+    `=:(,"'` becomes `<path>`. The last component goes too, because a key or
+    passcode file name is part of a path.
+    """
+    if not REDACT:
+        return str(value)
+    return _PATH_IN_TEXT.sub("<path>", str(value))
+
+
+_PATH_IN_TEXT = re.compile(
+    r"(?<![<\w/])"                                      # not inside an earlier mask or a path
+    r"(?:/+|(?:\./|\.\./)|(?:[^\s:/(),\"'<>]+/))"       # starts with a slash, ./ ../ or a directory
+    r"(?:[^\s:/(),\"'<>]+/)*"                           # the directories that follow
+    r"[^\s:/(),\"'<>]*"                                 # optional last component, so a trailing slash is masked too
+)
+
+
 def path(value) -> str:
     """Mask sensitive segments of a backup path, preserving any tail.
 

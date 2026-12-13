@@ -623,7 +623,7 @@ def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypa
          '--device-key', f'file:{key_file.name}', '--interval', '0', '--once'],
     )
     import tool.tg_daemon as tg_daemon
-    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
 
     with mock.patch.object(tg_daemon.subprocess, 'run', wraps=tg_daemon.subprocess.run) as spy:
         tg_daemon.main()
@@ -648,7 +648,7 @@ def test_daemon_cli_forwards_relative_password_file(tmp_path, monkeypatch, passw
         ['tg_daemon', '--dest', str(tmp_path), '--repo', str(REPO_ROOT), '--interval', '0', '--once',
          '--device-key', f'file:{key_file}', '--password-file', password_file.name],
     )
-    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
 
     with mock.patch.object(tg_daemon.subprocess, 'run', wraps=tg_daemon.subprocess.run) as spy:
         try:
@@ -669,7 +669,7 @@ def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypa
     snapshots = tmp_path / 'snapshots'
     backup = make_v2_backup(snapshots / 'tg_1')
     import tool.tg_daemon as tg_daemon
-    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
     seen = []
 
     def fake_step(repo_root, backup_dir, extra_args=None):
@@ -685,23 +685,24 @@ def test_daemon_loop_passes_key_arguments_to_its_decrypt_step(tmp_path, monkeypa
     assert seen == [['--device-key', 'ab']]
 
 
-def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch):
+def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch, capsys):
     """`tg-viewer daemon --redact` used to leave the decrypt step unredacted, so a
     missing key or passcode file was reported with its full path."""
     import tool.tg_daemon as tg_daemon
     snapshots = tmp_path / 'snapshots'
-    backup = make_v2_backup(snapshots / 'tg_1')
+    backup = make_v2_backup(snapshots / 'tg_2026-01-02_03-04-05')
     secret_dir = tmp_path / 'private-secrets'
     secret_dir.mkdir()
     missing_key = secret_dir / 'device-key.txt'
-    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args: backup)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: backup)
     captured = {}
     real_run = subprocess.run
 
     def run(argv, **kwargs):
         captured['argv'] = argv
+        kwargs['capture_output'] = True
+        kwargs['text'] = True
         result = real_run(argv, **kwargs)
-        captured['output'] = result.stderr
         raise SystemExit(result.returncode)
 
     monkeypatch.setattr(tg_daemon.subprocess, 'run', run)
@@ -714,13 +715,65 @@ def test_daemon_cli_redacts_the_errors_of_its_decrypt_step(tmp_path, monkeypatch
     with pytest.raises(SystemExit) as exit_info:
         tg_daemon.main()
 
+    daemon_log = capsys.readouterr().out
     assert captured['argv'][1:] == [
         '-m', 'tool.tg_appstore_decrypt', str(backup), '--redact',
         '--device-key', f"file:{Path(missing_key).expanduser().resolve()}",
     ]
     assert exit_info.value.code == 1
-    assert missing_key.name not in (captured['output'] or ''), captured['output']
-    assert str(secret_dir) not in (captured['output'] or ''), captured['output']
+    assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
+    assert str(secret_dir) not in daemon_log, daemon_log
+
+
+@pytest.mark.parametrize('backup_fails', [True, False])
+def test_daemon_redacts_the_backup_step_and_its_own_messages(tmp_path, monkeypatch, capsys, backup_fails):
+    """With --redact the backup step runs redacted too, and the daemon's own log
+    lines mask snapshot names: the daemon log is a file that outlives the terminal."""
+    import tool.tg_daemon as tg_daemon
+    dest = tmp_path / 'tg_continuous'
+    secret_dir = tmp_path / 'private-secrets'
+    secret_dir.mkdir()
+    monkeypatch.setattr(tg_daemon, '_run_decrypt_and_parse', lambda *args, **kwargs: True)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((list(argv), kwargs.get('env')))
+        if argv[0].endswith('tg-backup.sh'):
+            if backup_fails:
+                return subprocess.CompletedProcess(argv, 1, '', f'rsync: link_stat {secret_dir}/tg_x failed: No such file\n')
+            (dest / 'tg_2026-01-02_03-04-05').mkdir(parents=True)
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        raise AssertionError(f'unexpected command {argv}')
+    monkeypatch.setattr(tg_daemon.subprocess, 'run', run)
+
+    tg_daemon.daemon_loop(
+        repo_root=REPO_ROOT, dest_root=dest, interval_seconds=0, max_cycles=1,
+        extra_args=['--redact'], redact=True)
+
+    daemon_log = capsys.readouterr().out
+    assert [env['TG_REDACT'] for _, env in calls] == ['1']
+    assert str(REPO_ROOT) not in daemon_log, daemon_log
+    assert str(dest) not in daemon_log, daemon_log
+    assert str(secret_dir) not in daemon_log, daemon_log
+    if backup_fails:
+        assert 'backup failed' in daemon_log, daemon_log
+        assert calls[0][0][-2:] != ['--redact']
+    else:
+        assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
+
+
+def test_daemon_backup_step_is_not_redacted_by_the_callers_environment(tmp_path, monkeypatch, capsys):
+    """A redaction flag set for a one-off run must not change what an installed daemon prints."""
+    import tool.tg_daemon as tg_daemon
+    dest = tmp_path / 'snapshots'
+    monkeypatch.setenv('TG_REDACT', '1')
+    seen = []
+    monkeypatch.setattr(tg_daemon.subprocess, 'run', lambda argv, **kwargs: seen.append(kwargs['env']['TG_REDACT']) or
+                        subprocess.CompletedProcess(argv, 1, '', ''))
+
+    tg_daemon._run_backup_with_link_dest(REPO_ROOT / 'apps/tool/tg-backup.sh', dest, None)
+
+    assert seen == ['0']
 
 
 def _launcher_spy(tmp_path, module):
