@@ -107,11 +107,17 @@ def main():
         print(f"  Salt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
     output_dir = Path(args.output) if args.output else backup_dir / "parsed_data"
+    parse_snapshot(backup_dir, output_dir, args.account or None, db_key, db_salt)
+
+
+def parse_snapshot(
+    backup_dir: Path, output_dir: Path, account_id: str | None, db_key: bytes, db_salt: bytes
+) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Find accounts
-    if args.account:
-        account_dirs = [backup_dir / f"account-{args.account}"]
+    if account_id is not None:
+        account_dirs = [backup_dir / f"account-{account_id}"]
     else:
         account_dirs = sorted(backup_dir.glob("account-*"))
 

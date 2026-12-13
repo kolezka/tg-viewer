@@ -4,6 +4,8 @@ import hmac
 import json
 import os
 import shlex
+import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +20,7 @@ from tool.tg_appstore_decrypt import (
     ENC_LABEL,
     KEK_LABEL,
     decrypt_tempkey_v2,
+    murmurhash3_x86_32,
 )
 
 DEVICE_KEY = bytes(range(32))
@@ -141,6 +144,79 @@ def make_v2_backup(root):
     writer.close()
     (backup / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=None, iterations=0))
     return backup
+
+
+@pytest.mark.parametrize('workflow', ['full', 'daemon'])
+@pytest.mark.parametrize('source', ['keychain', 'explicit-files', 'legacy'])
+def test_paired_workflow_loads_one_key_and_produces_both_exports(tmp_path, workflow, source):
+    fixture = make_v2_backup(tmp_path)
+    key_args = []
+    if source == 'explicit-files':
+        key_file = tmp_path / 'device key.txt'
+        key_file.write_text(DEVICE_KEY.hex() + '\n')
+        password_file = tmp_path / 'passcode.txt'
+        password_file.write_bytes(PASSCODE)
+        (fixture / '.tempkeyEncrypted.v2').write_bytes(seal(DB_KEY + DB_SALT, passcode=PASSCODE))
+        key_args = ['--device-key', f'file:{key_file.name}', '--password-file', password_file.name]
+    elif source == 'legacy':
+        (fixture / '.tempkeyEncrypted.v2').unlink()
+        material = DB_KEY + DB_SALT
+        checksum = struct.pack('<i', murmurhash3_x86_32(material, seed=0xF7CA7FD2))
+        digest = hashlib.sha512(b'no-matter-key').digest()
+        encrypt = Cipher(algorithms.AES(digest[:32]), modes.CBC(digest[-16:])).encryptor()
+        (fixture / '.tempkeyEncrypted').write_bytes(encrypt.update(material + checksum + bytes(12)) + encrypt.finalize())
+
+    repo = tmp_path / 'repo'
+    apps = repo / 'apps'
+    for package in ('tool', 'tg_core'):
+        shutil.copytree(REPO_ROOT / 'apps' / package, apps / package, ignore=shutil.ignore_patterns('__pycache__'))
+    launcher = Path(shutil.copy2(REPO_ROOT / 'tg-viewer', repo))
+    snapshot_name = 'tg_2026-01-02_03-04-05'
+    backup_stub = apps / 'tool/tg-backup.sh'
+    backup_stub.write_text(
+        '#!/bin/sh\nset -eu\n[ "$2" = --batch ]\n'
+        f'mkdir -p -- "$1"\ncp -R -- {shlex.quote(str(fixture))} "$1/{snapshot_name}"\n')
+    backup_stub.chmod(0o700)
+    (apps / 'web/dist').mkdir(parents=True)
+    (apps / 'api').mkdir()
+    bin_dir = repo / '.venv/bin'
+    bin_dir.mkdir(parents=True)
+    python_shim = ('if [ "${1:-}" = -m ] && [ "${2:-}" = api ]; then\n'
+                   '  printf "webui stub reached\\n"; exit 0\nfi\n'
+                   f'exec {shlex.quote(sys.executable)} "$@"')
+    for name, command in [('python3', python_shim), ('pgrep', 'exit 1')]:
+        script = bin_dir / name
+        script.write_text(f'#!/bin/sh\n{command}\n')
+        script.chmod(0o700)
+
+    counter = tmp_path / 'keychain-calls'
+    counter.touch()
+    response = f'printf "%s\\n" {DEVICE_KEY.hex()}\n' if source == 'keychain' else 'exit 1\n'
+    fake = keychain_tool(tmp_path, f'printf "read\\n" >> {shlex.quote(str(counter))}\n' + response)
+    env = {**os.environ, 'TG_SECURITY_TOOL': fake, 'TG_VENV_DIR': str(repo / '.venv'),
+           'TG_ACCOUNT_RAW': '', 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}
+    dest = tmp_path / 'snapshots'
+    if workflow == 'full':
+        cmd = [str(launcher), 'full', str(dest), '--account', 'account-1']
+    else:
+        cmd = [sys.executable, '-m', 'tool.tg_daemon', '--dest', str(dest), '--repo', str(repo),
+               '--interval', '0', '--once']
+        env['PYTHONPATH'] = str(apps)
+    result = subprocess.run(cmd + ['--redact', *key_args], cwd=tmp_path, env=env,
+                            input='y\n', capture_output=True, text=True, timeout=30)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    if workflow == 'full':
+        assert 'webui stub reached' in output, output
+    backup = dest / snapshot_name
+    dumped = json.loads((backup / 'decrypted_data/account-1/sentinel.json').read_text())
+    assert dumped == [{'value': 'v2 synthetic row'}]
+    parsed = json.loads((backup / 'parsed_data/account-1/all_messages.json').read_text())
+    assert [message['text'] for message in parsed] == ['synthetic parsed text']
+    assert DEVICE_KEY.hex() not in output
+    assert DB_KEY.hex()[:8] not in output
+    assert counter.read_text().splitlines() == (['read'] if source == 'keychain' else [])
 
 
 def test_decrypt_cli_opens_v2_snapshot_with_device_key_file(tmp_path):
@@ -632,6 +708,7 @@ def test_daemon_fails_on_v2_snapshot_without_a_matching_key(tmp_path, monkeypatc
     assert [result.args[2] for result in results] == ['tool.tg_appstore_decrypt']
     assert results[0].returncode == 1
     assert reason in results[0].stdout + results[0].stderr
+    assert not (backup / 'parsed_data').exists()
 
 
 def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypatch):
@@ -656,8 +733,7 @@ def test_daemon_cli_makes_a_relative_device_key_file_absolute(tmp_path, monkeypa
 
     resolved = f'file:{key_file.resolve()}'
     assert [call.args[0] for call in spy.call_args_list] == [
-        [sys.executable, '-m', 'tool.tg_appstore_decrypt', str(backup), '--device-key', resolved],
-        [sys.executable, '-m', 'tool.postbox_parser', str(backup), '--device-key', resolved],
+        [sys.executable, '-m', 'tool.tg_appstore_decrypt', str(backup), '--device-key', resolved, '--parse-postbox'],
     ]
     assert (backup / 'parsed_data/summary.json').exists()
 
@@ -684,7 +760,7 @@ def test_daemon_cli_forwards_relative_password_file(tmp_path, monkeypatch, passw
 
     args = ['--device-key', f'file:{key_file}', '--password-file', str(password_file.resolve())]
     assert [call.args[0] for call in spy.call_args_list] == [
-        [sys.executable, '-m', f'tool.{module}', str(backup), *args] for module in KEY_CLIS
+        [sys.executable, '-m', 'tool.tg_appstore_decrypt', str(backup), *args, '--parse-postbox'],
     ]
     messages = json.loads((backup / 'parsed_data/account-1/all_messages.json').read_text())
     assert [message['text'] for message in messages] == ['synthetic parsed text']
@@ -1066,7 +1142,7 @@ def test_launcher_does_not_pass_a_new_key_through_an_exported_variable(tmp_path)
 
 
 def test_daemon_cli_expands_the_home_directory_in_a_password_file(tmp_path, monkeypatch):
-    """The passcode file path is handed to two other programs, so it is resolved once, here."""
+    """The passcode file path is resolved before starting the snapshot worker."""
     import tool.tg_daemon as tg_daemon
     home = tmp_path / 'home'
     home.mkdir()

@@ -195,23 +195,13 @@ def _run_decrypt_and_parse(
     mask would hide the account and the envelope names the log is read for.
     """
     apps_dir = repo_root / "apps"
-    extra_args = extra_args or []
+    module = "tool.tg_appstore_decrypt"
+    cmd = [sys.executable, "-m", module, str(backup_dir), *(extra_args or []), "--parse-postbox"]
     if redact:
         # The mask helpers read a module flag, so this step masks on its own.
         redact_lib.set_enabled(True)
-    for module in ("tool.tg_appstore_decrypt", "tool.postbox_parser"):
-        if not redact:
-            proc = subprocess.run(
-                [sys.executable, "-m", module, str(backup_dir), *extra_args],
-                cwd=str(apps_dir),
-                check=False,
-            )
-            if proc.returncode != 0:
-                _log(f"{module} failed (rc={proc.returncode})")
-                return False
-            continue
         proc = subprocess.Popen(
-            [sys.executable, "-m", module, str(backup_dir), *extra_args],
+            cmd,
             cwd=str(apps_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -224,9 +214,11 @@ def _run_decrypt_and_parse(
             masked = redact_lib.location(redact_lib.path(masked))
             _log(masked.replace("<path><", "<path>/"))
         proc.wait()
-        if proc.returncode != 0:
-            _log(f"{module} failed (rc={proc.returncode})")
-            return False
+    else:
+        proc = subprocess.run(cmd, cwd=str(apps_dir), check=False)
+    if proc.returncode != 0:
+        _log(f"{module} failed (rc={proc.returncode})")
+        return False
     return True
 
 

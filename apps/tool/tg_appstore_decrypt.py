@@ -530,6 +530,7 @@ def main():
     parser.add_argument('backup_dir', help='Backup directory with account-* folders')
     parser.add_argument('--output', help='Output directory (default: backup_dir/decrypted_data)')
     parser.add_argument('--account', help='Only decrypt this account-{id} directory')
+    parser.add_argument('--parse-postbox', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--redact', action='store_true',
                         help='Mask sensitive values (account IDs, keys, paths) in console output')
     add_key_arguments(parser)
@@ -548,17 +549,28 @@ def main():
     print(f"  dbKey:  {redact.hexkey(db_key.hex()[:8] + '...' + db_key.hex()[-4:])}")
     print(f"  dbSalt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
-    # Step 2: Find and decrypt databases
-    print("\n--- Step 2: Find databases ---")
     output_dir = Path(args.output) if args.output else backup_dir / "decrypted_data"
+    decrypt_snapshot(backup_dir, output_dir, args.account, db_key, db_salt)
+    if args.parse_postbox:
+        from .postbox_parser import parse_snapshot
+
+        print("\n=== Step 3: Parsing Postbox data ===")
+        account_id = args.account.removeprefix('account-') if args.account else None
+        parse_snapshot(backup_dir, backup_dir / "parsed_data", account_id, db_key, db_salt)
+
+
+def decrypt_snapshot(
+    backup_dir: Path, output_dir: Path, account: str | None, db_key: bytes, db_salt: bytes
+) -> None:
+    print("\n--- Step 2: Find databases ---")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     account_dirs = sorted(backup_dir.glob("account-*"))
-    if args.account:
-        wanted = args.account if args.account.startswith("account-") else f"account-{args.account}"
+    if account:
+        wanted = account if account.startswith("account-") else f"account-{account}"
         account_dirs = [d for d in account_dirs if d.name == wanted]
         if not account_dirs:
-            print(f"ERROR: --account {args.account!r} matched no directory in {redact.path(backup_dir)}")
+            print(f"ERROR: --account {account!r} matched no directory in {redact.path(backup_dir)}")
             sys.exit(1)
     if not account_dirs:
         print("No account-* directories found")
