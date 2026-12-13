@@ -258,11 +258,11 @@ def test_paired_workflow_requires_one_account_to_complete_both_stages(tmp_path, 
     succeeds = database in {'empty', 'partial'}
     assert result.returncode == (0 if succeeds else 1), output
     assert reads == ['read']
+    assert ('No accounts completed both decrypt and parse' in output) == (not succeeds), output
+    assert ('Some accounts did not complete both decrypt and parse' in output) == (database == 'partial'), output
     if workflow == 'full':
         assert ('webui stub reached' in output) == succeeds, output
         assert ('Workflow complete!' in output) == succeeds, output
-        assert ('No accounts completed both decrypt and parse' in output) == (not succeeds), output
-        assert ('Some accounts did not complete both decrypt and parse' in output) == (database == 'partial'), output
     else:
         assert ('tool.tg_appstore_decrypt failed (rc=1)' in output) == (not succeeds), output
         assert 'tg_2026-01-02_03-04-05' not in output
