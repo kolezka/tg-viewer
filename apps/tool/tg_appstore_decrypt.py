@@ -251,7 +251,13 @@ def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bo
         else:
             raise FileNotFoundError("No .tempkeyEncrypted or .tempkeyEncrypted.v2 found")
     with open(path, 'rb') as envelope:
-        return path, envelope.read(8) == V2_MAGIC
+        head = envelope.read(8)
+    # A v2 file too short for its magic was cut short by an interrupted copy.
+    # The legacy decoder would report its own size limit instead.
+    if len(head) < len(V2_MAGIC) and Path(path).name == '.tempkeyEncrypted.v2':
+        raise ValueError(f"key envelope{_error_path(path)} is a truncated v2 envelope: "
+                         f"{len(head)} bytes, the magic alone needs 8")
+    return path, head == V2_MAGIC
 
 
 DEVICE_KEYCHAIN_SERVICE = 'org.telegram.database.device-key.v1'
@@ -285,7 +291,7 @@ def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
     """Decrypt the key envelope for the decrypt and parse CLIs."""
     try:
         tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
-        print(f"Using tempkey: {redact.path(tempkey_path)}")
+        print(f"Using tempkey: {redact.under(tempkey_path, backup_dir)}")
         if is_v2 and not args.device_key:
             key_hex = read_device_key_from_keychain()
             if len(key_hex) == 64 and all(c in '0123456789abcdefABCDEF' for c in key_hex):
@@ -563,7 +569,7 @@ def main():
             continue
 
         print(f"\n--- Account: {redact.account(account_id)} ---")
-        print(f"  Database: {redact.path(db_path)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
+        print(f"  Database: {redact.under(db_path, backup_dir)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
 
         try:
             with database_copy(db_path) as working_db, closing(
@@ -598,15 +604,15 @@ def main():
     with open(summary_file, 'w') as f:
         json.dump({
             'timestamp': datetime.now(tz=timezone.utc).isoformat(),
-            'backup_dir': redact.path(backup_dir),
+            'backup_dir': redact.under(backup_dir, backup_dir.parent),
             'total_rows': total_messages,
             'accounts': results
         }, f, indent=2)
 
     print(f"\n{'='*60}")
     print(f"DONE: {total_messages} total rows extracted")
-    print(f"Output: {redact.path(output_dir)}")
-    print(f"Summary: {redact.path(summary_file)}")
+    print(f"Output: {redact.under(output_dir, backup_dir)}")
+    print(f"Summary: {redact.under(summary_file, backup_dir)}")
 
 
 if __name__ == "__main__":
