@@ -215,7 +215,11 @@ def daemon_loop(
     if redact:
         redact_lib.set_enabled(True)
     backup_script = repo_root / "apps" / "tool" / "tg-backup.sh"
-    dest_root.mkdir(parents=True, exist_ok=True)
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _log(f"cannot create the snapshot directory ({exc.strerror}), exiting", redact=redact)
+        raise SystemExit(1) from None
     _log(
         f"starting daemon: repo={repo_root}, dest={dest_root}, "
         f"interval={interval_seconds}s",
@@ -235,7 +239,8 @@ def daemon_loop(
             break
 
         prev = _find_latest_backup(dest_root)
-        _log(f"cycle #{cycle}: prev={prev.parent.name if prev else 'none'}")
+        prev_name = 'none' if prev is None else ('<backup>' if redact else prev.name)
+        _log(f"cycle #{cycle}: prev={prev_name}")
         new_backup = _run_backup_with_link_dest(backup_script, dest_root, prev, redact=redact)
         if new_backup is not None:
             _log(f"snapshot {new_backup.name} decrypts into parsed_data", redact=redact)

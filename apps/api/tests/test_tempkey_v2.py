@@ -795,6 +795,47 @@ def test_daemon_backup_step_is_not_redacted_by_the_callers_environment(tmp_path,
     assert seen == ['0']
 
 
+def test_daemon_masks_the_destination_name_in_its_cycle_line(tmp_path, monkeypatch, capsys):
+    """`cycle #N: prev=<dest>` is written every cycle; with --redact the name of a
+    user-chosen destination must not reach the log."""
+    import tool.tg_daemon as tg_daemon
+    dest = tmp_path / 'private-secrets'
+    dest.mkdir()
+    (dest / 'tg_2026-01-02_03-04-05').mkdir()
+    monkeypatch.setattr(tg_daemon, '_run_decrypt_and_parse', lambda *args, **kwargs: True)
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: None)
+
+    tg_daemon.daemon_loop(
+        repo_root=REPO_ROOT, dest_root=dest, interval_seconds=0, max_cycles=1,
+        redact=True)
+
+    daemon_log = capsys.readouterr().out
+    assert 'cycle #1: prev=<backup>' in daemon_log, daemon_log
+    assert 'tg_2026-01-02_03-04-05' not in daemon_log, daemon_log
+    assert 'private-secrets' not in daemon_log, daemon_log
+    assert str(REPO_ROOT) not in daemon_log, daemon_log
+
+
+def test_daemon_reports_a_snapshot_directory_it_cannot_create_without_its_path(tmp_path, monkeypatch, capsys):
+    """An unhandled OSError printed the destination path inside a traceback."""
+    import tool.tg_daemon as tg_daemon
+    blocker = tmp_path / 'private-secrets'
+    blocker.write_text('not a directory')
+    dest = blocker / 'tg_continuous'
+    started = []
+    monkeypatch.setattr(tg_daemon, '_run_backup_with_link_dest', lambda *args, **kwargs: started.append(1))
+
+    with pytest.raises(SystemExit) as exit_info:
+        tg_daemon.daemon_loop(
+            repo_root=REPO_ROOT, dest_root=dest, interval_seconds=0, max_cycles=1, redact=True)
+
+    daemon_log = capsys.readouterr().out
+    assert exit_info.value.code == 1
+    assert 'private-secrets' not in daemon_log, daemon_log
+    assert 'cannot create the snapshot directory' in daemon_log, daemon_log
+    assert started == []
+
+
 def _launcher_spy(tmp_path, module):
     """A stand-in python3 that records what the launcher asks it to run."""
     fake_bin = tmp_path / 'fakebin'
