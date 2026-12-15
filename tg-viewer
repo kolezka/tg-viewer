@@ -165,11 +165,17 @@ COMMANDS:
     watcher [VAULT]     FSEvents watcher capturing every new file in Telegram's
                         media dirs into a deduplicating content-addressed vault.
                         Default vault: ./tg_vault.
+    inbox [DIR]         Archive every incoming private and secret-chat message
+                        and its media the moment Telegram writes it.
+                        Default: ./dm_inbox. --probe prints what would be kept
+                        and dropped and writes nothing. See docs/inbox.md.
     install-launchd     Install daemon + watcher as launchd agents (auto-start
                         at login, auto-restart on crash). Writes
                         ~/Library/LaunchAgents/com.tg-viewer.{daemon,watcher}.plist
+    install-inbox       Install the DM inbox agent. Run `inbox --probe` first and
+                        check its output against the Telegram app.
     uninstall-launchd   Remove the launchd agents.
-    launchd-status      Show state of both agents.
+    launchd-status      Show state of all three agents.
     clean               Remove all backup, decrypted, and parsed data
     setup               Install Python dependencies
     help                Show this help
@@ -193,7 +199,15 @@ OPTIONS:
     --account ID|NAME   Restrict decrypt/parse/webui/full to one account.
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
-    --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
+                        inbox and install-inbox capture every account and
+                        refuse --account.
+    --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab.
+                        Without it, webui/dev show ./dm_inbox only for data under
+                        ./tg_continuous, and full always does.
+    --probe             Only with `inbox`: show what would be kept/dropped, write nothing.
+    --redact            Mask sensitive values (account IDs, keys, paths) in CLI output.
+                        inbox and install-inbox cannot mask and refuse it
+                        (also when TG_REDACT=1 is inherited).
     --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
                         Omit to request access from the local Keychain (default: profile.stable).
                         For an authorized export use file:PATH to a protected hex key file.
@@ -204,6 +218,8 @@ OPTIONS:
 
     Prefer --device-key file:PATH and --password-file PATH to keep both secrets
     out of shell history and process arguments.
+    Only decrypt, parse, full, daemon and install-launchd take a key or
+    passcode; other commands refuse them.
     daemon and install-launchd accept only --device-key file:PATH and
     --password-file, or no key at all: a key or passcode in plain text would
     be shown in the process list or written into the launchd bundle.
@@ -473,6 +489,15 @@ run_dev() {
     (cd "$SCRIPT_DIR/apps/web" && bun run dev)
 }
 
+# True when $1 may hold a DM inbox archive: a match anywhere below it, or a
+# subtree find could not read. The archive is the only copy, so doubt means keep.
+_holds_inbox() {
+    local hit rc
+    hit=$(find "$1" -name inbox.sqlite -print -quit 2>/dev/null)
+    rc=$?
+    [[ -n "$hit" || $rc -ne 0 ]]
+}
+
 run_clean() {
     title "Cleaning up generated data"
 
@@ -480,7 +505,12 @@ run_clean() {
 
     # Collect tg_* backup directories at project root (not tg-viewer, tg-backup.sh, etc.)
     for d in "$SCRIPT_DIR"/tg_*/; do
-        [[ -d "$d" ]] && dirs_found+=("$d")
+        [[ -d "$d" ]] || continue
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: it holds (or may hold) a DM inbox archive (inbox.sqlite)"
+            continue
+        fi
+        dirs_found+=("$d")
     done
 
     if [[ ${#dirs_found[@]} -eq 0 ]]; then
@@ -505,6 +535,11 @@ run_clean() {
     fi
 
     for d in "${dirs_found[@]}"; do
+        # Recheck: an archive may have been created while the prompt waited.
+        if _holds_inbox "$d"; then
+            warn "Skipping $d: a DM inbox archive appeared since the scan"
+            continue
+        fi
         rm -rf "$d"
         ok "Removed: $d"
     done
@@ -531,6 +566,63 @@ run_daemon() {
     # Foreground; launchd takes care of restart-on-crash when wrapped.
     (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_daemon \
         --repo "$SCRIPT_DIR" --dest "$dest_dir" --interval "$interval" "${daemon_arg[@]+"${daemon_arg[@]}"}")
+}
+
+DEFAULT_INBOX_DIR="$SCRIPT_DIR/dm_inbox"
+
+run_inbox() {
+    local inbox_dir="${1:-$DEFAULT_INBOX_DIR}"
+    local probe="${2:-false}"
+    local extra=()
+    [[ "$probe" == true ]] && extra+=(--probe)
+    title "DM inbox capture (inbox=$(_redact_path "$inbox_dir"))"
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_inbox --inbox "$inbox_dir" ${extra[@]+"${extra[@]}"})
+}
+
+# Refuse an option the command would otherwise ignore, before it reads or writes
+# anything. inbox and install-inbox capture every account and print or log peer
+# ids and message text unmasked, so --account and redaction cannot be honoured.
+_check_command_options() {
+    local command="$1" has_credentials="$2" account_raw="$3" probe="$4" inbox_dir="$5"
+    case "$command" in help|--help|-h) return ;; esac
+    if [[ "$has_credentials" == true ]]; then
+        case "$command" in
+            decrypt|parse|full|daemon|install-launchd) ;;
+            *) die "'$command' does not use --device-key, --password or --password-file. Only decrypt, parse, full, daemon and install-launchd take them." ;;
+        esac
+    fi
+    [[ "$probe" != true || "$command" == inbox ]] || die "--probe works only with 'inbox'. Nothing was run."
+    case "$command" in
+        inbox|install-inbox)
+            [[ -z "$account_raw" ]] || die "'$command' does not support --account: it captures every account in the Telegram container. Run it without --account."
+            [[ "${TG_REDACT:-0}" != 1 ]] || die "'$command' cannot mask its output (peer ids, names and message text), so it refuses to run with --redact or TG_REDACT=1. Nothing was read."
+            ;;
+    esac
+    [[ "$command" != install-inbox || -z "$inbox_dir" ]] || die "install-inbox always archives into ./dm_inbox and does not take --inbox."
+}
+
+# True when $1 lies inside the daemon's snapshot tree, i.e. data captured from
+# this Mac's Telegram, the same source the default DM inbox archives.
+_is_daemon_snapshot() {
+    local data_dir dest
+    data_dir="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+    dest="$(cd "$DEFAULT_DAEMON_DEST" 2>/dev/null && pwd -P)" || return 1
+    [[ "$data_dir/" == "$dest/"* ]]
+}
+
+# Choose the DM archive the web UI's Inbox tab reads (TG_VIEWER_INBOX). An
+# explicit --inbox or an inherited TG_VIEWER_INBOX wins. Otherwise ./dm_inbox is
+# exposed only for a fresh `full` capture or a daemon snapshot, never next to an
+# unrelated export or import. $2 is the data dir; empty means `full`.
+_select_web_inbox() {
+    local inbox_dir="$1" data_dir="$2"
+    if [[ -n "$inbox_dir" ]]; then
+        export TG_VIEWER_INBOX="$inbox_dir"
+    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
+        if [[ -z "$data_dir" ]] || _is_daemon_snapshot "$data_dir"; then
+            export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
+        fi
+    fi
 }
 
 run_watcher() {
@@ -673,6 +765,8 @@ main() {
     local port="5000"
     local host="127.0.0.1"
     local redact=false
+    local probe=false
+    local inbox_dir=""
     local positionals=()
 
     # Parse global options from anywhere in the arg list. Both forms work:
@@ -702,6 +796,8 @@ main() {
                 [[ "$password_file" == /* ]] || password_file="$PWD/$password_file"
                 TG_PASSWORD_ARGS=(--password-file "$password_file")
                 shift 2 ;;
+            --inbox) [[ -n "${2:-}" ]] || die "--inbox requires a path"; inbox_dir="$2"; shift 2 ;;
+            --probe) probe=true; shift ;;
             --redact) redact=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option. Run './tg-viewer help' for usage information." ;;
@@ -722,7 +818,14 @@ main() {
 
     set -- "${positionals[@]+"${positionals[@]}"}"
     local command="${1:-help}"
-    
+    local has_credentials=false
+    [[ -z "$device_key" && ${#TG_PASSWORD_ARGS[@]} -eq 0 ]] || has_credentials=true
+    _check_command_options "$command" "$has_credentials" "$account_raw" "$probe" "$inbox_dir"
+    case "$command" in
+        webui|dev) _select_web_inbox "$inbox_dir" "${2:-}" ;;
+        full) _select_web_inbox "$inbox_dir" "" ;;
+    esac
+
     case "$command" in
         setup)
             setup_dependencies
@@ -773,6 +876,10 @@ main() {
             check_dependencies
             run_watcher "${2:-}"
             ;;
+        inbox)
+            check_dependencies
+            run_inbox "${2:-${inbox_dir:-}}" "$probe"
+            ;;
         install-launchd)
             check_dependencies
             _require_file_secrets install-launchd
@@ -780,6 +887,10 @@ main() {
             [[ -n "${TG_DEVICE_KEY:-}" ]] && install_arg+=(--device-key "$(_resolve_device_key "$TG_DEVICE_KEY")")
             [[ "${TG_REDACT:-0}" == "1" ]] && install_arg+=(--redact)
             (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install install "${install_arg[@]+"${install_arg[@]}"}" "${TG_PASSWORD_ARGS[@]+"${TG_PASSWORD_ARGS[@]}"}")
+            ;;
+        install-inbox)
+            check_dependencies
+            (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install install-inbox)
             ;;
         uninstall-launchd)
             (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install uninstall)

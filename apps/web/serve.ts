@@ -15,6 +15,9 @@ function shouldProxy(pathname: string): boolean {
 
 const server = Bun.serve({
   port: 5173,
+  // The proxy reaches FastAPI over loopback, so FastAPI's loopback-only guard
+  // (DM inbox) cannot see the real client; never listen beyond this machine.
+  hostname: "127.0.0.1",
   routes: { "/": index },
   async fetch(req) {
     const url = new URL(req.url);

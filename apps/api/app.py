@@ -13,13 +13,20 @@ from api.loader import load_telegram_data
 from api.state import AppState
 
 
-def create_app(data_dir: str | Path | None = None, account: str | None = None) -> FastAPI:
+def create_app(
+    data_dir: str | Path | None = None,
+    account: str | None = None,
+    inbox_dir: str | Path | None = None,
+) -> FastAPI:
     """Build the FastAPI app, loading data_dir into app.state at startup.
 
     `data_dir` may be None for tests that override state directly via
     `app.state.app_state = AppState(...)` after construction.
 
-    `account` (optional) restricts loading to a single `account-{id}` directory.
+    `account` (optional) restricts loading to a single `account-{id}` directory,
+    and scopes the DM inbox the same way.
+
+    `inbox_dir` (or env `TG_VIEWER_INBOX`) points at a `tool.tg_inbox` archive.
     """
 
     @asynccontextmanager
@@ -36,6 +43,9 @@ def create_app(data_dir: str | Path | None = None, account: str | None = None) -
         version="1.0.0",
         lifespan=lifespan,
     )
+    inbox = inbox_dir if inbox_dir is not None else os.environ.get("TG_VIEWER_INBOX") or None
+    app.state.inbox_dir = Path(inbox).expanduser() if inbox else None
+    app.state.inbox_account = account.removeprefix("account-") if account else None
 
     origins = os.environ.get("TG_VIEWER_CORS_ORIGINS", "").split(",")
     app.add_middleware(
@@ -47,7 +57,8 @@ def create_app(data_dir: str | Path | None = None, account: str | None = None) -
 
     # API routers FIRST. The order matters because StaticFiles(html=True) below
     # is a catch-all that swallows any unmatched path.
-    from api.routers import databases, users, chats, messages, media, stats, export_data, logs, storage, ghosts, forensics
+    from api.routers import databases, users, chats, messages, media, stats, export_data, logs, storage, ghosts, forensics, inbox as inbox_router
+    app.include_router(inbox_router.router)
     app.include_router(databases.router)
     app.include_router(users.router)
     app.include_router(chats.router)

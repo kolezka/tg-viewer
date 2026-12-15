@@ -99,7 +99,11 @@ def murmurhash3_x86_32(data: bytes, seed: int = 0) -> int:
     return h1
 
 
-def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key") -> Tuple[bytes, bytes]:
+def _quiet(*_args, **_kwargs) -> None:
+    pass
+
+
+def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key", verbose: bool = True) -> Tuple[bytes, bytes]:
     """
     Decrypt .tempkeyEncrypted to extract dbKey and dbSalt.
 
@@ -107,10 +111,11 @@ def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key") -> Tup
     Decryption: AES-256-CBC
     Result: dbKey(32b) + dbSalt(16b) + hash(4b) + padding
     """
+    say = print if verbose else _quiet
     with open(encrypted_path, 'rb') as f:
         encrypted = f.read()
 
-    print(f"  Encrypted tempkey size: {len(encrypted)} bytes")
+    say(f"  Encrypted tempkey size: {len(encrypted)} bytes")
 
     digest = hashlib.sha512(password.encode('utf-8')).digest()
     aes_key = digest[:32]
@@ -125,7 +130,7 @@ def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key") -> Tup
     decryptor = cipher.decryptor()
     plaintext = decryptor.update(encrypted) + decryptor.finalize()
 
-    print(f"  Decrypted tempkey size: {len(plaintext)} bytes")
+    say(f"  Decrypted tempkey size: {len(plaintext)} bytes")
 
     if len(plaintext) < 52:
         raise ValueError(
@@ -139,13 +144,13 @@ def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key") -> Tup
     # Verify hash
     computed_hash = murmurhash3_x86_32(db_key + db_salt, seed=0xF7CA7FD2)
 
-    print(f"  Stored hash:   {stored_hash}")
-    print(f"  Computed hash: {computed_hash}")
+    say(f"  Stored hash:   {stored_hash}")
+    say(f"  Computed hash: {computed_hash}")
 
     if stored_hash == computed_hash:
-        print("  Hash verification: PASSED")
+        say("  Hash verification: PASSED")
     else:
-        print(f"  Hash verification: FAILED (stored={stored_hash}, computed={computed_hash})")
+        say(f"  Hash verification: FAILED (stored={stored_hash}, computed={computed_hash})")
         raise ValueError("Key verification failed — wrong password or corrupt file")
 
     return db_key, db_salt
@@ -338,8 +343,9 @@ def add_key_arguments(parser) -> None:
                         help='Device key for a .tempkeyEncrypted.v2 envelope: prefer file:PATH to a text file with 64 hex characters over inline hex')
 
 
-def open_database(db_path: str, db_key: bytes, db_salt: bytes):
+def open_database(db_path: str, db_key: bytes, db_salt: bytes, verbose: bool = True):
     """Open a Telegram SQLCipher database with proper PRAGMA settings."""
+    say = print if verbose else _quiet
     try:
         import sqlcipher3
     except ImportError:
@@ -364,7 +370,7 @@ def open_database(db_path: str, db_key: bytes, db_salt: bytes):
     try:
         cursor = conn.execute("SELECT count(*) FROM sqlite_master")
         table_count = cursor.fetchone()[0]
-        print(f"  Database opened successfully! {table_count} objects in schema.")
+        say(f"  Database opened successfully! {table_count} objects in schema.")
         return conn
     except Exception as e:
         conn.close()
