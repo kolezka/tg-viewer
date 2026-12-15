@@ -129,3 +129,122 @@ def test_missing_table_rejected(tmp_path):
     db.close()
     with pytest.raises(InboxStoreError):
         open_store(p)
+
+
+# The schema shipped as version 1, kept verbatim to build legacy fixtures.
+_V1_SCHEMA = """
+CREATE TABLE messages(
+    account TEXT NOT NULL, key BLOB NOT NULL, peer_id INTEGER NOT NULL,
+    peer_name TEXT, secret INTEGER NOT NULL, direction TEXT NOT NULL,
+    timestamp INTEGER, text TEXT NOT NULL, media_refs_json TEXT NOT NULL,
+    raw_value BLOB NOT NULL, source TEXT NOT NULL,
+    first_seen_at REAL NOT NULL, last_seen_at REAL NOT NULL,
+    wal_event_at REAL, gone_at REAL,
+    PRIMARY KEY(account, key));
+CREATE INDEX messages_peer ON messages(account, peer_id, timestamp);
+CREATE TABLE revisions(
+    id INTEGER PRIMARY KEY, account TEXT NOT NULL, key BLOB NOT NULL,
+    raw_value BLOB NOT NULL, text TEXT NOT NULL, replaced_at REAL NOT NULL);
+CREATE TABLE cursors(account TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
+CREATE TABLE objects(
+    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, first_seen_at REAL NOT NULL);
+CREATE TABLE observations(
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, file_id INTEGER,
+    kind TEXT NOT NULL, seen_at REAL NOT NULL, PRIMARY KEY(sha256, name));
+CREATE INDEX observations_file_id ON observations(file_id);
+CREATE TABLE links(
+    account TEXT NOT NULL, key BLOB NOT NULL, file_id INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, complete INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'full', PRIMARY KEY(account, key, file_id));
+CREATE INDEX links_sha ON links(sha256);
+"""
+_FID = 5809961205153930870
+_SHA = "ab" * 32
+
+
+def _v1_archive(p, drop_table=None):
+    db = sqlite3.connect(p)
+    db.executescript(f"PRAGMA application_id={0x54474958}; PRAGMA user_version=1;" + _V1_SCHEMA)
+    if drop_table:
+        db.execute(f"DROP TABLE {drop_table}")
+    refs = f'[{{"file_id": {_FID}, "dc_id": 4}}]'
+    db.execute("INSERT INTO messages VALUES ('acc',?,258,NULL,1,'incoming',1700000000,'',?,?,'db',1,1,NULL,NULL)",
+               (b"k1", refs, b"v"))
+    db.execute("INSERT INTO objects VALUES (?,?,?)", (_SHA, 4, 0.0))
+    db.execute("INSERT INTO observations VALUES (?,?,?,?,?,?)",
+               (_SHA, f"secret-file-{_FID}-4", "/shared/tmp/x", _FID, "full", 0.0))
+    db.execute("INSERT INTO links VALUES ('acc',?,?,?,?,1,'full')", (b"k1", _FID, _SHA, f"secret-file-{_FID}-4"))
+    db.commit()
+    db.close()
+
+
+def test_readonly_reader_rejects_unmigrated_v1(tmp_path):
+    # Before any writer migrates it, a v1 archive's links must not be served.
+    from tg_core.inbox_store import open_store_readonly
+
+    p = tmp_path / "inbox.sqlite"
+    _v1_archive(p)
+    with pytest.raises(InboxStoreError, match="needs upgrade"):
+        open_store_readonly(p)
+    db = sqlite3.connect(p)  # the reader left it untouched
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert db.execute("SELECT count(*) FROM links").fetchone()[0] == 1
+    db.close()
+
+
+def test_v1_migration_quarantines_links_and_unattributes_observations(tmp_path):
+    from tg_core.inbox_store import open_store_readonly
+    from tool.inbox_media import link_pending, prune_unlinked
+
+    p = tmp_path / "inbox.sqlite"
+    _v1_archive(p)
+    objects = tmp_path / "objects"
+    objects.mkdir()
+    (objects / _SHA).write_bytes(b"data")
+    db = open_store(p)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.execute("SELECT count(*) FROM links").fetchone()[0] == 0
+    assert db.execute("SELECT account, key, sha256 FROM legacy_links").fetchall() == [("acc", b"k1", _SHA)]
+    assert db.execute("SELECT account FROM observations").fetchall() == [(None,)]
+    assert db.execute("SELECT last_seen_at FROM objects").fetchone()[0] == 0.0
+    assert link_pending(db, "acc") == 0  # legacy evidence never relinks
+    assert prune_unlinked(db, objects, now=10**9) == 0  # quarantined bytes are kept
+    assert (objects / _SHA).exists()
+    db.close()
+    ro = open_store_readonly(p)
+    assert ro.execute("SELECT count(*) FROM links").fetchone()[0] == 0
+    ro.close()
+    open_store(p).close()  # reopening a migrated archive is a no-op
+
+
+def test_v1_archive_missing_table_not_migrated(tmp_path):
+    p = tmp_path / "inbox.sqlite"
+    _v1_archive(p, drop_table="cursors")
+    with pytest.raises(InboxStoreError, match="incomplete"):
+        open_store(p)
+    db = sqlite3.connect(p)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    db.close()
+
+
+def test_v2_archive_missing_account_column_rejected(tmp_path):
+    p = tmp_path / "inbox.sqlite"
+    open_store(p).close()
+    db = sqlite3.connect(p)
+    db.execute("DROP INDEX observations_identity")
+    db.execute("DROP INDEX observations_file_id")
+    db.execute("ALTER TABLE observations DROP COLUMN account")
+    db.commit()
+    db.close()
+    with pytest.raises(InboxStoreError, match="observations.account missing"):
+        open_store(p)
+
+
+def test_unknown_future_version_rejected(tmp_path):
+    p = tmp_path / "inbox.sqlite"
+    open_store(p).close()
+    db = sqlite3.connect(p)
+    db.execute("PRAGMA user_version=3")
+    db.close()
+    with pytest.raises(InboxStoreError, match="not an inbox archive"):
+        open_store(p)

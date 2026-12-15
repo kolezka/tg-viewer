@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,7 +45,7 @@ from tg_core.inbox_store import (
 )
 from tg_core.postbox.messages import parse_message_key
 from tool.inbox_clone import DB_NAME, WAL_NAME, CloneError, clone_pair
-from tool.inbox_media import backfill_media, capture_file, link_pending, prune_unlinked
+from tool.inbox_media import backfill_media, capture_file, leftover_temp_files, link_pending, prune_unlinked
 
 DEFAULT_APPSTORE = "~/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/appstore"
 DEFAULT_SANDBOX_TMP = "~/Library/Containers/ru.keepcoder.Telegram/Data/tmp"
@@ -247,6 +248,8 @@ def acquire_lock(inbox: Path):
 def decrypt_key(appstore_dir: Path) -> tuple[bytes, bytes]:
     from tool.tg_appstore_decrypt import decrypt_tempkey
 
+    if os.path.lexists(Path(appstore_dir) / '.tempkeyEncrypted.v2'):
+        raise InboxError('v2 key envelopes are not supported by Inbox; refusing legacy fallback')
     path = Path(appstore_dir) / ".tempkeyEncrypted"
     if not path.is_file():
         raise InboxError(f"key file not found: {path}")
@@ -271,15 +274,38 @@ def build_contexts(appstore_dir: Path) -> list[AccountCtx]:
     ]
 
 
-def _prepare_dirs(inbox: Path) -> tuple[Path, Path]:
-    inbox.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(inbox, 0o700)
-    objects, staging = inbox / "objects", inbox / "staging"
-    objects.mkdir(mode=0o700, exist_ok=True)
-    staging.mkdir(mode=0o700, exist_ok=True)
-    for leftover in staging.iterdir():
-        shutil.rmtree(leftover, ignore_errors=True)
-    return objects, staging
+@contextmanager
+def _archive_workspace(inbox: Path):
+    try:
+        inbox.mkdir(mode=0o700, parents=True)
+        new = True
+    except FileExistsError:
+        new = False
+    if inbox.is_symlink() or not inbox.is_dir():
+        raise InboxError('not an inbox directory')
+    db = inbox / 'inbox.sqlite'
+    lockfile = inbox / '.capture.lock'
+    objects, staging = inbox / 'objects', inbox / 'staging'
+    for path in (lockfile, db, *(inbox / ('inbox.sqlite' + s) for s in ('-wal', '-shm', '-journal'))):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise InboxError('invalid archive file')
+    for directory in (objects, staging):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise InboxError('invalid archive directory')
+    if not new and not (db.is_file() or lockfile.is_file()):
+        raise InboxError('not an inbox archive; choose a new directory')
+    with acquire_lock(inbox):
+        if not new and not db.is_file():
+            raise InboxError('not an inbox archive; database missing')
+        with closing(open_store(db)) as store:
+            os.chmod(inbox, 0o700)
+            objects.mkdir(mode=0o700, exist_ok=True)
+            staging.mkdir(mode=0o700, exist_ok=True)
+            if leftover_temp_files(objects):
+                _log('Unfinished object copies found; preserving them for manual inspection.')
+            # Never sweep a caller-supplied directory or a previous writer's files.
+            with tempfile.TemporaryDirectory(dir=staging, prefix='run-') as scratch:
+                yield store, objects, Path(scratch)
 
 
 def _media_dir(ctx: AccountCtx) -> Path:
@@ -299,21 +325,15 @@ def _start_when_verified(ctx: AccountCtx, store, staging: Path, stop: threading.
 
 
 def run_once(ctxs: list[AccountCtx], inbox: Path) -> None:
-    objects, staging = _prepare_dirs(inbox)
-    lock = acquire_lock(inbox)
-    store = open_store(inbox / "inbox.sqlite")
-    try:
+    with _archive_workspace(inbox) as (store, objects, staging):
         for ctx in ctxs:
             _start_when_verified(ctx, store, staging)
             if _media_dir(ctx).is_dir():
-                backfill_media(store, objects, _media_dir(ctx), time.time())
+                backfill_media(store, objects, _media_dir(ctx), time.time(), account=ctx.account)
             while backfill_chunk(ctx, store, staging):
                 pass
             run_pass(ctx, store, staging)
             link_pending(store, ctx.account)
-    finally:
-        store.close()
-        lock.close()
 
 
 DB_POLL_S = 0.025
@@ -359,17 +379,18 @@ def start_db_trigger(db_dir: Path, sched, stop: threading.Event, poll_s: float =
 
 def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path],
                 stop: threading.Event, tick_s: float = 2.0) -> None:
+    with _archive_workspace(inbox) as (_, objects, staging):
+        _run_locked_service(ctxs, inbox, extra_media_dirs, stop, tick_s, objects, staging)
+
+
+def _run_locked_service(ctxs, inbox, extra_media_dirs, stop, tick_s, objects, staging):
     from watchdog.events import FileSystemEventHandler
     from watchdog.observers import Observer
 
-    objects, staging = _prepare_dirs(inbox)
-    lock = acquire_lock(inbox)
-    open_store(inbox / "inbox.sqlite").close()  # fail before starting threads
     errors: list[BaseException] = []
     schedulers: dict[str, PassScheduler] = {}
     triggers: list = []
     local = threading.local()
-    all_accounts = [c.account for c in ctxs]
 
     def thread_store():
         if getattr(local, "store", None) is None:
@@ -415,21 +436,21 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
                 if stop.is_set():
                     return
                 if _media_dir(ctx).is_dir():
-                    backfill_media(store, objects, _media_dir(ctx), time.time())
+                    backfill_media(store, objects, _media_dir(ctx), time.time(), account=ctx.account)
                 link_pending(store, ctx.account)
         except BaseException as exc:
             fail(exc)
 
     class MediaHandler(FileSystemEventHandler):
-        def __init__(self, accounts: list[str]):
-            self.accounts = accounts
+        def __init__(self, account: str | None):
+            self.account = account
 
         def _capture(self, path: str):
             try:
                 store = thread_store()
-                if capture_file(store, objects, Path(path), time.time()):
-                    for account in self.accounts:
-                        link_pending(store, account)
+                obj = capture_file(store, objects, Path(path), time.time(), account=self.account)
+                if obj and self.account is not None:
+                    link_pending(store, self.account)
             except BaseException as exc:
                 fail(exc)
 
@@ -452,10 +473,10 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
         schedulers[ctx.account] = PassScheduler(make_pass(ctx), history_steps(ctx))
         triggers.append(start_db_trigger(ctx.db_dir, schedulers[ctx.account], stop))
         if _media_dir(ctx).is_dir():
-            media_observer.schedule(MediaHandler([ctx.account]), str(_media_dir(ctx)), recursive=True)
+            media_observer.schedule(MediaHandler(ctx.account), str(_media_dir(ctx)), recursive=True)
     for d in extra_media_dirs:
         if d.is_dir():
-            media_observer.schedule(MediaHandler(all_accounts), str(d), recursive=True)
+            media_observer.schedule(MediaHandler(None), str(d), recursive=True)
     media_observer.start()
     threads = [threading.Thread(target=worker, args=(c,), name=f"inbox-{c.account}", daemon=True) for c in ctxs]
     threads.append(threading.Thread(target=media_backfill, name="inbox-media-backfill", daemon=True))
@@ -471,10 +492,9 @@ def run_service(ctxs: list[AccountCtx], inbox: Path, extra_media_dirs: list[Path
         for trig in triggers:
             trig.stop()
         media_observer.stop()
-        media_observer.join(timeout=2.0)
+        media_observer.join()
         for t in threads:
-            t.join(timeout=5.0)
-        lock.close()
+            t.join()
     if errors:
         raise errors[0]
 
@@ -531,9 +551,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--probe", action="store_true", help="print what would be kept and dropped, write nothing")
     parser.add_argument("--once", action="store_true", help="run one capture pass and exit")
     args = parser.parse_args(argv)
+    if os.environ.get('TG_REDACT') == '1' or os.environ.get('TG_ACCOUNT_RAW'):
+        parser.error('redaction and account selection are not supported by Inbox')
     appstore = Path(args.appstore).expanduser()
-    inbox = Path(args.inbox).expanduser().resolve()
+    inbox = Path(args.inbox).expanduser().absolute()
     try:
+        if inbox.is_symlink():
+            raise InboxError('refusing archive directory symlink')
+        inbox = inbox.resolve()
         # tg_* trees are snapshots that the daemon prunes and `clean` deletes.
         if any(part.startswith("tg_") for part in inbox.parts):
             raise InboxError(f"refusing archive inside a tg_* snapshot tree: {inbox}")

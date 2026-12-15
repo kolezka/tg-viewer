@@ -6,10 +6,14 @@ loopback clients, even when the server itself is bound more widely.
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
-from contextlib import contextmanager
+import stat
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import FileResponse
 
@@ -56,16 +60,81 @@ def _db(request: Request):
         db.close()
 
 
-def _mime(path: Path) -> str:
-    mime = detect_mime(path)
-    if mime == "application/octet-stream":
-        try:
-            with open(path, "rb") as f:
-                if f.read(4) == b"OggS":
-                    return "audio/ogg"
-        except OSError:
-            pass
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@contextmanager
+def _objects_dir(request: Request):
+    """fd of <inbox>/objects, or None if absent. The inbox path is operator config
+    and may be a symlink; `objects` is archive content and must be a real directory."""
+    try:
+        fd = os.open(_inbox_dir(request) / "objects", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield None
+        return
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"inbox object store is not a directory: {exc.strerror}") from exc
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _open_object(objects_fd: int | None, sha256: str) -> int | None:
+    """Open one object relative to the held directory fd, never following a link
+    and never blocking on a FIFO. None if absent; anything but a regular file is a 500."""
+    if not _SHA256.fullmatch(sha256):
+        raise HTTPException(status_code=500, detail="inbox archive has an invalid object hash")
+    if objects_fd is None:
+        return None
+    try:
+        fd = os.open(sha256, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=objects_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"inbox object {sha256} unreadable: {exc.strerror}") from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise HTTPException(status_code=500, detail=f"inbox object {sha256} is not a regular file")
+    return fd
+
+
+def _mime(fd: int) -> str:
+    # detect_mime opens whatever open() accepts; a dup keeps it on the checked inode.
+    mime = detect_mime(os.dup(fd))
+    if mime == "application/octet-stream" and os.pread(fd, 4, 0) == b"OggS":
+        return "audio/ogg"
     return mime
+
+
+class _OpenFileResponse(FileResponse):
+    """FileResponse over an already validated fd, so a path swapped after the check
+    is never re-resolved. Range handling stays Starlette's."""
+
+    # Never opened: if Starlette stops calling _open_file this fails instead of reading a path.
+    _UNUSED_PATH = "/dev/null/inbox-object"
+
+    def __init__(self, fd: int, media_type: str):
+        self._file = os.fdopen(fd, "rb", buffering=0)
+        super().__init__(self._UNUSED_PATH, media_type=media_type, stat_result=os.fstat(fd))
+
+    async def __call__(self, scope, receive, send) -> None:
+        # pathsend hands the server a path to reopen; strip it so the fd is always used.
+        extensions = {k: v for k, v in scope.get("extensions", {}).items() if k != "http.response.pathsend"}
+        try:
+            await super().__call__({**scope, "extensions": extensions}, receive, send)
+        finally:
+            self._file.close()
+
+    @asynccontextmanager
+    async def _open_file(self):
+        file = anyio.wrap_file(os.fdopen(os.dup(self._file.fileno()), "rb"))
+        try:
+            await file.seek(0)
+            yield file
+        finally:
+            with anyio.CancelScope(shield=True):
+                await file.aclose()
 
 
 @router.get("/status", response_model=InboxStatus)
@@ -126,8 +195,7 @@ def messages(
     if scope is not None and account != scope:
         raise HTTPException(status_code=404, detail="account not available")
     cursor_key = bytes.fromhex(before_key) if before_key else None
-    objects = _inbox_dir(request) / "objects"
-    with _db(request) as db:
+    with _db(request) as db, _objects_dir(request) as objects_fd:
         rows = db.execute(
             """
             SELECT key, timestamp, text, direction, first_seen_at, gone_at, media_refs_json
@@ -161,8 +229,16 @@ def messages(
                     media.append(InboxMedia(file_id=str(fid), sha256=None, name=None, size=None,
                                             complete=False, kind=None, mime=None))
                 else:
+                    obj = _open_object(objects_fd, link[0])
+                    if obj is None:
+                        mime = "application/octet-stream"
+                    else:
+                        try:
+                            mime = _mime(obj)
+                        finally:
+                            os.close(obj)
                     media.append(InboxMedia(file_id=str(fid), sha256=link[0], name=link[1], size=link[2],
-                                            complete=bool(link[3]), kind=link[4], mime=_mime(objects / link[0])))
+                                            complete=bool(link[3]), kind=link[4], mime=mime))
             out.append(InboxMessage(key_hex=bytes(key).hex(), ts=ts, text=text, direction=direction,
                                     first_seen_at=first_seen, gone_at=gone_at,
                                     revisions=revisions, media=media))
@@ -179,7 +255,15 @@ def get_object(request: Request, sha256: str = PathParam(..., pattern=r"^[0-9a-f
             "SELECT 1 FROM links WHERE sha256=? AND (? IS NULL OR account=?) LIMIT 1",
             (sha256, scope, scope),
         ).fetchone()
-    path = _inbox_dir(request) / "objects" / sha256
-    if linked is None or not path.is_file():
+    if linked is None:
         raise HTTPException(status_code=404, detail="object not found")
-    return FileResponse(path, media_type=_mime(path))
+    with _objects_dir(request) as objects_fd:
+        fd = _open_object(objects_fd, sha256)
+    if fd is None:
+        raise HTTPException(status_code=404, detail="object not found")
+    try:
+        media_type = _mime(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    return _OpenFileResponse(fd, media_type=media_type)

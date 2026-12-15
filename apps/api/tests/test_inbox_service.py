@@ -229,6 +229,66 @@ def test_second_capture_process_refused(appstore, tmp_path, monkeypatch, capsys)
         held.close()
 
 
+@pytest.mark.parametrize('service', [False, True])
+def test_rejected_writer_preserves_active_staging(tmp_path, service):
+    inbox = tmp_path / 'inbox'
+    inbox.mkdir(mode=0o700)
+    open_store(inbox / 'inbox.sqlite').close()
+    marker = inbox / 'staging' / 'active' / 'keep'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'active writer')
+    with tg_inbox.acquire_lock(inbox):
+        with pytest.raises(tg_inbox.InboxError, match='another capture process'):
+            if service:
+                tg_inbox.run_service([], inbox, [], threading.Event())
+            else:
+                tg_inbox.run_once([], inbox)
+    assert marker.exists() and marker.read_bytes() == b'active writer'
+
+
+def test_refuse_unrelated_archive_root_without_changes(tmp_path):
+    inbox = tmp_path / 'not-an-archive'
+    marker = inbox / 'staging' / 'project' / 'keep'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b'other project')
+    inbox.chmod(0o755)
+    with pytest.raises(tg_inbox.InboxError, match='not an inbox'):
+        tg_inbox.run_once([], inbox)
+    assert marker.read_bytes() == b'other project'
+    assert inbox.stat().st_mode & 0o777 == 0o755
+    assert {p.name for p in inbox.iterdir()} == {'staging'}
+
+
+@pytest.mark.parametrize('has_legacy', [False, True])
+def test_v2_inbox_explicitly_refused_before_legacy_read(tmp_path, has_legacy):
+    (tmp_path / '.tempkeyEncrypted.v2').touch()
+    if has_legacy:
+        (tmp_path / '.tempkeyEncrypted').touch()
+    with pytest.raises(tg_inbox.InboxError, match='v2.*not supported'):
+        tg_inbox.decrypt_key(tmp_path)
+
+
+def test_existing_archive_only_cleans_current_run_scratch(tmp_path):
+    inbox = tmp_path / 'archive'
+    tg_inbox.run_once([], inbox)
+    marker = inbox / 'staging' / 'other-run' / 'keep'
+    marker.parent.mkdir()
+    marker.write_bytes(b'not owned by this run')
+    tg_inbox.run_once([], inbox)
+    assert list(marker.parent.parent.iterdir()) == [marker.parent]
+    assert marker.read_bytes() == b'not owned by this run'
+
+
+@pytest.mark.parametrize('flag,value', [('TG_REDACT', '1'), ('TG_ACCOUNT_RAW', 'requested')])
+def test_direct_worker_fails_closed_on_unsupported_privacy_flags(tmp_path, monkeypatch, capsys, flag, value):
+    monkeypatch.setenv(flag, value)
+    with pytest.raises(SystemExit) as exc:
+        tg_inbox.main(['--probe', '--appstore', str(tmp_path / 'sensitive-name')])
+    err = capsys.readouterr().err
+    assert exc.value.code != 0 and 'not supported' in err
+    assert 'sensitive-name' not in err
+
+
 def test_inbox_inside_pruned_snapshot_tree_refused(appstore, tmp_path, monkeypatch, capsys):
     root, _ = appstore
     monkeypatch.setattr(tg_inbox, "decrypt_key", lambda appstore_dir: (KEY, SALT))

@@ -28,7 +28,11 @@ Not captured:
 5. Rows go into `dm_inbox/inbox.sqlite` (plain SQLite, mode 0600, directory 0700). On a verified pass, rows from the last 7 days that are missing from the clone get `gone_at`, and rows whose stored bytes changed get an edit revision. Rows first stored after the clone was taken are never judged by it.
 6. Media files are copied into `dm_inbox/objects/<sha256>` as soon as they appear, on their own event thread so a large video never delays a message pass, then linked to messages by `file_id`. Each attachment is labelled full, partial (`_partial`, still downloading) or preview (document thumbnail only). Files never linked to a captured message are pruned after 24 hours.
 
-Only one capture process may write an archive (`dm_inbox/.capture.lock`); a second one exits with an error. The archive may not live inside a `tg_*` directory, because the daemon prunes and `clean` deletes those.
+Use a new directory or an existing Inbox archive, not a general-purpose destination. One writer holds `dm_inbox/.capture.lock` before creating its private staging directory. A refused second writer leaves staging untouched. Completed runs clean only their own scratch space; a crash may leave private data in an abandoned run directory. The archive may not live inside a `tg_*` directory because the daemon prunes and `clean` deletes those.
+
+Inbox schema v2 links attachments only when the file was observed in the same account's media directory. Identical bytes can still share storage. Files seen only in shared directories are not attributed to any account. The viewer refuses v1 archives until the writer upgrades them. Back up the archive before upgrading: old links lack account provenance and are quarantined, not served. Their bytes are retained, but the viewer cannot show those attachments unless their account can be established independently.
+
+Inbox supports legacy key envelopes with the default local passcode. It refuses v2 envelopes, including mixed v1/v2 profiles, rather than silently using a stale key. The normal offline decrypt command is separate. Inbox also refuses `--account` and `--redact` rather than ignoring them. A probe prints private text and identifiers; do not share its output. Do not expose the Inbox routes through a reverse proxy: a loopback address identifies the proxy, not the original caller.
 
 On first start, live capture begins at the current end of the message table and the existing history (and the existing media cache, on its own thread) is imported behind it, so a new message never waits for the import.
 

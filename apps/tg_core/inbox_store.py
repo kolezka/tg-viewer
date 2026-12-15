@@ -8,13 +8,34 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
 
 APPLICATION_ID = 0x54474958
-VERSION = 1
+VERSION = 2
+
+# observations.account is the account whose media folder held the file; NULL
+# means unknown (a shared folder, or a v1 row), and such a row never links.
+_OBSERVATIONS = """
+CREATE TABLE observations(
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, file_id INTEGER,
+    kind TEXT NOT NULL, seen_at REAL NOT NULL,
+    account TEXT CHECK(account IS NULL OR account <> ''));
+CREATE UNIQUE INDEX observations_identity ON observations(sha256, name, coalesce(account, ''));
+CREATE INDEX observations_file_id ON observations(account, file_id);
+"""
+# v1 links were made without account provenance. They are kept here so their
+# bytes survive, but the API reads only `links`, so they authorize nothing.
+_LEGACY_LINKS = """
+CREATE TABLE legacy_links(
+    account TEXT NOT NULL, key BLOB NOT NULL, file_id INTEGER NOT NULL,
+    sha256 TEXT NOT NULL, name TEXT NOT NULL, complete INTEGER NOT NULL,
+    kind TEXT NOT NULL, quarantined_at REAL NOT NULL);
+CREATE INDEX legacy_links_sha ON legacy_links(sha256);
+"""
 
 _SCHEMA = """
 CREATE TABLE messages(
@@ -31,18 +52,17 @@ CREATE TABLE revisions(
     raw_value BLOB NOT NULL, text TEXT NOT NULL, replaced_at REAL NOT NULL);
 CREATE TABLE cursors(account TEXT PRIMARY KEY, rowid INTEGER NOT NULL);
 CREATE TABLE objects(
-    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, first_seen_at REAL NOT NULL);
-CREATE TABLE observations(
-    sha256 TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, file_id INTEGER,
-    kind TEXT NOT NULL, seen_at REAL NOT NULL, PRIMARY KEY(sha256, name));
-CREATE INDEX observations_file_id ON observations(file_id);
+    sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, first_seen_at REAL NOT NULL,
+    last_seen_at REAL);
 CREATE TABLE links(
     account TEXT NOT NULL, key BLOB NOT NULL, file_id INTEGER NOT NULL,
     sha256 TEXT NOT NULL, name TEXT NOT NULL, complete INTEGER NOT NULL,
     kind TEXT NOT NULL DEFAULT 'full', PRIMARY KEY(account, key, file_id));
 CREATE INDEX links_sha ON links(sha256);
-"""
-_TABLES = {"messages", "revisions", "cursors", "objects", "observations", "links"}
+""" + _OBSERVATIONS + _LEGACY_LINKS
+_V1_TABLES = {"messages", "revisions", "cursors", "objects", "observations", "links"}
+_TABLES = _V1_TABLES | {"legacy_links"}
+_REQUIRED_COLUMNS = {"observations": "account", "objects": "last_seen_at"}
 
 
 class InboxStoreError(Exception):
@@ -76,17 +96,56 @@ def immediate(db):
     db.execute("COMMIT")
 
 
-def _check(db, path: Path) -> None:
+def _identity(db, path: Path) -> tuple[int, int, set[str]]:
     try:
         app_id = db.execute("PRAGMA application_id").fetchone()[0]
         version = db.execute("PRAGMA user_version").fetchone()[0]
         tables = {n for (n,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.DatabaseError as exc:
         raise InboxStoreError(f"inbox archive unreadable: {path}: {exc}") from exc
-    if app_id != APPLICATION_ID or version != VERSION:
+    if app_id != APPLICATION_ID or version not in (1, VERSION):
         raise InboxStoreError(f"not an inbox archive (application_id={app_id}, version={version}): {path}")
-    if not _TABLES <= tables:
-        raise InboxStoreError(f"inbox archive incomplete, missing {sorted(_TABLES - tables)}: {path}")
+    expected = _V1_TABLES if version == 1 else _TABLES
+    if not expected <= tables:
+        raise InboxStoreError(f"inbox archive incomplete, missing {sorted(expected - tables)}: {path}")
+    return app_id, version, tables
+
+
+def _check(db, path: Path) -> None:
+    _, version, _ = _identity(db, path)
+    if version != VERSION:
+        raise InboxStoreError(
+            f"inbox archive is version {version}, needs upgrade to {VERSION} "
+            f"(open it once with the inbox service): {path}")
+    try:
+        for table, column in _REQUIRED_COLUMNS.items():
+            if column not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}:
+                raise InboxStoreError(f"inbox archive malformed, {table}.{column} missing: {path}")
+    except sqlite3.DatabaseError as exc:
+        raise InboxStoreError(f"inbox archive unreadable: {path}: {exc}") from exc
+
+
+def _migrate_v1(db, now: float) -> None:
+    """v1 -> v2 in one transaction. v1 observations carry no account, so they
+    become unattributed, and v1 links move to legacy_links."""
+    with immediate(db):
+        if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+            return  # another connection migrated first
+        db.execute("ALTER TABLE observations RENAME TO observations_v1")
+        db.execute("DROP INDEX IF EXISTS observations_file_id")
+        for stmt in filter(str.strip, (_OBSERVATIONS + _LEGACY_LINKS).split(";")):
+            db.execute(stmt)
+        db.execute(
+            "INSERT OR IGNORE INTO observations(sha256,name,path,file_id,kind,seen_at,account) "
+            "SELECT sha256,name,path,file_id,kind,seen_at,NULL FROM observations_v1")
+        db.execute("DROP TABLE observations_v1")
+        db.execute("ALTER TABLE objects ADD COLUMN last_seen_at REAL")
+        db.execute("UPDATE objects SET last_seen_at=first_seen_at")
+        db.execute(
+            "INSERT INTO legacy_links(account,key,file_id,sha256,name,complete,kind,quarantined_at) "
+            "SELECT account,key,file_id,sha256,name,complete,kind,? FROM links", (now,))
+        db.execute("DELETE FROM links")
+        db.execute(f"PRAGMA user_version={VERSION}")
 
 
 def _create(path: Path) -> None:
@@ -114,9 +173,12 @@ def open_store(path: Path) -> sqlite3.Connection:
         _create(path)
     db = sqlite3.connect(path)
     try:
+        _, version, _ = _identity(db, path)
+        db.execute("PRAGMA busy_timeout=5000")
+        if version == 1:
+            _migrate_v1(db, time.time())
         _check(db, path)
         db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA busy_timeout=5000")
     except BaseException:
         db.close()
         raise

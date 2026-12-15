@@ -199,10 +199,15 @@ OPTIONS:
     --account ID|NAME   Restrict decrypt/parse/webui/full to one account.
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
-    --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab
-                        (default: ./dm_inbox when it exists).
-    --probe             With `inbox`: show what would be kept/dropped, write nothing.
-    --redact            Mask sensitive values (account IDs, keys, paths) in CLI output
+                        inbox and install-inbox capture every account and
+                        refuse --account.
+    --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab.
+                        Without it, webui/dev show ./dm_inbox only for data under
+                        ./tg_continuous, and full always does.
+    --probe             Only with `inbox`: show what would be kept/dropped, write nothing.
+    --redact            Mask sensitive values (account IDs, keys, paths) in CLI output.
+                        inbox and install-inbox cannot mask and refuse it
+                        (also when TG_REDACT=1 is inherited).
     --device-key KEY    Device key for a .tempkeyEncrypted.v2 snapshot (Telegram 13.3+).
                         Omit to request access from the local Keychain (default: profile.stable).
                         For an authorized export use file:PATH to a protected hex key file.
@@ -213,6 +218,8 @@ OPTIONS:
 
     Prefer --device-key file:PATH and --password-file PATH to keep both secrets
     out of shell history and process arguments.
+    Only decrypt, parse, full, daemon and install-launchd take a key or
+    passcode; other commands refuse them.
     daemon and install-launchd accept only --device-key file:PATH and
     --password-file, or no key at all: a key or passcode in plain text would
     be shown in the process list or written into the launchd bundle.
@@ -569,7 +576,53 @@ run_inbox() {
     local extra=()
     [[ "$probe" == true ]] && extra+=(--probe)
     title "DM inbox capture (inbox=$(_redact_path "$inbox_dir"))"
-    (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.tg_inbox --inbox "$inbox_dir" ${extra[@]+"${extra[@]}"})
+    (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.tg_inbox --inbox "$inbox_dir" ${extra[@]+"${extra[@]}"})
+}
+
+# Refuse an option the command would otherwise ignore, before it reads or writes
+# anything. inbox and install-inbox capture every account and print or log peer
+# ids and message text unmasked, so --account and redaction cannot be honoured.
+_check_command_options() {
+    local command="$1" has_credentials="$2" account_raw="$3" probe="$4" inbox_dir="$5"
+    case "$command" in help|--help|-h) return ;; esac
+    if [[ "$has_credentials" == true ]]; then
+        case "$command" in
+            decrypt|parse|full|daemon|install-launchd) ;;
+            *) die "'$command' does not use --device-key, --password or --password-file. Only decrypt, parse, full, daemon and install-launchd take them." ;;
+        esac
+    fi
+    [[ "$probe" != true || "$command" == inbox ]] || die "--probe works only with 'inbox'. Nothing was run."
+    case "$command" in
+        inbox|install-inbox)
+            [[ -z "$account_raw" ]] || die "'$command' does not support --account: it captures every account in the Telegram container. Run it without --account."
+            [[ "${TG_REDACT:-0}" != 1 ]] || die "'$command' cannot mask its output (peer ids, names and message text), so it refuses to run with --redact or TG_REDACT=1. Nothing was read."
+            ;;
+    esac
+    [[ "$command" != install-inbox || -z "$inbox_dir" ]] || die "install-inbox always archives into ./dm_inbox and does not take --inbox."
+}
+
+# True when $1 lies inside the daemon's snapshot tree, i.e. data captured from
+# this Mac's Telegram, the same source the default DM inbox archives.
+_is_daemon_snapshot() {
+    local data_dir dest
+    data_dir="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+    dest="$(cd "$DEFAULT_DAEMON_DEST" 2>/dev/null && pwd -P)" || return 1
+    [[ "$data_dir/" == "$dest/"* ]]
+}
+
+# Choose the DM archive the web UI's Inbox tab reads (TG_VIEWER_INBOX). An
+# explicit --inbox or an inherited TG_VIEWER_INBOX wins. Otherwise ./dm_inbox is
+# exposed only for a fresh `full` capture or a daemon snapshot, never next to an
+# unrelated export or import. $2 is the data dir; empty means `full`.
+_select_web_inbox() {
+    local inbox_dir="$1" data_dir="$2"
+    if [[ -n "$inbox_dir" ]]; then
+        export TG_VIEWER_INBOX="$inbox_dir"
+    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
+        if [[ -z "$data_dir" ]] || _is_daemon_snapshot "$data_dir"; then
+            export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
+        fi
+    fi
 }
 
 run_watcher() {
@@ -758,12 +811,6 @@ main() {
     if [[ -n "$account_raw" ]]; then
         export TG_ACCOUNT_RAW="$account_raw"
     fi
-    # The web UI's Inbox tab reads the DM archive from TG_VIEWER_INBOX.
-    if [[ -n "$inbox_dir" ]]; then
-        export TG_VIEWER_INBOX="$inbox_dir"
-    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
-        export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
-    fi
     # A plain assignment would keep the export attribute of an inherited
     # TG_DEVICE_KEY and hand the key to every child process.
     export -n TG_DEVICE_KEY 2>/dev/null || true
@@ -771,7 +818,14 @@ main() {
 
     set -- "${positionals[@]+"${positionals[@]}"}"
     local command="${1:-help}"
-    
+    local has_credentials=false
+    [[ -z "$device_key" && ${#TG_PASSWORD_ARGS[@]} -eq 0 ]] || has_credentials=true
+    _check_command_options "$command" "$has_credentials" "$account_raw" "$probe" "$inbox_dir"
+    case "$command" in
+        webui|dev) _select_web_inbox "$inbox_dir" "${2:-}" ;;
+        full) _select_web_inbox "$inbox_dir" "" ;;
+    esac
+
     case "$command" in
         setup)
             setup_dependencies
@@ -836,7 +890,7 @@ main() {
             ;;
         install-inbox)
             check_dependencies
-            (cd "$SCRIPT_DIR/apps" && "$SCRIPT_DIR/.venv/bin/python3" -m tool.launchd_install install-inbox)
+            (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install install-inbox)
             ;;
         uninstall-launchd)
             (cd "$SCRIPT_DIR/apps" && "$PYTHON" -m tool.launchd_install uninstall)
