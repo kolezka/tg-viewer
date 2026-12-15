@@ -7,6 +7,13 @@ Key derivation:
   .tempkeyEncrypted is AES-CBC encrypted with SHA-512("no-matter-key")
   Decrypted file contains: dbKey(32b) + dbSalt(16b) + hash(4b) + padding
 
+V2 key envelope (.tempkeyEncrypted.v2, Telegram 13.3 and later):
+  A "TGKEY003" envelope binds the database key to a device key. The device key is
+  32 random bytes that Telegram stores in the macOS Keychain. Without it the
+  envelope cannot be opened. The no-passcode case is confirmed against a real
+  envelope. The passcode case follows the decompiled app code and is untested
+  against a real envelope with a local passcode.
+
 SQLCipher config:
   PRAGMA cipher_plaintext_header_size = 32
   PRAGMA key = "x'<hex(dbKey + dbSalt)>'"
@@ -18,6 +25,7 @@ import sys
 import json
 import struct
 import hashlib
+import hmac
 import argparse
 from contextlib import closing
 from pathlib import Path
@@ -30,6 +38,17 @@ from . import redact
 # AES-CBC decryption
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.backends import default_backend
+
+
+V2_MAGIC = b"TGKEY003"
+V2_HEADER_LEN = 49
+V2_MAC_LEN = 32
+V2_PASSCODE_ITERATIONS = 600_000
+# Labels from the app binary (telegram.database.* domain separation strings).
+KEK_LABEL = b"telegram.database.kek.v3"
+ENC_LABEL = b"telegram.database.encryption.v2"
+AUTH_LABEL = b"telegram.database.authentication.v2"
+DEVICE_KEY_CHECK_LABEL = b"telegram.database.device-key-check.v3"
 
 
 def murmurhash3_x86_32(data: bytes, seed: int = 0) -> int:
@@ -137,6 +156,193 @@ def decrypt_tempkey(encrypted_path: str, password: str = "no-matter-key", verbos
     return db_key, db_salt
 
 
+def decrypt_tempkey_v2(encrypted_path: str, password: str, device_key: bytes) -> Tuple[bytes, bytes]:
+    """
+    Decrypt a .tempkeyEncrypted.v2 envelope to extract dbKey and dbSalt.
+
+    Layout: magic(8) iterations(4, big-endian) version(1) deviceCheck(4) salt(16)
+    iv(16) ciphertext HMAC(32). The HMAC covers everything before it. When the
+    iteration count is non-zero, the key material is
+    HMAC-SHA256(deviceKey, KEK label || PBKDF2-HMAC-SHA256(passcode, salt, iterations)).
+    The app concatenates the label and the derived bytes and keys the HMAC with
+    the device key (decompiled AppEncryptionParameters helpers).
+    """
+    with open(encrypted_path, 'rb') as f:
+        envelope = f.read()
+
+    print(f"  Encrypted tempkey size: {len(envelope)} bytes")
+    if len(envelope) < V2_HEADER_LEN + 16 + V2_MAC_LEN:
+        raise ValueError(
+            f"v2 envelope too short: {len(envelope)} bytes (need at least {V2_HEADER_LEN + 16 + V2_MAC_LEN})"
+        )
+    if envelope[:8] != V2_MAGIC:
+        raise ValueError("v2 envelope has an unexpected magic")
+    iterations = int.from_bytes(envelope[8:12], 'big')
+    version = envelope[12]
+    if bool(version & 1) != bool(iterations):
+        raise ValueError("v2 envelope has an inconsistent header: passcode bit and iteration count disagree")
+    if iterations not in (0, V2_PASSCODE_ITERATIONS):
+        raise ValueError(f"v2 envelope iteration count out of range: {iterations}")
+
+    if len(device_key) != 32:
+        raise ValueError("device key must be 32 bytes")
+
+    check = hmac.new(device_key, DEVICE_KEY_CHECK_LABEL, hashlib.sha256).digest()[:4]
+    if not hmac.compare_digest(check, envelope[13:17]):
+        raise ValueError("v2 envelope does not belong to this device key")
+
+    # The app helper appends the PBKDF2 output to the label and keys the HMAC
+    # with the device key (decompiled helpers at 0x3b14 and 0x2c94).
+    message = KEK_LABEL
+    if iterations:
+        message += hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), envelope[17:33], iterations, 32)
+    material = hmac.new(device_key, message, hashlib.sha256).digest()
+    enc_key = hmac.new(material, ENC_LABEL, hashlib.sha256).digest()
+    auth_key = hmac.new(material, AUTH_LABEL, hashlib.sha256).digest()
+    body, mac = envelope[:-V2_MAC_LEN], envelope[-V2_MAC_LEN:]
+    expected = hmac.new(auth_key, body, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, mac):
+        raise ValueError("v2 envelope authentication failed (wrong passcode or corrupt file)")
+
+    decryptor = Cipher(algorithms.AES(enc_key), modes.CBC(envelope[33:49]), backend=default_backend()).decryptor()
+    plaintext = decryptor.update(body[V2_HEADER_LEN:]) + decryptor.finalize()
+    pad = plaintext[-1]
+    if not 1 <= pad <= 16 or plaintext[-pad:] != bytes([pad]) * pad:
+        raise ValueError("v2 envelope padding is invalid")
+    plaintext = plaintext[:-pad]
+    if len(plaintext) < 48:
+        raise ValueError(f"v2 decrypted tempkey too short: {len(plaintext)} bytes (need at least 48)")
+
+    print(f"  Decrypted tempkey size: {len(plaintext)} bytes")
+    return plaintext[:32], plaintext[32:48]
+
+
+def _error_path(path: str) -> str:
+    return '' if redact.REDACT else f' {path!r}'
+
+
+def _read_secret_file(path: str, option: str) -> str:
+    try:
+        return Path(path).read_bytes().decode('utf-8')
+    except OSError as exc:
+        raise ValueError(f"Cannot read {option} file{_error_path(path)}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{option} file{_error_path(path)} must be UTF-8 text") from None
+
+
+def parse_hex_key(value: str, label: str) -> bytes:
+    """Decode a hex device key from 'file:PATH' or plain hex."""
+    text = value.strip()
+    if text.startswith('file:'):
+        text = _read_secret_file(text[5:], label).strip()
+    if len(text) != 64 or any(c not in '0123456789abcdefABCDEF' for c in text):
+        raise ValueError(f"{label} must be 64 hex characters (32 bytes)")
+    return bytes.fromhex(text)
+
+
+def find_tempkey(backup_dir: Path, explicit: str | None = None) -> tuple[str, bool]:
+    """Return (path, is_v2), identifying the format by its magic bytes."""
+    path = explicit
+    if not path:
+        for candidate in (
+            backup_dir / '.tempkeyEncrypted.v2',
+            backup_dir / 'appstore' / '.tempkeyEncrypted.v2',
+            backup_dir / '.tempkeyEncrypted',
+            backup_dir / 'appstore' / '.tempkeyEncrypted',
+        ):
+            if candidate.exists():
+                path = str(candidate)
+                break
+        else:
+            raise FileNotFoundError("No .tempkeyEncrypted or .tempkeyEncrypted.v2 found")
+    with open(path, 'rb') as envelope:
+        head = envelope.read(8)
+    # A v2 file too short for its magic was cut short by an interrupted copy.
+    # The legacy decoder would report its own size limit instead.
+    if len(head) < len(V2_MAGIC) and Path(path).name == '.tempkeyEncrypted.v2':
+        raise ValueError(f"key envelope{_error_path(path)} is a truncated v2 envelope: "
+                         f"{len(head)} bytes, the magic alone needs 8")
+    return path, head == V2_MAGIC
+
+
+DEVICE_KEYCHAIN_SERVICE = 'org.telegram.database.device-key.v1'
+KEYCHAIN_TIMEOUT_SECONDS = 120
+
+
+SECURITY_TOOL = os.environ.get('TG_SECURITY_TOOL', '/usr/bin/security')
+
+
+def read_device_key_from_keychain() -> str:
+    """Read the device key from this Mac's Keychain, where Telegram stores it.
+
+    Request one explicitly selected profile. Never enumerate other items or
+    include tool output in a diagnostic: stdout can contain the secret.
+    """
+    import subprocess
+    account = 'profile.' + os.environ.get('TG_KEYCHAIN_PROFILE', 'stable')
+    try:
+        proc = subprocess.run(
+            [SECURITY_TOOL, 'find-generic-password', '-s', DEVICE_KEYCHAIN_SERVICE, '-a', account, '-w'],
+            capture_output=True, timeout=KEYCHAIN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'Keychain approval timed out after {KEYCHAIN_TIMEOUT_SECONDS} seconds') from None
+    except OSError:
+        raise ValueError('could not start the Keychain tool') from None
+    if proc.returncode:
+        reasons = {44: 'Keychain item not found', 36: 'Keychain interaction is not allowed'}
+        raise ValueError(reasons.get(proc.returncode, f'Keychain tool exited with status {proc.returncode}'))
+    try:
+        return proc.stdout.strip().decode('ascii')
+    except UnicodeDecodeError:
+        raise ValueError('Keychain item is not hex text') from None
+
+
+def load_database_key(args, backup_dir: Path) -> Tuple[bytes, bytes]:
+    """Decrypt the key envelope for the decrypt and parse CLIs."""
+    try:
+        tempkey_path, is_v2 = find_tempkey(backup_dir, args.tempkey)
+        print(f"Using tempkey: {redact.private_path(tempkey_path)}")
+        if is_v2 and not args.device_key:
+            try:
+                key_hex = read_device_key_from_keychain()
+                if len(key_hex) != 64 or any(c not in '0123456789abcdefABCDEF' for c in key_hex):
+                    raise ValueError('Keychain item is not a 32-byte hex key')
+                args.device_key = key_hex
+            except ValueError as exc:
+                print(f"ERROR: .tempkeyEncrypted.v2 needs the device key: {exc}.")
+                print('  Retry in a logged-in Terminal on the source Mac, or use --device-key file:PATH')
+                print('  with a protected export such as ~/.tg-viewer/device-key.txt (see docs/usage.md).')
+                sys.exit(1)
+        password = args.password
+        if args.password_file is not None:
+            password = _read_secret_file(args.password_file, '--password-file')
+        if is_v2:
+            device_key = parse_hex_key(args.device_key, '--device-key')
+            return decrypt_tempkey_v2(tempkey_path, password, device_key)
+        return decrypt_tempkey(tempkey_path, password)
+    except OSError as exc:
+        if exc.filename is None:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        else:
+            print(f"ERROR: Cannot read key envelope{_error_path(exc.filename)}: {exc.strerror}", file=sys.stderr)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+
+def add_key_arguments(parser) -> None:
+    """Add the envelope arguments shared by the decrypt and parse CLIs."""
+    password = parser.add_mutually_exclusive_group()
+    password.add_argument('--password', default='no-matter-key',
+                          help='Local passcode (default: "no-matter-key" = no passcode). Prefer --password-file.')
+    password.add_argument('--password-file', metavar='PATH',
+                          help='Read the exact UTF-8 passcode from PATH, with no added newline')
+    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted or .tempkeyEncrypted.v2 file')
+    parser.add_argument('--device-key',
+                        help='Device key for a .tempkeyEncrypted.v2 envelope: prefer file:PATH to a text file with 64 hex characters over inline hex')
+
+
 def open_database(db_path: str, db_key: bytes, db_salt: bytes, verbose: bool = True):
     """Open a Telegram SQLCipher database with proper PRAGMA settings."""
     say = print if verbose else _quiet
@@ -241,7 +447,7 @@ def extract_all_data(conn, schema: Dict, output_dir: Path, account_id: str):
             print(f"    {table_name}: {len(rows)} rows")
 
         except Exception as e:
-            print(f"    {table_name}: ERROR - {e}")
+            print("    Cannot export decrypted table" if redact.REDACT else f"    {table_name}: ERROR - {e}")
 
     return total_rows, summary
 
@@ -328,63 +534,67 @@ def main():
         description='Decrypt Telegram App Store databases using .tempkeyEncrypted'
     )
     parser.add_argument('backup_dir', help='Backup directory with account-* folders')
-    parser.add_argument('--password', default='no-matter-key',
-                        help='Local passcode (default: "no-matter-key" = no passcode)')
     parser.add_argument('--output', help='Output directory (default: backup_dir/decrypted_data)')
-    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted file')
     parser.add_argument('--account', help='Only decrypt this account-{id} directory')
+    parser.add_argument('--parse-postbox', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--redact', action='store_true',
                         help='Mask sensitive values (account IDs, keys, paths) in console output')
+    add_key_arguments(parser)
 
     args = parser.parse_args()
     redact.set_enabled(args.redact)
     backup_dir = Path(args.backup_dir)
 
-    if not backup_dir.exists():
-        print(f"ERROR: Directory not found: {redact.path(backup_dir)}")
-        sys.exit(1)
-
-    # Find .tempkeyEncrypted
-    tempkey_path = args.tempkey
-    if not tempkey_path:
-        candidates = [
-            backup_dir / '.tempkeyEncrypted',
-            backup_dir / 'appstore' / '.tempkeyEncrypted',
-        ]
-        for c in candidates:
-            if c.exists():
-                tempkey_path = str(c)
-                break
-
-    if not tempkey_path or not Path(tempkey_path).exists():
-        print("ERROR: .tempkeyEncrypted not found")
-        print("  Searched:", [redact.path(str(c)) for c in candidates])
-        sys.exit(1)
-
-    print(f"Using tempkey: {redact.path(tempkey_path)}")
-    print(f"Password: {'<custom>' if args.password != 'no-matter-key' else 'no-matter-key (default)'}")
+    with redact.io_boundary("Cannot inspect backup directory"):
+        if not backup_dir.exists():
+            print(f"ERROR: Directory not found: {redact.private_path(backup_dir)}")
+            sys.exit(1)
 
     # Step 1: Decrypt the tempkey
-    print("\n--- Step 1: Decrypt .tempkeyEncrypted ---")
-    db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
+    print("\n--- Step 1: Decrypt the key envelope ---")
+    db_key, db_salt = load_database_key(args, backup_dir)
     print(f"  dbKey:  {redact.hexkey(db_key.hex()[:8] + '...' + db_key.hex()[-4:])}")
     print(f"  dbSalt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
-    # Step 2: Find and decrypt databases
-    print("\n--- Step 2: Find databases ---")
     output_dir = Path(args.output) if args.output else backup_dir / "decrypted_data"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    decrypted = decrypt_snapshot(backup_dir, output_dir, args.account, db_key, db_salt, paired=args.parse_postbox)
+    if args.parse_postbox:
+        from .postbox_parser import parse_snapshot
 
-    account_dirs = sorted(backup_dir.glob("account-*"))
-    if args.account:
-        wanted = args.account if args.account.startswith("account-") else f"account-{args.account}"
+        print("\n=== Step 3: Parsing Postbox data ===")
+        account_id = args.account.removeprefix('account-') if args.account else None
+        parsed = parse_snapshot(backup_dir, backup_dir / "parsed_data", account_id, db_key, db_salt, paired=True)
+        completed = {a for a, result in decrypted.items() if result['status'] == 'success'} & {
+            a for a, result in parsed.items() if 'error' not in result
+        }
+        if not completed:
+            print("ERROR: No accounts completed both decrypt and parse", file=sys.stderr)
+            sys.exit(1)
+        if completed != (decrypted.keys() | parsed.keys()):
+            print("WARNING: Some accounts did not complete both decrypt and parse", file=sys.stderr)
+        else:
+            print("EXPORT COMPLETE")
+
+
+def decrypt_snapshot(
+    backup_dir: Path, output_dir: Path, account: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
+) -> dict[str, dict[str, Any]]:
+    print("\n--- Step 2: Find databases ---")
+    with redact.io_boundary("Cannot create decrypted output directory"):
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    with redact.io_boundary("Cannot list backup account directories"):
+        account_dirs = sorted(backup_dir.glob("account-*"))
+    if account:
+        wanted = account if account.startswith("account-") else f"account-{account}"
         account_dirs = [d for d in account_dirs if d.name == wanted]
         if not account_dirs:
-            print(f"ERROR: --account {args.account!r} matched no directory in {redact.path(backup_dir)}")
+            print(f"ERROR: --account {redact.account(account)!r} matched no directory in {redact.private_path(backup_dir)}")
             sys.exit(1)
     if not account_dirs:
         print("No account-* directories found")
-        sys.exit(1)
+        if not paired:
+            sys.exit(1)
 
     total_messages = 0
     results = {}
@@ -393,14 +603,20 @@ def main():
         account_id = account_dir.name.replace('account-', '')
         db_path = account_dir / "postbox" / "db" / "db_sqlite"
 
-        if not db_path.exists():
-            print(f"\n  account-{redact.account(account_id)}: No database found")
-            continue
-
-        print(f"\n--- Account: {redact.account(account_id)} ---")
-        print(f"  Database: {redact.path(db_path)} ({db_path.stat().st_size / 1024 / 1024:.1f} MB)")
-
         try:
+            try:
+                size = db_path.stat().st_size
+            except FileNotFoundError:
+                if paired:
+                    results[account_id] = {'status': 'failed', 'error': 'No database found'}
+                if not (paired and redact.REDACT):
+                    print(f"\n  account-{redact.account(account_id)}: No database found")
+                continue
+            if paired and size == 0:
+                raise ValueError('Database file is empty')
+
+            print(f"\n--- Account: {redact.account(account_id)} ---")
+            print(f"  Database: {redact.private_path(db_path)} ({size / 1024 / 1024:.1f} MB)")
             with database_copy(db_path) as working_db, closing(
                 open_database(str(working_db), db_key, db_salt)
             ) as conn:
@@ -413,16 +629,16 @@ def main():
                 print("\n  Decoding messages:")
                 messages = try_decode_postbox_messages(conn, output_dir, account_id)
 
-                total_messages += row_count
-                results[account_id] = {
-                    'status': 'success',
-                    'tables': summary,
-                    'total_rows': row_count,
-                    'message_fragments': len(messages)
-                }
+            total_messages += row_count
+            results[account_id] = {
+                'status': 'success',
+                'tables': summary,
+                'total_rows': row_count,
+                'message_fragments': len(messages)
+            }
 
         except Exception as e:
-            print(f"  FAILED: {e}")
+            print("  FAILED: Cannot export decrypted account" if redact.REDACT else f"  FAILED: {e}")
             results[account_id] = {
                 'status': 'failed',
                 'error': str(e)
@@ -430,18 +646,20 @@ def main():
 
     # Save summary
     summary_file = output_dir / "decrypt_summary.json"
-    with open(summary_file, 'w') as f:
+    with redact.io_boundary("Cannot write decrypted summary"), open(summary_file, 'w') as f:
         json.dump({
             'timestamp': datetime.now(tz=timezone.utc).isoformat(),
-            'backup_dir': redact.path(backup_dir),
+            'backup_dir': redact.private_path(backup_dir),
             'total_rows': total_messages,
             'accounts': results
         }, f, indent=2)
 
     print(f"\n{'='*60}")
-    print(f"DONE: {total_messages} total rows extracted")
-    print(f"Output: {redact.path(output_dir)}")
-    print(f"Summary: {redact.path(summary_file)}")
+    if not paired:
+        print(f"DONE: {total_messages} total rows extracted")
+    print(f"Output: {redact.private_path(output_dir)}")
+    print(f"Summary: {redact.private_path(summary_file)}")
+    return results
 
 
 if __name__ == "__main__":

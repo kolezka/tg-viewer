@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from tg_core.postbox.conversations import ConversationProjection, project_conversations
 
-from .. import log_parser
+from .. import log_parser, redact
 from .fts import parse_messages_from_fts
 from .media import build_media_catalog
 from .messages import parse_messages_from_t7
@@ -51,7 +51,7 @@ def export_account(
         print(f"    Found {len(peers)} peers with names")
         result['peers'] = len(peers)
     except Exception as e:
-        print(f"    Peer parsing error: {e}")
+        print("    Cannot parse account peers" if redact.REDACT else f"    Peer parsing error: {e}")
 
     # Save peers
     if peers:
@@ -122,7 +122,7 @@ def export_account(
         try:
             storage_catalog = build_storage_catalog(src_account_dir, media_dir or Path())
         except Exception as e:
-            print(f"    Storage catalog error: {e}")
+            print("    Cannot build account storage catalog" if redact.REDACT else f"    Storage catalog error: {e}")
             storage_catalog = []
         if storage_catalog:
             with open(account_dir / 'storage_catalog.json', 'w', encoding='utf-8') as f:
@@ -158,7 +158,7 @@ def export_account(
                 result['history_added'] = len(history_diff['added'])
                 result['history_modified'] = len(history_diff['modified'])
         except Exception as e:
-            print(f"    History diff error: {e}")
+            print("    Cannot read or write account history diff" if redact.REDACT else f"    History diff error: {e}")
 
     # Step 4: Create combined export, deduping FTS entries that already exist in
     # t7 and attributing each surviving FTS row to its peer.

@@ -82,97 +82,99 @@ def main():
     parser.add_argument('backup_dir', help='Backup directory with account-* folders')
     parser.add_argument('--db-key', help='Hex database key (32 bytes)')
     parser.add_argument('--db-salt', help='Hex database salt (16 bytes)')
-    parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted')
-    parser.add_argument('--password', default='no-matter-key', help='Passcode')
     parser.add_argument('--output', help='Output directory')
     parser.add_argument('--account', help='Only process specific account ID')
     parser.add_argument('--redact', action='store_true',
                         help='Mask sensitive values (account IDs, keys, paths) in console output')
+    from .tg_appstore_decrypt import add_key_arguments, load_database_key
+    add_key_arguments(parser)
 
     args = parser.parse_args()
     redact.set_enabled(args.redact)
     backup_dir = Path(args.backup_dir)
 
-    if not backup_dir.exists():
-        print(f"ERROR: {redact.path(backup_dir)} not found")
-        sys.exit(1)
+    with redact.io_boundary("Cannot inspect backup directory"):
+        if not backup_dir.exists():
+            print(f"ERROR: {redact.private_path(backup_dir)} not found")
+            sys.exit(1)
 
     # Get keys
     if args.db_key and args.db_salt:
         db_key = bytes.fromhex(args.db_key)
         db_salt = bytes.fromhex(args.db_salt)
     else:
-        # Import decrypt function from tg_appstore_decrypt
-        from .tg_appstore_decrypt import decrypt_tempkey
-
-        tempkey_path = args.tempkey
-        if not tempkey_path:
-            for candidate in [backup_dir / '.tempkeyEncrypted', backup_dir / 'appstore' / '.tempkeyEncrypted']:
-                if candidate.exists():
-                    tempkey_path = str(candidate)
-                    break
-
-        if not tempkey_path:
-            print("ERROR: No --db-key/--db-salt and no .tempkeyEncrypted found")
-            sys.exit(1)
-
-        print(f"Decrypting tempkey: {redact.path(tempkey_path)}")
-        db_key, db_salt = decrypt_tempkey(tempkey_path, args.password)
+        db_key, db_salt = load_database_key(args, backup_dir)
         print(f"  Key: {redact.hexkey(db_key.hex()[:8] + '...' + db_key.hex()[-4:])}")
         print(f"  Salt: {redact.hexkey(db_salt.hex()[:8] + '...' + db_salt.hex()[-4:])}")
 
     output_dir = Path(args.output) if args.output else backup_dir / "parsed_data"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    parse_snapshot(backup_dir, output_dir, args.account or None, db_key, db_salt)
+
+
+def parse_snapshot(
+    backup_dir: Path, output_dir: Path, account_id: str | None, db_key: bytes, db_salt: bytes, *, paired: bool = False
+) -> dict[str, dict[str, Any]]:
+    with redact.io_boundary("Cannot create parsed output directory"):
+        output_dir.mkdir(parents=True, exist_ok=True)
 
     # Find accounts
-    if args.account:
-        account_dirs = [backup_dir / f"account-{args.account}"]
+    if account_id is not None:
+        account_dirs = [backup_dir / f"account-{account_id}"]
     else:
-        account_dirs = sorted(backup_dir.glob("account-*"))
+        with redact.io_boundary("Cannot list backup account directories"):
+            account_dirs = sorted(backup_dir.glob("account-*"))
 
     if not account_dirs:
         print("No account directories found")
-        sys.exit(1)
+        if not paired:
+            sys.exit(1)
 
     # Pre-parse logs once per backup (logs are at backup root, not per-account).
     log_events: Optional[List[Dict[str, Any]]] = None
     logs_dir = backup_dir / "logs"
-    if logs_dir.is_dir():
-        print(f"\nParsing forensic logs from {redact.path(logs_dir)}...")
-        log_events = log_parser.parse_logs_dir(logs_dir)
-        counts = log_parser.summarize(log_events)
-        counts.pop('__ghosts__', None)
-        breakdown = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
-        print(f"  {len(log_events)} log events ({breakdown})")
+    with redact.io_boundary("Cannot read snapshot forensic logs"):
+        if logs_dir.is_dir():
+            print(f"\nParsing forensic logs from {redact.private_path(logs_dir)}...")
+            log_events = log_parser.parse_logs_dir(logs_dir)
+            counts = log_parser.summarize(log_events)
+            counts.pop('__ghosts__', None)
+            breakdown = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+            print(f"  {len(log_events)} log events ({breakdown})")
 
     results = {}
 
     for account_dir in account_dirs:
-        if not account_dir.is_dir():
-            continue
+        with redact.io_boundary("Cannot inspect backup account directory"):
+            if not paired and not account_dir.is_dir():
+                continue
 
         account_id = account_dir.name.replace('account-', '')
         db_path = account_dir / "postbox" / "db" / "db_sqlite"
 
-        if not db_path.exists():
-            print(f"\nAccount {redact.account(account_id)}: no database")
-            continue
-
-        db_size_mb = db_path.stat().st_size / 1024 / 1024
-        print(f"\n{'='*60}")
-        print(f"Account: {redact.account(account_id)} ({db_size_mb:.1f} MB)")
-        print(f"{'='*60}")
-
         try:
+            try:
+                size = db_path.stat().st_size
+            except FileNotFoundError:
+                if paired:
+                    results[account_id] = {'error': 'No database found'}
+                if not (paired and redact.REDACT):
+                    print(f"\nAccount {redact.account(account_id)}: no database")
+                continue
+            if paired and size == 0:
+                raise ValueError('Database file is empty')
+
+            print(f"\n{'='*60}")
+            print(f"Account: {redact.account(account_id)} ({size / 1024 / 1024:.1f} MB)")
+            print(f"{'='*60}")
             with database_copy(db_path) as working_db, closing(
                 open_database(str(working_db), db_key, db_salt)
             ) as conn:
                 result = export_account(
                     conn, account_id, output_dir, backup_dir, log_events=log_events
                 )
-                results[account_id] = result
+            results[account_id] = result
         except Exception as e:
-            print(f"  ERROR: {e}")
+            print("  ERROR: Cannot export parsed account" if redact.REDACT else f"  ERROR: {e}")
             results[account_id] = {'error': str(e)}
 
     # Save summary
@@ -183,14 +185,16 @@ def main():
         'total_messages': sum(r.get('total_messages', 0) for r in results.values())
     }
 
-    with open(output_dir / 'summary.json', 'w', encoding='utf-8') as f:
+    with redact.io_boundary("Cannot write parsed summary"), open(output_dir / 'summary.json', 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
 
     print(f"\n{'='*60}")
-    print(f"EXPORT COMPLETE")
+    if not paired:
+        print("EXPORT COMPLETE")
     print(f"  Total messages: {summary['total_messages']:,}")
-    print(f"  Output: {redact.path(output_dir)}")
+    print(f"  Output: {redact.private_path(output_dir)}")
     print(f"{'='*60}")
+    return results
 
 
 if __name__ == '__main__':

@@ -68,7 +68,7 @@ RSYNC_OPTS=(
   --ignore-errors
   --exclude='*_partial.*'
 )
-if [[ "$BATCH_MODE" == false ]]; then
+if [[ "$BATCH_MODE" == false && "${TG_REDACT:-0}" != "1" ]]; then
   RSYNC_OPTS+=(--progress)
 fi
 
@@ -93,7 +93,7 @@ die()    { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 # Redact tg_<timestamp> segments in paths when TG_REDACT=1
 _redact_path() {
     if [[ "${TG_REDACT:-0}" == "1" ]]; then
-        echo "$1" | sed -E 's|tg_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}|<backup>|g'
+        echo "<path>"
     else
         echo "$1"
     fi
@@ -142,15 +142,25 @@ for path in "${TG_PATHS[@]}"; do
   fi
 done
 
-[[ -n "$SOURCE" ]] || die "No Telegram data directory found. Paths checked:\n$(printf '  %s\n' "${TG_PATHS[@]}")"
+if [[ -z "$SOURCE" ]]; then
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "No Telegram data directory found; checked paths withheld by --redact"
+  else
+    die "No Telegram data directory found. Paths checked:\n$(printf '  %s\n' "${TG_PATHS[@]}")"
+  fi
+fi
 
-log "Found Telegram data at: $SOURCE"
+log "Found Telegram data at: $(_redact_path "$SOURCE")"
 
 # ── Discover accounts ────────────────────────────────────────────────────────
 # App Store layout: <SOURCE>/appstore/account-<id>/postbox/db/db_sqlite
 APPSTORE_DIR="$SOURCE/appstore"
 if [[ ! -d "$APPSTORE_DIR" ]]; then
-  die "Expected appstore directory not found at: $APPSTORE_DIR"
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "Expected appstore directory not found; path withheld by --redact"
+  else
+    die "Expected appstore directory not found at: $APPSTORE_DIR"
+  fi
 fi
 
 ACCOUNT_DIRS=()
@@ -159,7 +169,11 @@ for d in "$APPSTORE_DIR"/account-*; do
 done
 
 if [[ ${#ACCOUNT_DIRS[@]} -eq 0 ]]; then
-  die "No account directories found in $APPSTORE_DIR"
+  if [[ "${TG_REDACT:-0}" == "1" ]]; then
+    die "No account directories found; path withheld by --redact"
+  else
+    die "No account directories found in $APPSTORE_DIR"
+  fi
 fi
 
 # Read peerName from accounts-shared-data for nicer labels
@@ -211,7 +225,7 @@ mkdir "$BACKUP_DIR" || die "Snapshot directory already exists or cannot be creat
 
 # 1. Copy accounts-shared-data (account metadata / mapping)
 log "Copying account metadata..."
-for f in "$APPSTORE_DIR"/accounts-shared-data "$APPSTORE_DIR"/.tempkeyEncrypted; do
+for f in "$APPSTORE_DIR"/{accounts-shared-data,.tempkeyEncrypted,.tempkeyEncrypted.v2}; do
   [[ -f "$f" ]] && cp -p "$f" "$BACKUP_DIR/"
 done
 
@@ -325,11 +339,19 @@ ok "Backup complete!"
 ok "Location: $(_redact_path "$BACKUP_DIR")"
 ok "Total size: $(du -sh "$BACKUP_DIR" 2>/dev/null | cut -f1)"
 echo ""
-log "Next steps:"
-log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
-log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
-log ""
-log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+if [[ -f "$BACKUP_DIR/.tempkeyEncrypted.v2" ]]; then
+  local_saved_path="$(_redact_path "$BACKUP_DIR")"
+  warn "Saved .tempkeyEncrypted.v2. It needs the device key from this Mac's Keychain; run decrypt on the Mac that runs Telegram to read it automatically."
+  warn "  From the repository root: ./tg-viewer decrypt '$local_saved_path' then ./tg-viewer parse '$local_saved_path'"
+  warn "  Start the UI with: ./tg-viewer webui '$local_saved_path/parsed_data'"
+  warn "  Do not run 'full' on a saved backup: it backs up live Telegram data first and would create a new snapshot inside this one."
+else
+  log "Next steps:"
+  log "  • From the repository root, run './tg-viewer decrypt' and then './tg-viewer parse' with the backup directory as their argument."
+  log "  • Run './tg-viewer webui' with the resulting parsed_data directory."
+  log ""
+  log "Or simply use: './tg-viewer full' to run the complete workflow automatically"
+fi
 echo ""
 
 # ── Optional: create a compressed archive ─────────────────────────────────────
