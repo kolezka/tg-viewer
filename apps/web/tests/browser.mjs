@@ -29,9 +29,11 @@ async function open(t, path, status, responses = {}) {
     if (pathname === '/') return route.fulfill({ path: 'dist/index.html' });
     if (pathname.startsWith('/assets/')) return route.fulfill({ path: `dist${pathname}` });
     if (pathname === '/api/pipeline/status') {
+      if (typeof status === 'function') return status(route);
       return route.fulfill({ json: { archive_loaded: false, capture: { state: 'stopped' }, run: null, ...status } });
     }
     const json = responses[pathname];
+    if (typeof json === 'function') return json(route);
     if (json !== undefined) return route.fulfill({ json });
     errors.add(`Unexpected request: ${pathname}`);
     return route.fulfill({ status: 404 });
@@ -95,4 +97,93 @@ test('another edit with unchanged totals replaces the result without losing inpu
   await page.waitForLoadState('networkidle');
   assert.match(await page.locator('.childmatch').innerText(), /updated/);
   assert.equal(await input.evaluate(el => el === document.activeElement), true);
+});
+
+test('a merged peer is reachable from a saved conversation link and a search chip', async t => {
+  const merged = { ...chat, id: '42', origin: 'both', online_ids: [chat.id], all_peer_ids: ['42'] };
+  const page = await open(t, 'conversation?id=online%3A77%3A42', { archive_loaded: true, online }, {
+    '/api/chats': [merged], '/api/users': { users: [] },
+    '/api/messages': { messages: [{ ...message, peer_id: '42' }], total: 1 },
+  });
+  await page.locator('main :is(.bubble, .error)').first().waitFor();
+  assert.match(await page.locator('main').innerText(), /zebra/);
+  await page.goto('http://viewer.test/#/search?chat=online%3A77%3A42&source=online');
+  await page.locator('.count').waitFor();
+  assert.equal(await page.locator('.childmatch').count(), 1);
+  assert.match(await page.locator('.count').innerText(), /Test chat/);
+});
+
+test('an Inbox poll error does not close an open thread', async t => {
+  const ok = { configured: true, ok: true };
+  const responses = {
+    '/api/inbox/status': ok,
+    '/api/inbox/conversations': [{ account: '1', peer_id: '42', name: 'Selected' }],
+    '/api/inbox/messages': [{ key_hex: '01', text: 'still here', ts: 1, media: [], revisions: [] }],
+  };
+  const page = await open(t, 'inbox', {}, responses);
+  await page.getByRole('button', { name: /Selected/ }).click();
+  await page.locator('.chatlog article').waitFor();
+  responses['/api/inbox/status'] = route => route.fulfill({ status: 500, body: 'temporarily unavailable' });
+  await page.clock.fastForward(2100);
+  await page.getByRole('alert').waitFor();
+  responses['/api/inbox/status'] = ok;
+  await page.clock.fastForward(2100);
+  await page.getByRole('alert').waitFor({ state: 'hidden' });
+  assert.match(await page.locator('main').innerText(), /still here/);
+});
+
+test('a damaged local export does not block the online search link or the thread', async t => {
+  const onlyOnline = json => route => new URL(route.request().url()).searchParams.get('source') === 'online'
+    ? route.fulfill({ json }) : route.fulfill({ status: 422 });
+  const page = await open(t, 'search?source=online', { archive_loaded: true, local_error: 'Invalid export', online }, {
+    '/api/users': route => route.fulfill({ status: 422 }),
+    '/api/chats': onlyOnline([chat]), '/api/messages': onlyOnline({ messages: [message], total: 1 }),
+  });
+  await page.locator('main :is(.childmatch, .error:not([role=alert]))').first().waitFor();
+  assert.equal(await page.locator('.childmatch').count(), 1);
+  await page.locator('.childmatch').click();
+  await page.locator('main :is(.bubble, .error)').first().waitFor();
+  assert.match(await page.locator('main').innerText(), /zebra/);
+});
+
+test('a sync change while reading preserves the open thread until the reader refreshes', async t => {
+  const status = { online, online_revision: 'first' };
+  const responses = { '/api/chats': [chat], '/api/messages': { messages: [message], total: 1 } };
+  const page = await open(t, 'conversation?id=online%3A77%3A42', status, responses);
+  await page.locator('.bubble').waitFor();
+  status.online_revision = 'next';
+  responses['/api/messages'] = { messages: [{ ...message, text: 'changed' }], total: 1 };
+  const updated = page.waitForResponse('**/api/pipeline/status');
+  await page.clock.fastForward(16000);
+  await updated;
+  await page.waitForLoadState('networkidle');
+  assert.match(await page.locator('.bubble').innerText(), /zebra/);
+  await page.getByRole('button', { name: 'Refresh conversation' }).click();
+  await page.locator('.bubble').filter({ hasText: 'changed' }).waitFor();
+});
+
+test('Settings queues a refresh rather than discarding a slow archive read', async t => {
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let requests = 0;
+  const page = await open(t, 'settings', async route => {
+    requests++;
+    if (requests === 1) {
+      started.resolve();
+      await pending.promise;
+    }
+    await route.fulfill({ json: { archive_loaded: false, online, capture: { state: 'stopped' }, run: null } });
+  }, {
+    '/api/settings/collection': { local_change_capture: false, telegram_account_sync: false },
+    '/api/account-sync/status': { state: 'needs_login', logged_in: false, archived_messages: 1 },
+  });
+  await started.promise;
+  await page.getByTestId('account-sync').filter({ hasText: 'Needs login' }).waitFor();
+  await page.clock.fastForward(1100);
+  const concurrent = requests;
+  pending.resolve();
+  await page.getByTestId('online-message-count').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(concurrent, 1);
+  assert.equal(requests, 2);
 });

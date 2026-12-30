@@ -28,7 +28,7 @@
 
   // Search refreshes its own results in place so the input keeps focus.
   const revision = $derived(independent || page === "search" ? 0
-    : messages || page === "dashboard" ? pipeline.revision : pipeline.localRevision);
+    : page === "dashboard" ? pipeline.revision : pipeline.localRevision);
 
   $effect(() => {
     const root = document.documentElement;

@@ -415,9 +415,10 @@ run_webui() {
         die "Data directory not found: $(_redact_path "$data_dir")"
     fi
 
-    # Build the Svelte frontend if it hasn't been built yet
-    if [[ ! -d "$SCRIPT_DIR/apps/web/dist" ]]; then
-        log "Building frontend (apps/web/dist/ not found)..."
+    # An existing React build cannot render the WebUI-first or sync views.
+    local dist="$SCRIPT_DIR/apps/web/dist"
+    if [[ ! -d "$dist" ]] || { [[ -f "$dist/index.html" ]] && grep -Fq 'id="root"' "$dist/index.html"; }; then
+        log "Building Svelte frontend..."
         if ! command -v bun >/dev/null 2>&1; then
             die "bun is required but not found in PATH. Install from https://bun.sh"
         fi
@@ -622,7 +623,11 @@ _select_web_inbox() {
     if [[ -n "$inbox_dir" ]]; then
         [[ "$inbox_dir" == /* ]] || inbox_dir="$PWD/$inbox_dir"
         export TG_VIEWER_INBOX="$inbox_dir"
-    elif [[ -z "${TG_VIEWER_INBOX:-}" && -d "$DEFAULT_INBOX_DIR" ]]; then
+    elif [[ -n "${TG_VIEWER_INBOX:-}" ]]; then
+        if [[ "$TG_VIEWER_INBOX" != /* && "$TG_VIEWER_INBOX" != '~/'* ]]; then
+            export TG_VIEWER_INBOX="$PWD/$TG_VIEWER_INBOX"
+        fi
+    elif [[ -d "$DEFAULT_INBOX_DIR" ]]; then
         if [[ "$command" == full ]] || { [[ -n "$data_dir" ]] && _is_daemon_snapshot "$data_dir"; }; then
             export TG_VIEWER_INBOX="$DEFAULT_INBOX_DIR"
         fi

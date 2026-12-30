@@ -293,3 +293,60 @@ def test_pipeline_view_detects_repeat_edits_with_unchanged_counts(online_client,
     after = online_client.get('/api/pipeline/status').json()
     assert after['online'] == before['online']
     assert after.get('online_revision') != before.get('online_revision')
+
+
+def test_listener_heartbeat_keeps_visible_revision(online_client, settings):
+    from tg_core.archive_store import set_listening_mark
+
+    before = online_client.get('/api/pipeline/status').json()
+    db = sqlite3.connect(_archive_path(settings))
+    try:
+        set_listening_mark(db, ACCOUNT, BASE + 90)
+    finally:
+        db.close()
+    online_client.app.state.online_source.invalidate()
+    assert online_client.get('/api/pipeline/status').json() == before
+
+
+def test_merged_chat_keeps_the_old_filter_id(online_client):
+    get = online_client.get
+    old = f'online:{ACCOUNT}:{SHARED_USER}'
+    merged = get('/api/chats', params={'ids': old}).json()
+    assert [c['id'] for c in merged] == ['103']
+    assert merged[0]['online_ids'] == [old]
+    assert get('/api/chats', params={'ids': 'online:88:103'}).json() == []
+
+
+@pytest.mark.parametrize('source,include,exclude', [('online', 'since', 'until'), ('local', 'until', 'since')])
+def test_merged_chat_dates_use_only_the_selected_source(online_client, source, include, exclude):
+    scope = {'ids': '103', 'source': source}
+    assert len(online_client.get('/api/chats', params={**scope, include: BASE}).json()) == 1
+    assert online_client.get('/api/chats', params={**scope, exclude: BASE}).json() == []
+
+
+def test_multiple_synced_accounts_never_join_the_same_local_conversation(online_client, settings):
+    db = sqlite3.connect(_archive_path(settings))
+    try:
+        apply_page(db, '88', SHARED_USER, None, None, [(1, 'another account')], source=SRC, observed_at=BASE)
+    finally:
+        db.close()
+    online_client.app.state.online_source.invalidate()
+    chats = {c['id'] for c in online_client.get('/api/chats').json()}
+    assert {'103', f'online:{ACCOUNT}:103', 'online:88:103'} <= chats
+    assert len(_all(online_client, peer_id='103')) == 13
+    assert len(_all(online_client, peer_id=f'online:{ACCOUNT}:103')) == 2
+    assert [r['text'] for r in _all(online_client, peer_id='online:88:103')] == ['another account']
+
+
+def test_damaged_local_export_does_not_block_explicit_online_requests(settings, tmp_path):
+    build_archive(_archive_path(settings))
+    directory = tmp_path / 'parsed' / 'account-7'
+    directory.mkdir(parents=True)
+    (directory / 'messages.json').write_text('not json')
+    with TestClient(create_app(directory.parent, settings_path=settings)) as client:
+        for path in ('/api/messages', '/api/chats'):
+            assert client.get(path).status_code == 422
+            assert client.get(path, params={'source': 'local'}).status_code == 422
+            assert client.get(path, params={'source': 'online'}).status_code == 200
+        assert client.get('/api/messages?source=online').json()['total'] == 5
+        assert client.get('/api/pipeline/status').json()['local_error']

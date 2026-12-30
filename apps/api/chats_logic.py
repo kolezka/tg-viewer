@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from api.online_archive import EMPTY, OnlineSnapshot, chat_peer, local_peer_ids, online_db, peer_kind
+from api.online_archive import EMPTY, OnlineSnapshot, chat_peer, online_chat_id, online_db, peer_kind
 from api.peer import peer_type
 from api.state import AppState
 
@@ -117,7 +117,7 @@ def compute_chats(
     # Online conversations join a local one only on an exact peer id match.
     online_peer_of: dict[tuple[str, str], str] = {}
     if online.messages:
-        local_ids = local_peer_ids(state.telegram_data)
+        local_ids = online.mergeable_peers(state.telegram_data)
         by_peer = {pid: c for c in chats.values() for pid in c["all_peer_ids"]}
         for (account, peer), (count, last) in online.conversations.items():
             pv = online_peer_of[(account, peer)] = chat_peer(account, peer, local_ids)
@@ -127,6 +127,7 @@ def compute_chats(
                 local = chats.get(pv)
             if local is not None:
                 local["origin"] = "both"
+                local.setdefault("online_ids", []).append(online_chat_id(account, peer))
                 local["message_count"] += count
                 local["online_count"] = local.get("online_count", 0) + count
                 local["databases"].append(online_db(account))
@@ -174,19 +175,20 @@ def compute_chats(
 
     if ids:
         wanted_ids = {i for i in ids.split(",") if i}
-        chats = {cid: c for cid, c in chats.items() if cid in wanted_ids}
+        chats = {cid: c for cid, c in chats.items()
+                 if cid in wanted_ids or not wanted_ids.isdisjoint(c.get("online_ids", ()))}
 
     if since is not None or until is not None:
-        # Keep chats with at least one dated t7 message inside the inclusive range.
+        # Require a dated message from the selected source inside the inclusive range.
         active: set[str] = set()
-        for db_data in state.databases.values():
+        for db_data in state.databases.values() if source != "online" else ():
             for msg in db_data.get("messages", []):
                 ts = msg.get("timestamp")
                 if not isinstance(ts, (int, float)) or not ts:
                     continue
                 if (since is None or ts >= since) and (until is None or ts <= until):
                     active.add(str(msg.get("peer_id", "")))
-        for m in online.messages:
+        for m in online.messages if source != "local" else ():
             if m.date and (since is None or m.date >= since) and (until is None or m.date <= until):
                 active.add(online_peer_of[(m.account, m.peer)])
         chats = {

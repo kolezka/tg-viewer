@@ -17,7 +17,8 @@ let base: Promise<Base> | null = null;
 export function loadBase(local = true): Promise<Base> {
   if (base) return base;
   const people = local ? api.users({ per_page: 1000 }).then((page) => page.users) : Promise.resolve([]);
-  const pending = Promise.all([api.chats(), people, api.messages({ per_page: 1 })]).then(
+  const source = local ? undefined : "online";
+  const pending = Promise.all([api.chats({ source }), people, api.messages({ per_page: 1, source })]).then(
     ([chats, users, page]) => ({ chats, users, latest: page.latest_timestamp ?? null }),
   );
   base = pending;
@@ -25,6 +26,10 @@ export function loadBase(local = true): Promise<Base> {
     if (base === pending) base = null;
   });
   return pending;
+}
+
+export function findChat(chats: Chat[], id: string): Chat | undefined {
+  return chats.find(c => c.id === id || c.online_ids?.includes(id));
 }
 
 export function invalidateSearch() {

@@ -81,6 +81,8 @@ class Chat(BaseModel):
     # the online dialog id maps to the same Postbox peer id.
     origin: Literal["local", "online", "both"] = "local"
     online_count: int = 0
+    # Stable aliases for links created before the first local load.
+    online_ids: list[str] = []
 
 
 class PriorVersion(BaseModel):

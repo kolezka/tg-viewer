@@ -92,6 +92,7 @@ class PipelineStatus(BaseModel):
     # Keep the existing response shape when no separate sync archive exists.
     online: OnlineStatus | None = Field(default=None, exclude_if=lambda value: value is None)
     online_revision: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    local_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
     run: PipelineRun | None
     capture: "CaptureStatus"
 

@@ -213,6 +213,7 @@ def create_app(
     )
     inbox = inbox_dir if inbox_dir is not None else os.environ.get("TG_VIEWER_INBOX") or None
     app.state.inbox_dir = Path(inbox).expanduser() if inbox else None
+    app.state.online_only = AppState(archive_loaded=False)
     app.state.local_account = account.removeprefix("account-") if account else None
 
     origins = os.environ.get("TG_VIEWER_CORS_ORIGINS", "").split(",")

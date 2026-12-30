@@ -13,6 +13,7 @@
     chatIcon,
     conversationHref,
     conversationOrigin,
+    findChat,
     isOnline,
     isRecovered,
     loadBase,
@@ -45,6 +46,8 @@
   let log = $state<HTMLDivElement>();
 
   let peers = "";
+  let displayedRevision = $state(pipeline.revision);
+  const source = pipeline.onlineOnly ? "online" : undefined;
   const atStart = $derived(first === 0);
   // Group and channel rows carry no sender; only a direct chat implies one.
   const direct = $derived(chat ? !["group", "channel"].includes(chat.type) : false);
@@ -53,17 +56,13 @@
   let partnerId = $state("");
 
   async function init() {
+    displayedRevision = pipeline.revision;
+    loading = true;
+    error = notice = partnerId = "";
     try {
-      const base = await loadBase(pipeline.archiveLoaded !== false);
+      const base = await loadBase(!source);
       chats = base.chats;
-      // After a local load, an online-only conversation can join a local
-      // peer. Its message key stays stable even when the chat id changes.
-      chat = base.chats.find((c) => c.id === chatId) ?? null;
-      if (!chat && anchor && chatId.startsWith("online:") && anchor.startsWith(`${chatId}:`)) {
-        const page = await api.messages({ anchor, per_page: 1 });
-        const peer = page.messages.find((row) => row.key === anchor)?.peer_id;
-        chat = base.chats.find((c) => c.all_peer_ids.includes(String(peer))) ?? null;
-      }
+      chat = findChat(chats, chatId) ?? null;
       if (!chat) {
         error = "This conversation is not in the loaded archive.";
         return;
@@ -74,15 +73,15 @@
       let page = null;
       if (anchor) {
         try {
-          page = await api.messages({ peer_id: peers, order: "asc", per_page: WINDOW, anchor });
+          page = await api.messages({ source, peer_id: peers, order: "asc", per_page: WINDOW, anchor });
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
           notice = "The selected message is not in this snapshot (its key is unknown or stale). Showing the latest messages instead.";
         }
       }
       if (!page) {
-        const head = await api.messages({ peer_id: peers, order: "asc", per_page: 1 });
-        page = await api.messages({ peer_id: peers, order: "asc", per_page: WINDOW, offset: Math.max(0, head.total - WINDOW) });
+        const head = await api.messages({ source, peer_id: peers, order: "asc", per_page: 1 });
+        page = await api.messages({ source, peer_id: peers, order: "asc", per_page: WINDOW, offset: Math.max(0, head.total - WINDOW) });
       }
       rows = page.messages;
       first = page.offset ?? 0;
@@ -104,7 +103,7 @@
     busy = true;
     try {
       const start = Math.max(0, first - WINDOW);
-      const page = await api.messages({ peer_id: peers, order: "asc", per_page: first - start, offset: start });
+      const page = await api.messages({ source, peer_id: peers, order: "asc", per_page: first - start, offset: start });
       const height = log.scrollHeight;
       const top = log.scrollTop;
       rows = [...page.messages, ...rows];
@@ -124,7 +123,7 @@
     if (busy || atEnd) return;
     busy = true;
     try {
-      const page = await api.messages({ peer_id: peers, order: "asc", per_page: WINDOW, offset: first + rows.length });
+      const page = await api.messages({ source, peer_id: peers, order: "asc", per_page: WINDOW, offset: first + rows.length });
       const have = new Set(rows.map((r) => r.key));
       rows = [...rows, ...page.messages.filter((r) => !have.has(r.key))];
       total = page.total;
@@ -156,7 +155,7 @@
     }
     busy = true;
     try {
-      const page = await api.messages({ peer_id: peers, order: "asc", per_page: WINDOW, anchor });
+      const page = await api.messages({ source, peer_id: peers, order: "asc", per_page: WINDOW, anchor });
       rows = page.messages;
       first = page.offset ?? 0;
       total = page.total;
@@ -200,6 +199,9 @@
 </nav>
 {/if}
 
+{#if displayedRevision !== pipeline.revision}
+  <p role="status">Saved messages changed. <button type="button" disabled={busy || loading} onclick={init}>Refresh conversation</button></p>
+{/if}
 {#if error}
   <p class="error">{error}</p>
 {:else}

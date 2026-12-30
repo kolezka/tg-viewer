@@ -7,8 +7,8 @@ and columns a newer writer adds (dates, deletion marks, peer titles) and a
 missing file (empty source). A file that is not an archive, or an archive of an
 unknown version, is an explicit error state, never an empty source.
 
-Merge rule: an online conversation joins a local one only when its Telegram
-dialog id maps to a Postbox peer id that a local conversation already lists.
+Merge rule: with a single account on each side, an online conversation joins
+a local one only when its Telegram dialog id maps to a listed Postbox peer.
 Otherwise it stays a separate conversation with id `online:<account>:<peer>`.
 """
 
@@ -153,6 +153,13 @@ class OnlineSnapshot:
 
     # Opaque identity for this read, including repeat edits with unchanged counts.
     revision: str = field(default_factory=lambda: uuid4().hex, compare=False)
+
+    def mergeable_peers(self, snapshot: dict[str, Any]) -> frozenset[str]:
+        # Peer ids identify the other participant, not the account owner.
+        # Only join a single-source pair; never collapse two accounts' threads.
+        if len(snapshot.get("databases", {})) != 1 or len(self._status["accounts"]) != 1:
+            return frozenset()
+        return local_peer_ids(snapshot)
 
     @cached_property
     def conversations(self) -> dict[tuple[str, str], tuple[int, int | None]]:
@@ -299,12 +306,15 @@ class OnlineSource:
         self._dirty = True
 
     def snapshot(self) -> OnlineSnapshot:
-        sig = self._stat()
         with self._lock:
+            sig = self._stat()
             if self._dirty or sig != self._signature:
                 self._dirty = False
                 self._signature = sig
-                self._snapshot = read_archive(self.path)
+                current = read_archive(self.path)
+                # Listener heartbeats touch SQLite but do not change the view.
+                if current != self._snapshot:
+                    self._snapshot = current
                 if self._snapshot.state == "error":
                     log.warning("%s", self._snapshot.error)
             return self._snapshot

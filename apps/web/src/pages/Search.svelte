@@ -25,6 +25,7 @@
   } from "../lib/searchFilters";
   import {
     chatIcon,
+    findChat,
     conversationHref,
     isOnline,
     isRecovered,
@@ -97,7 +98,7 @@
     })),
   ]);
 
-  const chatName = (id: string) => base?.chats.find((c) => c.id === id)?.name ?? id;
+  const chatName = (id: string) => findChat(base?.chats ?? [], id)?.name ?? id;
   const userName = (id: string) => base?.users.find((u) => String(u.id) === id)?.name ?? id;
 
   const summary = $derived(
@@ -115,10 +116,11 @@
 
   async function run(f: Filters) {
     const mine = ++seq;
+    fetchingMore = false;
     loading = true;
     error = "";
     try {
-      const local = pipeline.archiveLoaded !== false;
+      const local = !pipeline.onlineOnly;
       const b = await loadBase(local);
       if (mine !== seq) return;
       base = b;
@@ -147,11 +149,12 @@
       const showMsgs = anyKind || kinds.has("message") || wantedConv.length > 0;
       // Files only when asked for, or alongside everything else once there is a term.
       const showFiles = kinds.has("file") || (anyKind && f.q.trim() !== "");
-      const bounds = { ...rangeBounds(f, b.latest), source: f.source || undefined };
+      const source = f.source || (local ? undefined : "online");
+      const bounds = { ...rangeBounds(f, b.latest), source };
       const needle = f.q.trim().toLowerCase();
 
       // Conversations the chips point at: chosen chats plus direct chats with chosen people.
-      const scoped = [...f.chats];
+      const scoped = f.chats.map(id => findChat(b.chats, id)?.id ?? id);
       for (const c of directChats(f.users, b.chats)) if (!scoped.includes(c.id)) scoped.push(c.id);
       const restricted = f.chats.length > 0 || f.users.length > 0;
 
@@ -166,7 +169,7 @@
         peers = [];
       } else if (restricted || wantedConv.length) {
         const typed = wantedConv.length
-          ? await api.chats({ type: wantedConv.join(","), ids: scoped.join(","), source: f.source || undefined })
+          ? await api.chats({ type: wantedConv.join(","), ids: scoped.join(","), source })
           : b.chats.filter((c) => scoped.includes(c.id));
         peers = typed.flatMap((c) => c.all_peer_ids);
       }
@@ -218,6 +221,7 @@
   }
 
   async function more() {
+    if (loading) return;
     const shown = people.length + convs.length + files.length + msgs.length;
     if (limit < shown) {
       limit += STEP;
@@ -240,9 +244,9 @@
       msgs = [...msgs, ...page.messages.filter((m) => !have.has(m.key))];
       limit += STEP;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (mine === seq) error = e instanceof Error ? e.message : String(e);
     } finally {
-      fetchingMore = false;
+      if (mine === seq) fetchingMore = false;
     }
   }
 
@@ -409,7 +413,9 @@
   <p class="streamnote">Messages from a person come from your direct conversation with them. The archive does not record who posted in groups or channels.</p>
 {/if}
 
-{#if pipeline.archiveLoaded === false}
+{#if pipeline.onlineOnly && pipeline.localError}
+  <p class="error" role="alert">{pipeline.localError}. Showing synced messages only.</p>
+{:else if pipeline.archiveLoaded === false}
   <p class="muted" role="status">Only synced messages are available. Local results, people and files need a snapshot.</p>
 {/if}
 {#if onlineError}

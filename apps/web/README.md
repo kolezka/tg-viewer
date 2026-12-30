@@ -17,7 +17,7 @@ For combined hosting, `./tg-viewer webui DIR` from the repo root builds the fron
 
 `./tg-viewer webui --first [DIR]` does the same with `python -m api --webui-first`: the API may start without a local snapshot. Local-only endpoints answer 503 `archive_not_loaded`. Dashboard, Search and Conversation can read an existing account sync archive. Inbox uses its own `--inbox DIR` or `TG_VIEWER_INBOX` and never starts a capture.
 
-After upgrading from the React version, run `bun install --frozen-lockfile && bun run build` in `apps/web` to replace an existing `dist/`.
+The launcher rebuilds the previous React bundle on upgrade. To rebuild manually, run `bun install --frozen-lockfile && bun run build` in `apps/web`.
 
 ## Layout
 

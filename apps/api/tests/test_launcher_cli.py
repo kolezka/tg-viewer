@@ -233,3 +233,23 @@ def test_webui_first_rejects_unresolved_scope_instead_of_showing_every_account(t
     proc, calls = run(tree, 'webui', '--first', '--account', 'unknown')
     assert proc.returncode != 0 and 'numeric --account' in proc.stderr
     assert calls == []
+
+
+def test_inherited_relative_inbox_is_resolved_before_chdir(tree, tmp_path):
+    proc, calls = run(tree, 'webui', '--first', env_extra={'TG_VIEWER_INBOX': 'saved inbox'})
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0]['inbox'] == str(tmp_path / 'saved inbox')
+
+
+def test_upgrade_replaces_the_react_bundle_once(tree, tmp_path):
+    index = tree / 'apps/web/dist/index.html'
+    index.write_text('<div id="root"></div>')
+    bun = tmp_path / 'bun'
+    bun.write_text('#!/bin/sh\nif [ "$1" = run ]; then echo \'<div id="app"></div>\' > dist/index.html; fi\n')
+    bun.chmod(0o755)
+    proc, _ = run(tree, 'webui', '--first', env_extra={'PATH': f'{tmp_path}:{os.environ["PATH"]}'})
+    assert proc.returncode == 0, proc.stderr
+    assert 'id="app"' in index.read_text()
+    bun.write_text('#!/bin/sh\nexit 1\n')
+    proc, _ = run(tree, 'webui', '--first', env_extra={'PATH': f'{tmp_path}:{os.environ["PATH"]}'})
+    assert proc.returncode == 0, proc.stderr

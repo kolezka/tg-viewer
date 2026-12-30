@@ -10,29 +10,32 @@
   let status = $state.raw<InboxResult<Schemas["InboxStatus"]>>({});
   let conversations = $state.raw<InboxResult<Conversation[]>>({});
   let selectedKey = $state("");
-  const ready = $derived(!status.error && status.data?.configured && status.data.ok);
+  const configured = $derived(status.data?.configured);
+  const ready = $derived(configured && status.data?.ok);
   const selected = $derived(conversations.data?.find((item) => keyOf(item) === selectedKey));
 
   $effect(() => pollInbox(api.inboxStatus, (result) => (status = result)));
   $effect(() => {
-    if (!ready) {
+    if (!configured) {
       conversations = {};
       selectedKey = "";
       return;
     }
-    return pollInbox(api.inboxConversations, (result) => (conversations = result));
+    if (ready) return pollInbox(api.inboxConversations, (result) => (conversations = result));
   });
 </script>
 
 {#if status.error}
   <p class="error" role="alert">Inbox status failed: {status.error}</p>
-{:else if !status.data}
-  <p class="status" role="status">Loading…</p>
+{/if}
+{#if !status.data}
+  {#if !status.error}<p class="status" role="status">Loading…</p>{/if}
 {:else if !status.data.configured}
   <p class="status">Inbox not configured: start the web UI with <code>--inbox DIR</code> pointing to a saved inbox archive.</p>
 {:else if !status.data.ok}
   <p class="error" role="alert">Inbox archive error: {status.data.error ?? "The archive is unavailable."}</p>
-{:else}
+{/if}
+{#if ready || (configured && conversations.data)}
   <div class="inbox">
     <section class="card conversations" aria-label="Conversations">
       <h2>Conversations</h2>

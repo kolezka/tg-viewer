@@ -15,7 +15,9 @@ class PipelineStore {
   run = $state<PipelineRun | null>(null);
   online = $state<Schemas["OnlineStatus"] | null>(null);
   revision = $state(0);
-  #request = 0;
+  localError = $state<string | null>(null);
+  #refreshing = false;
+  #queued = false;
   #lastSuccess = "";
   #sourceKey = "";
   localRevision = $state(0);
@@ -31,6 +33,10 @@ class PipelineStore {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #ticker: ReturnType<typeof setInterval> | undefined;
   #started = false;
+
+  get onlineOnly(): boolean {
+    return this.online?.state === "ok" && (this.archiveLoaded === false || !!this.localError);
+  }
 
   get running(): boolean {
     return this.run?.state === "running";
@@ -63,13 +69,17 @@ class PipelineStore {
   }
 
   async refresh() {
-    const request = ++this.#request;
+    // A long archive read must finish even if Settings requests another poll.
+    if (this.#refreshing) {
+      this.#queued = true;
+      return;
+    }
+    this.#refreshing = true;
     clearTimeout(this.#timer);
     try {
       const status = await api.pipelineStatus();
-      if (request !== this.#request) return;
       if (status.run?.state === "succeeded") this.#lastSuccess = status.run.id;
-      const local = JSON.stringify([status.archive_loaded, status.archive, this.#lastSuccess]);
+      const local = JSON.stringify([status.archive_loaded, status.archive, status.local_error, this.#lastSuccess]);
       if (local !== this.#localKey) {
         this.#localKey = local;
         this.localRevision++;
@@ -80,6 +90,7 @@ class PipelineStore {
         invalidateSearch();
         this.revision++;
       }
+      this.localError = status.local_error ?? null;
       this.online = status.online ?? null;
       this.run = status.run;
       this.capture = status.capture;
@@ -87,10 +98,16 @@ class PipelineStore {
       this.archive = status.archive ?? null;
       this.error = undefined;
     } catch (err) {
-      if (request !== this.#request) return;
       this.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.#refreshing = false;
     }
     this.#syncTicker();
+    if (this.#queued) {
+      this.#queued = false;
+      void this.refresh();
+      return;
+    }
     this.#timer = setTimeout(() => void this.refresh(), this.running || this.capture?.state === "starting" ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }
 

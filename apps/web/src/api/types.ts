@@ -636,6 +636,11 @@ export interface components {
              */
             online_count: number;
             /**
+             * Online Ids
+             * @default []
+             */
+            online_ids: string[];
+            /**
              * Origin
              * @default local
              * @enum {string}
@@ -1304,6 +1309,8 @@ export interface components {
             /** Archive Loaded */
             archive_loaded: boolean;
             capture: components["schemas"]["CaptureStatus"];
+            /** Local Error */
+            local_error?: string | null;
             online?: components["schemas"]["OnlineStatus"] | null;
             /** Online Revision */
             online_revision?: string | null;

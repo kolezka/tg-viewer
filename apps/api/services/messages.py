@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from api.models import MessageRow, MessagesPage, OnlineStatus
-from api.online_archive import EMPTY, ORIGIN_LOCAL, ORIGIN_ONLINE, OnlineSnapshot, chat_peer, local_peer_ids, online_db
+from api.online_archive import EMPTY, ORIGIN_LOCAL, ORIGIN_ONLINE, OnlineSnapshot, chat_peer, online_db
 from api.state import AppState
 
 Row = dict[str, Any]
@@ -160,7 +160,7 @@ class MessageIndex:
         # keeps for rows of equal date (and for undated rows of a v2 archive).
         online_accounts: set[str] = set()
         if online.messages:
-            local_ids = local_peer_ids(snapshot)
+            local_ids = online.mergeable_peers(snapshot)
             peers: dict[tuple[str, str], str] = {}
             for m in online.messages:
                 db = online_db(m.account)

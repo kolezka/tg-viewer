@@ -301,6 +301,14 @@
             "title": "Online Count",
             "type": "integer"
           },
+          "online_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Online Ids",
+            "type": "array"
+          },
           "origin": {
             "default": "local",
             "enum": [
@@ -1873,6 +1881,17 @@
           },
           "capture": {
             "$ref": "#/components/schemas/CaptureStatus"
+          },
+          "local_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Error"
           },
           "online": {
             "anyOf": [

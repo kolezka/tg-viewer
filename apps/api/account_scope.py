@@ -10,17 +10,21 @@ ARCHIVE_NOT_LOADED = {
 }
 
 
+def local_error(state: AppState, account: str = '') -> str | None:
+    if state.invalid_legacy_master or (
+        account in state.invalid_legacy_databases if account else bool(state.invalid_legacy_databases)
+    ):
+        return 'Invalid or unreadable legacy export'
+    invalid = account in state.invalid_accounts if account else bool(state.invalid_accounts)
+    return 'Invalid or unreadable account export' if invalid else None
+
+
 def checked_state(request: Request, account: str = '') -> AppState:
     state = request.app.state.app_state
     if not state.archive_loaded:
         raise HTTPException(status_code=503, detail=ARCHIVE_NOT_LOADED)
-    if state.invalid_legacy_master or (
-        account in state.invalid_legacy_databases if account else bool(state.invalid_legacy_databases)
-    ):
-        raise HTTPException(status_code=422, detail='Invalid or unreadable legacy export')
-    invalid = account in state.invalid_accounts if account else bool(state.invalid_accounts)
-    if invalid:
-        raise HTTPException(status_code=422, detail='Invalid or unreadable account export')
+    if error := local_error(state, account):
+        raise HTTPException(status_code=422, detail=error)
     return state
 
 
@@ -46,6 +50,9 @@ def message_sources(request: Request, source: str = '', database: str = '') -> t
     """Only the message views can operate without a parsed local snapshot."""
     online = online_snapshot(request, source)
     state = request.app.state.app_state
+    if source == 'online' and online.state == 'ok' and local_error(state):
+        # Don't join partial local data or turn mixed requests into silent successes.
+        return request.app.state.online_only, online
     if not state.archive_loaded and source != 'local':
         if online.state == 'ok':
             return state, online

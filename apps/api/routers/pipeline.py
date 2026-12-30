@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.account_scope import online_snapshot
+from api.account_scope import local_error, online_snapshot
 from api.capture import CaptureStatus, CaptureSupervisor
 from api.pipeline import (
     ArchiveInfo,
@@ -59,6 +59,7 @@ def pipeline_status(request: Request) -> PipelineStatus:
     return PipelineStatus(
         online=online_status(online) if online.state != "absent" else None,
         online_revision=online.revision if online.state == "ok" else None,
+        local_error=local_error(state),
         archive_loaded=state.archive_loaded,
         archive=_archive_info(state),
         run=_runner(request).current(),
