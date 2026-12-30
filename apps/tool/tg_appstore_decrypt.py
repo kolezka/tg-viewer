@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, List, Any
 from datetime import datetime, timezone
 
-from .snapshot_copy import database_copy
+from tg_core.snapshot_copy import database_copy
 from . import redact
 
 # AES-CBC decryption
