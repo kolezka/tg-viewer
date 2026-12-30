@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import closing
 
 import pytest
 
@@ -195,19 +196,14 @@ def test_service_captures_on_wal_write_and_marks_gone(appstore, tmp_path):
     t = threading.Thread(target=serve, daemon=True)
     t.start()
     try:
-        assert _wait_for(lambda: (inbox / "inbox.sqlite").exists())
-        reader = sqlite3.connect(inbox / "inbox.sqlite")
-
-        def text_row(text):
-            return reader.execute("SELECT gone_at FROM messages WHERE text=?", (text,)).fetchone()
-
-        assert _wait_for(lambda: text_row("hello from Noe") is not None)  # history import
+        assert _wait_for(lambda: _captured(inbox, "hello from Noe"))  # history import
         k = v.key(v.USER, tag=77)
+        text = "deleted one second later"
         conn.execute("INSERT INTO t7(key, value) VALUES (?,?)",
-                     (k, v.message_value("deleted one second later", incoming=True)))
-        assert _wait_for(lambda: text_row("deleted one second later") is not None, timeout=1.5)
+                     (k, v.message_value(text, incoming=True)))
+        assert _wait_for(lambda: _captured(inbox, text), timeout=1.5)
         conn.execute("DELETE FROM t7 WHERE key=?", (k,))
-        assert _wait_for(lambda: (text_row("deleted one second later") or [None])[0] is not None, timeout=1.5)
+        assert _wait_for(lambda: _captured(inbox, text, require_gone=True), timeout=1.5)
     finally:
         stop.set()
         t.join(10)
@@ -312,14 +308,44 @@ def _serve(ctx, inbox, stop, extra=()):
     return t, errors
 
 
-def _captured(inbox, text):
-    if not (inbox / "inbox.sqlite").exists():
+def _captured(inbox, text, *, require_gone=False):
+    path = inbox / "inbox.sqlite"
+    if not path.exists():
         return False
-    db = sqlite3.connect(inbox / "inbox.sqlite")
-    try:
-        return db.execute("SELECT 1 FROM messages WHERE text=?", (text,)).fetchone() is not None
-    finally:
-        db.close()
+    with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
+        # The file is visible before the writer commits the schema.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone() is None:
+            return False
+        query = "SELECT 1 FROM messages WHERE text=?"
+        if require_gone:
+            query += " AND gone_at IS NOT NULL"
+        return db.execute(query, (text,)).fetchone() is not None
+
+
+def test_captured_waits_for_committed_schema(tmp_path):
+    path = tmp_path / "inbox.sqlite"
+    assert _captured(tmp_path, "hello") is False
+    assert not path.exists()
+
+    path.touch()  # The store reserves the file before opening SQLite.
+    assert _captured(tmp_path, "hello") is False
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN")
+        writer.execute("CREATE TABLE messages(text TEXT, gone_at REAL)")
+        assert _captured(tmp_path, "hello") is False
+        writer.commit()
+        assert _captured(tmp_path, "hello") is False
+        writer.execute("INSERT INTO messages(text) VALUES ('hello')")
+        writer.commit()
+        assert _captured(tmp_path, "hello") is True
+        assert _captured(tmp_path, "hello", require_gone=True) is False
+
+
+def test_captured_propagates_query_errors(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "inbox.sqlite")) as db:
+        db.execute("CREATE TABLE messages(wrong_column TEXT)")
+    with pytest.raises(sqlite3.OperationalError, match="no such column: text"):
+        _captured(tmp_path, "hello")
 
 
 def test_live_message_not_blocked_by_media_backfill(appstore, tmp_path, monkeypatch):
