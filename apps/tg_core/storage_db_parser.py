@@ -33,10 +33,12 @@ from __future__ import annotations
 
 import sqlite3
 import struct
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from tg_core.models import StorageEntry
+from tg_core.snapshot_copy import database_copy
 
 
 def decode_t15_value(blob: bytes) -> tuple[str, int] | None:
@@ -84,36 +86,29 @@ def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
     if not db_path.is_file():
         return []
 
-    entries: list[dict[str, Any]] = []
+    # Reading a WAL database rewrites its -shm file even with mode=ro.
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        with database_copy(db_path) as working_db, closing(sqlite3.connect(working_db)) as conn:
+            rows = conn.execute("SELECT value FROM t15").fetchall()
     except sqlite3.Error as exc:
-        print(f"    storage_db_parser: cannot open {db_path}: {exc}")
+        print(f"    storage_db_parser: cannot read t15 in {db_path}: {exc}")
         return []
 
-    try:
-        try:
-            rows = conn.execute("SELECT value FROM t15").fetchall()
-        except sqlite3.Error as exc:
-            print(f"    storage_db_parser: no t15 in {db_path}: {exc}")
-            return []
-
-        for (value,) in rows:
-            if not isinstance(value, (bytes, bytearray, memoryview)):
-                continue
-            decoded = decode_t15_value(bytes(value))
-            if not decoded:
-                continue
-            name, size = decoded
-            entry = StorageEntry(
-                filename=name,
-                size_bytes=size,
-                source=source,
-                absolute_path=name if name.startswith("/") else None,
-            )
-            entries.append(entry.model_dump(exclude_unset=True))
-    finally:
-        conn.close()
+    entries: list[dict[str, Any]] = []
+    for (value,) in rows:
+        if not isinstance(value, (bytes, bytearray, memoryview)):
+            continue
+        decoded = decode_t15_value(bytes(value))
+        if not decoded:
+            continue
+        name, size = decoded
+        entry = StorageEntry(
+            filename=name,
+            size_bytes=size,
+            source=source,
+            absolute_path=name if name.startswith("/") else None,
+        )
+        entries.append(entry.model_dump(exclude_unset=True))
 
     return entries
 

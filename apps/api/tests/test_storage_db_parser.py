@@ -7,6 +7,7 @@ task: an entry that exists in t15 but has no corresponding file on disk.
 """
 from __future__ import annotations
 
+import shutil
 import sqlite3
 import struct
 from pathlib import Path
@@ -183,3 +184,33 @@ def test_build_storage_catalog_no_dbs_returns_empty(tmp_path: Path):
     media_dir = account / "postbox" / "media"
     media_dir.mkdir(parents=True)
     assert build_storage_catalog(account, media_dir) == []
+
+
+def test_read_storage_catalog_leaves_the_backup_untouched(tmp_path: Path):
+    # A backup copies the files while Telegram holds the WAL open, so the last
+    # rows live only in -wal and SQLite has to rebuild -shm to read them.
+    live = tmp_path / "live" / "db_sqlite"
+    backup = tmp_path / "backup" / "db_sqlite"
+    live.parent.mkdir()
+    backup.parent.mkdir()
+    writer = sqlite3.connect(live)
+    try:
+        writer.execute("PRAGMA journal_mode = WAL")
+        writer.execute("CREATE TABLE t15 (key BLOB PRIMARY KEY, value BLOB)")
+        writer.execute("INSERT INTO t15 VALUES (?, ?)", (b"k" * 16, _pack_t15_value("only-in-wal", 100)))
+        writer.commit()
+        for suffix in ("", "-wal", "-shm"):
+            shutil.copyfile(f"{live}{suffix}", f"{backup}{suffix}")
+    finally:
+        writer.close()
+
+    def state():
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in backup.parent.iterdir()}
+
+    before = state()
+    entries = read_storage_catalog(backup, "storage")
+
+    assert [e["filename"] for e in entries] == ["only-in-wal"]
+    after = state()
+    assert sorted(after) == sorted(before)
+    assert [name for name in before if after[name] != before[name]] == []

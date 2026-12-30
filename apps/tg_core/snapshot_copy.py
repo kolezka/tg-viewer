@@ -1,4 +1,4 @@
-"""Isolate SQLCipher checkpoints from hardlinked snapshot files."""
+"""Isolate SQLite recovery and checkpoints from hardlinked snapshot files."""
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import copyfile

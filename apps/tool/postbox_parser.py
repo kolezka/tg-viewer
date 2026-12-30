@@ -53,7 +53,7 @@ from .postbox.messages import (  # noqa: F401
 from .postbox.peers import (  # noqa: F401
     parse_peer_from_t2,
 )
-from .snapshot_copy import database_copy
+from tg_core.snapshot_copy import database_copy
 
 
 def open_database(db_path: str, db_key: bytes, db_salt: bytes):
