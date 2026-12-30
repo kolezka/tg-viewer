@@ -113,6 +113,59 @@ test('a merged peer is reachable from a saved conversation link and a search chi
   assert.match(await page.locator('.count').innerText(), /Test chat/);
 });
 
+test('late photo previews keep the selected search result in view', async t => {
+  const release = Promise.withResolvers();
+  const photos = Array.from({ length: 4 }, (_, i) => ({
+    key: `local:${i}`, peer_id: '42', text: `Photo ${i}`, timestamp: i + 1,
+    media: [{ account: '1', filename: 'preview.png' }],
+  }));
+  const rows = [...photos, { ...message, peer_id: '42' }];
+  const page = await open(t, `conversation?id=42&msg=${encodeURIComponent(message.key)}`, { archive_loaded: true, online }, {
+    '/api/chats': [{ ...chat, id: '42', origin: 'both', all_peer_ids: ['42'] }],
+    '/api/users': { users: [] }, '/api/messages': { messages: rows, total: rows.length },
+    '/api/media/1/preview.png': async route => {
+      await release.promise;
+      return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240"/>' });
+    },
+  });
+  const target = page.locator('.chatlog .marked');
+  await target.waitFor();
+  release.resolve();
+  const previews = page.locator('.chatlog img');
+  assert.equal(await previews.count(), photos.length);
+  await previews.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  const bounds = await target.evaluate(node => {
+    const bubble = node.getBoundingClientRect();
+    const log = node.closest('.chatlog').getBoundingClientRect();
+    return { top: bubble.top, bottom: bubble.bottom, start: Math.max(0, log.top), end: Math.min(innerHeight, log.bottom) };
+  });
+  assert.ok(bounds.top >= bounds.start && bounds.bottom <= bounds.end, JSON.stringify(bounds));
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'keep the phone navigation visible');
+});
+
+test('a missing preview does not move the message being read', async t => {
+  const release = Promise.withResolvers();
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    ...message, key: `local:${i}`, text: `Note ${i}`, origin: 'local', peer_id: '42',
+    media: i === 5 ? [{ account: '1', filename: 'missing.png' }] : [],
+  }));
+  const page = await open(t, 'conversation?id=42&msg=local%3A6', { archive_loaded: true }, {
+    '/api/chats': [{ id: '42', type: 'user', name: 'Chat', all_peer_ids: ['42'] }],
+    '/api/users': { users: [] }, '/api/messages': { messages: rows, total: rows.length },
+    '/api/media/1/missing.png': async route => {
+      await release.promise;
+      return route.fulfill({ status: 404 });
+    },
+  });
+  const target = page.locator('.chatlog .marked');
+  await target.waitFor();
+  const before = await target.boundingBox();
+  release.resolve();
+  await page.getByText('photo · not on disk').waitFor();
+  const after = await target.boundingBox();
+  assert.ok(Math.abs(before.y - after.y) < 1, JSON.stringify({ before, after }));
+});
+
 test('an Inbox poll error does not close an open thread', async t => {
   const ok = { configured: true, ok: true };
   const responses = {

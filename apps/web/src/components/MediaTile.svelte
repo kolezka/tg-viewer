@@ -1,6 +1,5 @@
 <script lang="ts">
-  // One tile for both callers: inline in a message bubble (Search and
-  // Conversation, no `onopen`) and as a clickable card in the Media grid.
+  // Inline in a conversation (no `onopen`) or a clickable card in the Media grid.
   import Icon from "./Icon.svelte";
   import { api } from "../api/client";
   import { formatTimestamp } from "../lib/format";
@@ -61,7 +60,7 @@
 {:else if url && !failed && kind === "audio"}
   <audio src={url} controls preload="none" onerror={() => (failed = true)}></audio>
 {:else}
-  <span class="missing" title={failed ? "File not found in the backup" : undefined}>
+  <span class="missing" class:tile={failed && kind !== "audio"} title={failed ? "File not found in the backup" : undefined}>
     <Icon name={kind === "document" ? "logs" : "media"} />
     <span>{item.filename || "Unnamed file"}</span>
     <small>{failed ? `${kind} · not on disk` : kind}</small>
@@ -69,10 +68,13 @@
 {/if}
 
 <style>
-  /* Inline (message bubble) variant */
+  /* Reserve the inline preview before the conversation scrolls to a message.
+     Archive rows don't necessarily include the original dimensions. */
   .tile {
     display: block;
-    max-width: min(100%, 320px);
+    width: 320px;
+    max-width: 100%;
+    aspect-ratio: 4 / 3;
     margin: 4px 0;
     border-radius: 8px;
     overflow: hidden;
@@ -80,11 +82,10 @@
   .tile img {
     display: block;
     width: 100%;
-    max-height: 260px;
-    object-fit: cover;
+    height: 100%;
+    object-fit: contain;
   }
   video.tile {
-    max-height: 260px;
     background: var(--line);
   }
   audio {
@@ -107,6 +108,10 @@
   }
   .missing small {
     grid-column: 2;
+  }
+  .missing.tile {
+    display: grid;
+    align-content: center;
   }
 
   /* Grid card variant */

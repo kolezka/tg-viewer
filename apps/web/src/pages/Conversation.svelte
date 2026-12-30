@@ -141,10 +141,8 @@
   }
 
   function center() {
-    const target = log?.querySelector<HTMLElement>(".marked");
-    if (!log || !target) return;
-    const offset = target.getBoundingClientRect().top - log.getBoundingClientRect().top;
-    log.scrollTop += offset - (log.clientHeight - target.offsetHeight) / 2;
+    // On phones the history can extend below the viewport. Scroll both ancestors.
+    log?.querySelector(".marked")?.scrollIntoView({ block: "center" });
   }
 
   // The selected message may have been scrolled out of the loaded window.
@@ -303,14 +301,21 @@
     padding: 4px 8px;
   }
   .chatlog {
+    --header-space: 230px;
     display: flex;
     flex-direction: column;
     gap: 6px;
     padding: 12px clamp(12px, 4vw, 48px);
     background: var(--bg);
-    height: clamp(300px, calc(100vh - 230px), 900px);
+    height: clamp(300px, calc(100dvh - var(--header-space)), 900px);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  @media (max-width: 800px) {
+    .chatlog {
+      /* The navigation moves above the chat and the message controls wrap. */
+      --header-space: 20rem;
+    }
   }
   .chatlog > :global(*) {
     flex-shrink: 0;
