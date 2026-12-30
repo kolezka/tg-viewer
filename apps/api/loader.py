@@ -13,6 +13,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from api.models import GhostEntry
 from api.state import AppState
 from tg_core.export_json import ExportReadError, Missing, read_export_json
+from tg_core.media_cipher import load_media_key
 from tg_core.models import LogEvent, MediaItem, Message, StorageEntry
 from tg_core import build_forensic_index
 
@@ -234,6 +235,14 @@ def load_telegram_data(data_dir: str | Path, account: str | None = None) -> AppS
     if has_account_dirs or summary_file.exists():
         print("Detected parsed_data format (postbox_parser.py)")
         state.telegram_data = load_parsed_data(state.export_dir, account=account, invalid_accounts=state.invalid_accounts)
+        for account_id in state.databases:
+            try:
+                key = load_media_key(state.export_dir / account_id)
+            except (OSError, ValueError, TypeError, KeyError):
+                print("  WARNING: unreadable media key; encrypted media will not open for one account")
+            else:
+                if key:
+                    state.media_keys[account_id] = key
     else:
         _load_legacy(state.export_dir, state)
 

@@ -65,6 +65,25 @@ Normally no export is needed: approve the Keychain prompt in a logged-in Termina
 
 Observed on the test Mac (macOS 27.0.1): the keychain item exists (created 2026-12-10 02:38 UTC). Reading its value with `security find-generic-password -w` from an SSH session failed with error 36. In a GUI session the owner exported it successfully. The export was deleted from the Mac after the check.
 
+## Encrypted media files (2026-12-30)
+
+This build also encrypts files in `postbox/media`. They start with `TGMBENC1`. The format is public in Telegram-iOS (`submodules/Postbox/Sources/MediaBoxFileCipher.swift`).
+
+| Offset | Length | Content |
+| --- | --- | --- |
+| 0 | 8 | `TGMBENC1` |
+| 8 | 4 | Version byte `1`, then three zero bytes |
+| 12 | 4 | Key id, little-endian |
+| 16 | 16 | AES-CTR IV |
+| 32 | 32 | HMAC-SHA256 over bytes 0 to 31 |
+| 64 | rest | AES-256-CTR data |
+
+The account database holds the key in table `t0`, key `8`: a 4-byte little-endian key id and a 32-byte raw key. The content key is `HMAC-SHA256(rawKey, "telegram.mediabox.v1.content")` and the header key is `HMAC-SHA256(rawKey, "telegram.mediabox.v1.header")`. The file data itself carries no MAC, so a damaged file is not detected.
+
+`parse` saves the key as `media_key.json` (mode 0600) next to the account's export, and the web UI decrypts files when they are requested. Files in the backup are not modified. Exports made before this change must be parsed again. Anyone with both `media_key.json` and the backup can read the media.
+
+The DM inbox and the media watcher still store encrypted files as they are, without decrypting them.
+
 ## Result on the test account
 
 A run with a protected key file opened the SQLCipher database, parsed 29 messages across four conversations, and showed the expected test message in the web UI. A separate no-key-argument run in a logged-in Terminal parsed 29 messages across four conversations. The second run did not independently recheck the message text in the browser.
