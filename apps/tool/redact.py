@@ -18,6 +18,8 @@ Then route sensitive values at print time:
 from __future__ import annotations
 
 import re
+import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 REDACT: bool = False
@@ -46,12 +48,53 @@ def hexkey(value) -> str:
     return "***"
 
 
+@contextmanager
+def io_boundary(diagnostic: str):
+    """Give redacted CLIs a fixed diagnostic instead of a path-bearing traceback."""
+    try:
+        yield
+    except OSError:
+        if not REDACT:
+            raise
+        print(f"ERROR: {diagnostic}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+def location(value) -> str:
+    """Mask path-like text in a free-form message, for lines that may hold
+    paths the structured helpers do not know (rsync errors, the daemon's log).
+
+    Anything that contains a slash and is bounded by start, whitespace or one of
+    `=:(,"'` becomes `<path>`. The last component goes too, because a key or
+    passcode file name is part of a path.
+    """
+    if not REDACT:
+        return str(value)
+    return _PATH_IN_TEXT.sub("<path>", str(value))
+
+
+_PATH_IN_TEXT = re.compile(
+    r"(?<![<\w/])"                                      # not inside an earlier mask or a path
+    r"(?:/+|(?:\./|\.\./)|(?:[^\s:/(),\"'<>]+/))"       # starts with a slash, ./ ../ or a directory
+    r"(?:[^\s:/(),\"'<>]+/)*"                           # the directories that follow
+    r"[^\s:/(),\"'<>]*"                                 # optional last component, so a trailing slash is masked too
+)
+
+
+def private_path(value) -> str:
+    """A caller-selected path has no public components, even inside a snapshot."""
+    return "<path>" if REDACT else str(value)
+
+
 def path(value) -> str:
     """Mask sensitive segments of a backup path, preserving any tail.
 
     Replaces the `tg_<timestamp>` backup segment with `<backup>` and any
     `account-<numericid>` segment with `<account>`, so REDACT=True doesn't
     leak account IDs embedded in paths.
+
+    The directories above the snapshot are not masked: a user name or a chosen
+    folder there can hold spaces, and this helper prints paths as they are.
     """
     if not REDACT:
         return str(value)
@@ -121,6 +164,7 @@ if __name__ == "__main__":
     assert path("/no/timestamp/here") == "/no/timestamp/here"
 
     # Back off — flag is resettable
+    assert private_path("/some/private directory/parsed_data") == "<path>"
     set_enabled(False)
     assert account(12345678) == "12345678"
     assert name("Alice Smith") == "Alice Smith"

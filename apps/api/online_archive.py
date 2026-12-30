@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from tg_core.archive_store import _APPLICATION_ID
 
@@ -150,6 +151,9 @@ class OnlineSnapshot:
     messages: tuple[OnlineMessage, ...] = ()
     titles: dict[tuple[str, str], tuple[str, str | None]] = field(default_factory=dict)
 
+    # Opaque identity for this read, including repeat edits with unchanged counts.
+    revision: str = field(default_factory=lambda: uuid4().hex, compare=False)
+
     @cached_property
     def conversations(self) -> dict[tuple[str, str], tuple[int, int | None]]:
         """(account, peer) -> (message count, newest date or None)."""
@@ -161,7 +165,8 @@ class OnlineSnapshot:
             out[(m.account, m.peer)] = (n + 1, last)
         return out
 
-    def status(self) -> dict[str, Any]:
+    @cached_property
+    def _status(self) -> dict[str, Any]:
         return {
             "state": self.state,
             "error": self.error,
@@ -171,6 +176,10 @@ class OnlineSnapshot:
             "edited": sum(1 for m in self.messages if m.edited),
             "accounts": sorted({m.account for m in self.messages}),
         }
+
+    def status(self) -> dict[str, Any]:
+        # Polling the same immutable snapshot must not scan every row again.
+        return {**self._status, "accounts": list(self._status["accounts"])}
 
 
 EMPTY = OnlineSnapshot(state="absent")

@@ -3,7 +3,7 @@
 import sys
 
 
-def open_database(db_path: str, db_key: bytes, db_salt: bytes):
+def open_database(db_path: str, db_key: bytes, db_salt: bytes, verbose: bool = True):
     """Open a Telegram SQLCipher database with proper PRAGMA settings."""
     try:
         import sqlcipher3
@@ -29,7 +29,8 @@ def open_database(db_path: str, db_key: bytes, db_salt: bytes):
     try:
         cursor = conn.execute("SELECT count(*) FROM sqlite_master")
         table_count = cursor.fetchone()[0]
-        print(f"  Database opened successfully! {table_count} objects in schema.")
+        if verbose:
+            print(f"  Database opened successfully! {table_count} objects in schema.")
         return conn
     except Exception as e:
         conn.close()

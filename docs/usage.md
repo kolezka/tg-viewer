@@ -72,7 +72,8 @@ You can also call the parser directly to use extra flags:
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40)                                # all accounts
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --account 12103474868840298699) # one account
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --output ../custom-out)         # custom output dir
-(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password "your_passcode")     # custom passcode
+(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --password-file "$HOME/.tg-viewer/passcode.txt")  # custom passcode
+(cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --device-key "file:$HOME/.tg-viewer/device-key.txt") # v2 key envelope
 (cd apps && python3 -m tool.postbox_parser ../tg_2026-04-26_01-26-40 --redact)                       # mask paths/IDs in logs
 ```
 
@@ -92,7 +93,8 @@ If you copied an account directory from another machine and have its `.tempkeyEn
 
 ```
 tg_imported_docs/
-  .tempkeyEncrypted              # required to decrypt
+  .tempkeyEncrypted              # required to decrypt (legacy envelope)
+  .tempkeyEncrypted.v2           # newer builds; reads the local Keychain by default, see below
   account-11371877790030934133/
     postbox/
       db/db_sqlite
@@ -103,6 +105,8 @@ tg_imported_docs/
 (cd apps && python3 -m tool.postbox_parser ../tg_imported_docs --output ../tg_imported_docs/parsed_data)
 ./tg-viewer webui ./tg_imported_docs/parsed_data
 ```
+
+With a v2 envelope, `make import` requests access to the source Mac's Keychain. If using a protected export instead, pass `DEVICE_KEY=file:PATH`.
 
 If you have the raw `dbKey` + `dbSalt` instead of `.tempkeyEncrypted`, pass them explicitly:
 
@@ -131,15 +135,38 @@ jq '[.[] | {type: .media_type, size: .size}] | group_by(.type)
     tg_2026-04-26_01-26-40/parsed_data/account-*/media_catalog.json
 ```
 
-### Run on a custom passcode
+### Pass a local passcode or device key
 
-If you've set a Telegram local passcode, pass it through the workflow:
+Use the file forms to keep secrets out of the shell history and the process list. If Telegram has a local passcode, store exactly that passcode as UTF-8 in a file only you can read. Do not add a trailing newline unless it is part of the passcode.
 
 ```bash
-TG_PASSCODE="your_passcode"   # used by webui's auto-detection
-(cd apps && python3 -m tool.tg_appstore_decrypt ../tg_2026-04-26_01-26-40 --password "your_passcode")
-(cd apps && python3 -m tool.postbox_parser     ../tg_2026-04-26_01-26-40 --password "your_passcode")
+./tg-viewer decrypt ./tg_2026-04-26_01-26-40 \
+  --device-key "file:$HOME/.tg-viewer/device-key.txt" --password-file "$HOME/.tg-viewer/passcode.txt"
+./tg-viewer parse ./tg_2026-04-26_01-26-40 \
+  --device-key "file:$HOME/.tg-viewer/device-key.txt" --password-file "$HOME/.tg-viewer/passcode.txt"
 ```
+
+Omit `--password-file` when no passcode is set and `--device-key` for legacy envelopes. The Python tools do not expand `~`, so write `$HOME` in their file paths. Both Python tools accept the same flags. Inline `--password` and hex `--device-key` still work, but expose the values on the command line.
+
+### Telegram 13.3 and later: `.tempkeyEncrypted.v2`
+
+Newer Telegram builds store the database key in `.tempkeyEncrypted.v2` (magic `TGKEY003`) instead of `.tempkeyEncrypted`. The envelope is sealed with a device key that Telegram keeps in the macOS Keychain, so a container copy alone cannot be decrypted. The format is documented in [telegram-13.5-direct-download.md](telegram-13.5-direct-download.md).
+
+On the Mac that runs Telegram, start `./tg-viewer full` from a logged-in Terminal and approve the macOS Keychain prompt. No export is needed. `full` and each daemon cycle open the envelope once per snapshot. Standalone `decrypt` and `parse` each request access separately. Legacy snapshots do not request Keychain access.
+
+For a saved snapshot, use its actual directory rather than starting another backup:
+
+```bash
+./tg-viewer decrypt "$SNAPSHOT"
+./tg-viewer parse "$SNAPSHOT"
+./tg-viewer webui "$SNAPSHOT/parsed_data"
+```
+
+The default lookup is for `profile.stable`. If you know your installation uses a different profile, set `TG_KEYCHAIN_PROFILE` to its suffix in the invoking environment. The viewer does not search other profiles. For an unattended agent, use an explicitly supplied, protected key file if a login-session prompt is unavailable. A file from the wrong profile does not work.
+
+If you already have an authorized export, pass `--device-key "file:$HOME/.tg-viewer/device-key.txt"`, or `DEVICE_KEY="file:$HOME/.tg-viewer/device-key.txt"` with Make. Keep it outside the snapshot, readable only by you. When Telegram has a local passcode, also use `--password-file PATH` or `make full PASSWORD_FILE=PATH`. With no local passcode, omit that option.
+
+`daemon` and `install-launchd` refuse inline keys and passcodes. File options refer to paths, not contents: an installed agent needs its configured files to remain available for as long as it runs. The v2 envelope is preferred if both formats exist.
 
 ### Privacy-preserving runs (`--redact`)
 
@@ -152,7 +179,7 @@ TG_REDACT=1 ./tg-viewer full              # equivalent via env var
 (cd apps && python3 -m tool.tg_appstore_decrypt ../data --redact)
 ```
 
-Names are masked structurally (`"Alice Smith"` → `"A**** S****"`) so the log stays readable while leaking nothing useful. Redaction applies to terminal output only — JSON outputs and the web UI are unchanged.
+Redaction limits console and daemon diagnostics. It does **not** anonymize the exported messages, per-account JSON or the web UI. The decrypt summary also masks its source directory when redaction is on. Keep the entire snapshot private.
 
 ### Multiple accounts at once
 
@@ -181,7 +208,11 @@ Files live next to the settings file (`$TG_VIEWER_SETTINGS` or `~/.config/tg-vie
 | `account.session` (0600) | the Telethon session; anyone holding it can act as your account |
 | `archive.sqlite3` (0600) | synced messages in the v2 archive store (`tg_core.archive_store`) |
 
-These values never appear in API responses or logs, and error reasons are redacted. "Log out" stops any sync, asks Telegram to end the session (`log_out`) and deletes `credentials.json` and `account.session`, even when Telegram cannot be reached; the archive stays. You can also end the session from Telegram, Settings, Devices. The archive is not shown in the web UI yet; query it with the archive CLI tools (see "Compare one conversation in a v2 SQLite archive").
+These values never appear in API responses or logs, and error reasons are redacted. "Log out" stops any sync, asks Telegram to end the session (`log_out`) and deletes `credentials.json` and `account.session`, even when Telegram cannot be reached; the archive stays. You can also end the session from Telegram, Settings, Devices.
+
+Use `./tg-viewer webui --first` to read the saved archive without a new login. Choose **View online messages** in Settings or filter Search by **Online**. Dashboard, Search and Conversation work before a parsed snapshot is available. Local results, People and Media still require a snapshot. The viewer shows both sources when available and refreshes after a successful pipeline run. `--account` selects a local account folder, not a Telegram API identity, so a scoped view omits the separate sync archive.
+
+The [Inbox](inbox.md) is a different, read-only archive. To open it without loading a snapshot, use `./tg-viewer webui --first --inbox DIR`. An empty start does not select `dm_inbox` automatically.
 
 ### Cleaning up
 

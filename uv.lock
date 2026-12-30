@@ -843,7 +843,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.110" },
-    { name = "pydantic", specifier = ">=2.6" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "telethon", specifier = "==1.46.0" },
     { name = "uvicorn", specifier = ">=0.27" },
 ]

@@ -251,6 +251,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Conversations */
+        get: operations["conversations_api_inbox_conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages
+         * @description Newest first. Page with the last item's (ts, key_hex) as (before_ts, before_key).
+         */
+        get: operations["messages_api_inbox_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/object/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Object */
+        get: operations["get_object_api_inbox_object__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/inbox/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status */
+        get: operations["status_api_inbox_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/logs": {
         parameters: {
             query?: never;
@@ -821,6 +892,82 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InboxConversation */
+        InboxConversation: {
+            /** Account */
+            account: string;
+            /** Count */
+            count: number;
+            /** Gone Count */
+            gone_count: number;
+            /** Last Text */
+            last_text: string;
+            /** Last Ts */
+            last_ts: number | null;
+            /** Name */
+            name: string | null;
+            /** Peer Id */
+            peer_id: string;
+            /** Secret */
+            secret: boolean;
+        };
+        /** InboxMedia */
+        InboxMedia: {
+            /** Complete */
+            complete: boolean;
+            /** File Id */
+            file_id: string;
+            /** Kind */
+            kind: string | null;
+            /** Mime */
+            mime: string | null;
+            /** Name */
+            name: string | null;
+            /** Sha256 */
+            sha256: string | null;
+            /** Size */
+            size: number | null;
+        };
+        /** InboxMessage */
+        InboxMessage: {
+            /** Direction */
+            direction: string;
+            /** First Seen At */
+            first_seen_at: number;
+            /** Gone At */
+            gone_at: number | null;
+            /** Key Hex */
+            key_hex: string;
+            /** Media */
+            media: components["schemas"]["InboxMedia"][];
+            /** Revisions */
+            revisions: components["schemas"]["InboxRevision"][];
+            /** Text */
+            text: string;
+            /** Ts */
+            ts: number | null;
+        };
+        /** InboxRevision */
+        InboxRevision: {
+            /** Replaced At */
+            replaced_at: number;
+            /** Text */
+            text: string;
+        };
+        /** InboxStatus */
+        InboxStatus: {
+            /**
+             * Accounts
+             * @default []
+             */
+            accounts: string[];
+            /** Configured */
+            configured: boolean;
+            /** Error */
+            error?: string | null;
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * LogEvent
          * @description One forensic event extracted from a Telegram macOS debug log.
@@ -1157,6 +1304,9 @@ export interface components {
             /** Archive Loaded */
             archive_loaded: boolean;
             capture: components["schemas"]["CaptureStatus"];
+            online?: components["schemas"]["OnlineStatus"] | null;
+            /** Online Revision */
+            online_revision?: string | null;
             run: components["schemas"]["PipelineRun"] | null;
         };
         /** PriorVersion */
@@ -1901,6 +2051,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    conversations_api_inbox_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxConversation"][];
+                };
+            };
+        };
+    };
+    messages_api_inbox_messages_get: {
+        parameters: {
+            query: {
+                account: string;
+                peer_id: string;
+                before_ts?: number | null;
+                before_key?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxMessage"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_object_api_inbox_object__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_api_inbox_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxStatus"];
                 };
             };
         };

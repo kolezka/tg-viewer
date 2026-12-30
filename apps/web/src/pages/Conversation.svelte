@@ -6,6 +6,7 @@
   import { api, ApiError } from "../api/client";
   import { utcDate, utcTime } from "../lib/format";
   import { profileHref } from "../lib/profileLink";
+  import { pipeline } from "../lib/pipeline.svelte";
   import { router } from "../lib/router.svelte";
   import {
     accountOf,
@@ -53,15 +54,22 @@
 
   async function init() {
     try {
-      const base = await loadBase();
+      const base = await loadBase(pipeline.archiveLoaded !== false);
       chats = base.chats;
+      // After a local load, an online-only conversation can join a local
+      // peer. Its message key stays stable even when the chat id changes.
       chat = base.chats.find((c) => c.id === chatId) ?? null;
+      if (!chat && anchor && chatId.startsWith("online:") && anchor.startsWith(`${chatId}:`)) {
+        const page = await api.messages({ anchor, per_page: 1 });
+        const peer = page.messages.find((row) => row.key === anchor)?.peer_id;
+        chat = base.chats.find((c) => c.all_peer_ids.includes(String(peer))) ?? null;
+      }
       if (!chat) {
         error = "This conversation is not in the loaded archive.";
         return;
       }
       peers = chat.all_peer_ids.join(",");
-      const partner = base.users.find((u) => (u.memberships ?? []).some((m) => m.chat_id === chatId));
+      const partner = base.users.find((u) => (u.memberships ?? []).some((m) => m.chat_id === chat?.id));
       if (direct && partner) partnerId = String(partner.id);
       let page = null;
       if (anchor) {

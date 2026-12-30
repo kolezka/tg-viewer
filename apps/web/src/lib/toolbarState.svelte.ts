@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { router } from "./router.svelte";
 import { parseFilters, serializeFilters, type Filters } from "./searchFilters";
 
@@ -15,11 +16,12 @@ export class ToolbarState {
     // Back/forward or a link changing the hash while the page stays mounted.
     $effect(() => {
       const q = router.query;
-      if (q === this.query) return;
+      if (q === untrack(() => this.query)) return;
       const p = new URLSearchParams(q);
-      this.filters = parseFilters(p);
+      const filters = parseFilters(p);
+      this.filters = filters;
       this.extra = this.#readExtra(p);
-      this.text = this.filters.q;
+      this.text = filters.q;
     });
     $effect(() => () => clearTimeout(this.#typing));
   }

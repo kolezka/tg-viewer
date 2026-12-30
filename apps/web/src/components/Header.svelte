@@ -10,7 +10,8 @@
     requestAnimationFrame(() => document.getElementById("pipeline-panel")?.scrollIntoView({ block: "start" }));
   }
 
-  let caption = $derived(archiveCaption(pipeline.archiveLoaded, pipeline.archive));
+  let caption = $derived(pipeline.archiveLoaded === false && pipeline.online?.state === "ok"
+    ? "Online archive · no local snapshot" : archiveCaption(pipeline.archiveLoaded, pipeline.archive));
   let themeLabel = $derived(prefs.dark ? "Switch to light theme" : "Switch to dark theme");
 </script>
 
@@ -59,7 +60,24 @@
     display: flex;
     gap: 8px;
     align-items: center;
-    min-width: 0;
+    flex-shrink: 0;
+  }
+  @media (max-width: 800px) {
+    header {
+      flex-wrap: wrap;
+      gap: 6px 12px;
+    }
+    .cap {
+      order: 1;
+      flex-basis: 100%;
+    }
+    .crumbs {
+      flex: 1;
+      flex-wrap: wrap;
+    }
+    .actions {
+      max-width: 60%;
+    }
   }
   .crumbs a {
     color: var(--sub);

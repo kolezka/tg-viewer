@@ -5,7 +5,7 @@ export type User = Schemas["User"];
 export type Row = Schemas["MessageRow"];
 
 // Archive-wide lookups the search page needs for chips and parent rows.
-// The loaded snapshot does not change while the page is open, so fetch once.
+// Shared until the pipeline replaces the snapshot or the sync archive changes.
 export interface Base {
   chats: Chat[];
   users: User[];
@@ -14,12 +14,24 @@ export interface Base {
 
 let base: Promise<Base> | null = null;
 
-export function loadBase(): Promise<Base> {
-  base ??= Promise.all([api.chats(), api.users({ per_page: 1000 }), api.messages({ per_page: 1 })]).then(
-    ([chats, users, page]) => ({ chats, users: users.users, latest: page.latest_timestamp ?? null }),
+export function loadBase(local = true): Promise<Base> {
+  if (base) return base;
+  const people = local ? api.users({ per_page: 1000 }).then((page) => page.users) : Promise.resolve([]);
+  const pending = Promise.all([api.chats(), people, api.messages({ per_page: 1 })]).then(
+    ([chats, users, page]) => ({ chats, users, latest: page.latest_timestamp ?? null }),
   );
-  base.catch(() => (base = null));
-  return base;
+  base = pending;
+  pending.catch(() => {
+    if (base === pending) base = null;
+  });
+  return pending;
+}
+
+export function invalidateSearch() {
+  base = null;
+  if (session.snapshot) session.lastQuery = session.snapshot.query;
+  session.snapshot = null;
+  session.cameFromSearch = false;
 }
 
 // Results and scroll position of the last search, so returning from a
@@ -39,13 +51,13 @@ export interface Snapshot {
   fileTotal?: number;
 }
 
-export const session: { snapshot: Snapshot | null; cameFromSearch: boolean } = {
+export const session: { snapshot: Snapshot | null; lastQuery?: string; cameFromSearch: boolean } = {
   snapshot: null,
   cameFromSearch: false,
 };
 
 export function searchHref(): string {
-  const q = session.snapshot?.query;
+  const q = session.snapshot?.query ?? session.lastQuery;
   return q ? `#/search?${q}` : "#/search";
 }
 

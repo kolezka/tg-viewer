@@ -12,6 +12,7 @@ parsed_data/
 *.tar.gz
 
 .tempkeyEncrypted
+.tempkeyEncrypted.v2
 accounts-shared-data
 accounts-metadata/
 notificationsKey
@@ -88,3 +89,6 @@ node_modules/
 .mypy_cache/
 .coverage
 htmlcov/
+
+# Permanent DM inbox archive (private messages)
+dm_inbox/

@@ -62,7 +62,7 @@
   });
 
   const options = $derived<Criterion[]>(
-    (base?.chats ?? []).map((c) => ({
+    (base?.chats ?? []).filter((c) => c.origin !== "online").map((c) => ({
       kind: "chat",
       value: c.id,
       label: `${c.name}${c.type === "secret" ? " (secret)" : ""}`,

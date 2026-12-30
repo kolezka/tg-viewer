@@ -31,8 +31,24 @@ def online_snapshot(request: Request, source: str = '') -> OnlineSnapshot:
     source alone; mixed requests still answer with local rows and report the
     error in their `online_status` / `online` field.
     """
+    # A local account directory id is not a Telegram API user id. There is
+    # no proven mapping, so never add unrelated sync data to a scoped view.
+    if request.app.state.local_account is not None:
+        return EMPTY
     holder = getattr(request.app.state, 'online_source', None)
     online = holder.snapshot() if holder is not None else EMPTY
     if source == 'online' and online.state == 'error':
         raise HTTPException(status_code=503, detail={'code': 'online_archive_error', 'message': online.error})
     return online
+
+
+def message_sources(request: Request, source: str = '', database: str = '') -> tuple[AppState, OnlineSnapshot]:
+    """Only the message views can operate without a parsed local snapshot."""
+    online = online_snapshot(request, source)
+    state = request.app.state.app_state
+    if not state.archive_loaded and source != 'local':
+        if online.state == 'ok':
+            return state, online
+        if online.state == 'error':
+            raise HTTPException(status_code=503, detail={'code': 'online_archive_error', 'message': online.error})
+    return checked_state(request, database), online

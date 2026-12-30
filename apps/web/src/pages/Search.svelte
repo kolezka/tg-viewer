@@ -9,6 +9,7 @@
   import { formatBytes, formatTimestamp, utcDate, utcTime } from "../lib/format";
   import { hashHref } from "../lib/hashQuery.svelte";
   import { profileHref } from "../lib/profileLink";
+  import { pipeline } from "../lib/pipeline.svelte";
   import { router } from "../lib/router.svelte";
   import {
     convTypes,
@@ -117,7 +118,10 @@
     loading = true;
     error = "";
     try {
-      const b = (base ??= await loadBase());
+      const local = pipeline.archiveLoaded !== false;
+      const b = await loadBase(local);
+      if (mine !== seq) return;
+      base = b;
       const snap = session.snapshot;
       const query = serializeFilters(f);
       if (session.cameFromSearch && snap && snap.query === query) {
@@ -151,13 +155,16 @@
       for (const c of directChats(f.users, b.chats)) if (!scoped.includes(c.id)) scoped.push(c.id);
       const restricted = f.chats.length > 0 || f.users.length > 0;
 
-      const convReq = showConvs && !(restricted && !scoped.length)
+      const available = local || f.source !== "local";
+      const convReq = available && showConvs && !(restricted && !scoped.length)
         ? api.chats({ search: f.q.trim(), type: wantedConv.join(","), ids: scoped.join(","), ...bounds })
         : Promise.resolve([] as Chat[]);
 
       // Messages: narrow to the scoped conversations, intersected with any conversation types.
       let peers: string[] | null = null;
-      if (restricted || wantedConv.length) {
+      if (!available || (restricted && !scoped.length)) {
+        peers = [];
+      } else if (restricted || wantedConv.length) {
         const typed = wantedConv.length
           ? await api.chats({ type: wantedConv.join(","), ids: scoped.join(","), source: f.source || undefined })
           : b.chats.filter((c) => scoped.includes(c.id));
@@ -167,9 +174,11 @@
         ? api.messages({ search: f.q.trim(), peer_id: peers?.join(","), per_page: PAGE, offset: 0, order: "desc", ...bounds })
         : Promise.resolve(null);
 
-      const filePeers = restricted ? b.chats.filter((c) => scoped.includes(c.id)).flatMap((c) => c.all_peer_ids) : null;
-      // Files exist only in the local export.
-      const fileReq = showFiles && f.source !== "online" && !(filePeers && !filePeers.length)
+      // Media filters accept only local numeric peer ids, never online:account:peer.
+      const filePeers = restricted
+        ? b.chats.filter((c) => scoped.includes(c.id) && c.origin !== "online").flatMap((c) => c.all_peer_ids)
+        : null;
+      const fileReq = local && showFiles && f.source !== "online" && !(filePeers && !filePeers.length)
         ? archive.media({ search: f.q.trim(), peer_id: filePeers?.join(","), per_page: PAGE, since: bounds.since, until: bounds.until })
         : Promise.resolve(null);
 
@@ -238,6 +247,7 @@
   }
 
   $effect(() => {
+    void pipeline.revision;
     const f = $state.snapshot(filters);
     untrack(() => void run(f));
   });
@@ -258,7 +268,7 @@
   // Back/forward or a People link changing the hash while this page stays mounted.
   $effect(() => {
     const q = router.query;
-    if (q !== serializeFilters($state.snapshot(filters))) {
+    if (q !== untrack(() => serializeFilters(filters))) {
       const next = parseFilters(new URLSearchParams(q));
       filters = next;
       text = next.q;
@@ -399,6 +409,9 @@
   <p class="streamnote">Messages from a person come from your direct conversation with them. The archive does not record who posted in groups or channels.</p>
 {/if}
 
+{#if pipeline.archiveLoaded === false}
+  <p class="muted" role="status">Only synced messages are available. Local results, people and files need a snapshot.</p>
+{/if}
 {#if onlineError}
   <p class="error" role="alert" data-testid="online-archive-error">Online archive error: {onlineError}</p>
 {/if}

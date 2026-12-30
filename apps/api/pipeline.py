@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Callable, Protocol
 from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from api.models import OnlineStatus
 from api.state import AppState
 
 APPS_DIR = Path(__file__).resolve().parent.parent
@@ -88,6 +89,9 @@ class ArchiveInfo(BaseModel):
 class PipelineStatus(BaseModel):
     archive_loaded: bool
     archive: ArchiveInfo | None = None
+    # Keep the existing response shape when no separate sync archive exists.
+    online: OnlineStatus | None = Field(default=None, exclude_if=lambda value: value is None)
+    online_revision: str | None = Field(default=None, exclude_if=lambda value: value is None)
     run: PipelineRun | None
     capture: "CaptureStatus"
 

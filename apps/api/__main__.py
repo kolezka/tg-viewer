@@ -29,6 +29,7 @@ def main() -> None:
         "--backup-root",
         help="Where pipeline runs write new backups (default: $TG_VIEWER_BACKUP_ROOT or ./tg_pipeline)",
     )
+    parser.add_argument("--inbox", help="DM inbox archive directory (default: env TG_VIEWER_INBOX)")
     args = parser.parse_args()
 
     if args.data_dir is None and not args.webui_first:
@@ -55,6 +56,7 @@ def main() -> None:
     app = create_app(
         args.data_dir,
         account=args.account,
+        inbox_dir=args.inbox,
         webui_first=args.webui_first,
         backup_root=args.backup_root,
         restore_capture=True,

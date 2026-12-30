@@ -1,4 +1,5 @@
 import { api, ApiError, onArchiveNotLoaded, type Schemas } from "../api/client";
+import { invalidateSearch } from "./searchSession";
 
 export type PipelineRun = Schemas["PipelineRun"];
 export type StageStatus = Schemas["StageStatus"];
@@ -12,6 +13,13 @@ const IDLE_POLL_MS = 15000;
 // Settings and the "Archive not loaded" gate. Polls fast while a run is active.
 class PipelineStore {
   run = $state<PipelineRun | null>(null);
+  online = $state<Schemas["OnlineStatus"] | null>(null);
+  revision = $state(0);
+  #request = 0;
+  #lastSuccess = "";
+  #sourceKey = "";
+  localRevision = $state(0);
+  #localKey = "";
   capture = $state<CaptureStatus | null>(null);
   // null until the first status answer, so pages are not gated on a guess.
   archiveLoaded = $state<boolean | null>(null);
@@ -55,15 +63,31 @@ class PipelineStore {
   }
 
   async refresh() {
+    const request = ++this.#request;
     clearTimeout(this.#timer);
     try {
       const status = await api.pipelineStatus();
+      if (request !== this.#request) return;
+      if (status.run?.state === "succeeded") this.#lastSuccess = status.run.id;
+      const local = JSON.stringify([status.archive_loaded, status.archive, this.#lastSuccess]);
+      if (local !== this.#localKey) {
+        this.#localKey = local;
+        this.localRevision++;
+      }
+      const key = JSON.stringify([local, status.online_revision, status.online]);
+      if (key !== this.#sourceKey) {
+        this.#sourceKey = key;
+        invalidateSearch();
+        this.revision++;
+      }
+      this.online = status.online ?? null;
       this.run = status.run;
       this.capture = status.capture;
       this.archiveLoaded = status.archive_loaded;
       this.archive = status.archive ?? null;
       this.error = undefined;
     } catch (err) {
+      if (request !== this.#request) return;
       this.error = err instanceof Error ? err.message : String(err);
     }
     this.#syncTicker();

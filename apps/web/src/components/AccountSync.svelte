@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { api, ApiError, type Schemas } from "../api/client";
-  import { clockTime } from "../lib/pipeline.svelte";
+  import { clockTime, pipeline } from "../lib/pipeline.svelte";
 
   type Status = Schemas["AccountSyncStatus"];
 
@@ -9,7 +9,9 @@
 
   let status = $state<Status | null>(null);
   // What the viewer reads from the archive; independent of login, so logged-out archives stay reachable.
-  let online = $state<Schemas["OnlineStatus"] | null>(null);
+  const online = $derived(pipeline.online);
+  let request = 0;
+  let stopped = false;
   let loadError = $state<string | undefined>(undefined);
   let busy = $state(false);
   let message = $state<{ ok: boolean; text: string } | null>(null);
@@ -44,18 +46,20 @@
   }
 
   async function refresh() {
+    if (stopped || busy) return;
+    const mine = ++request;
     clearTimeout(timer);
     try {
-      status = await api.accountSyncStatus();
+      const next = await api.accountSyncStatus();
+      if (mine !== request) return;
+      if (next.archived_messages !== status?.archived_messages || next.live_updates !== status?.live_updates) {
+        void pipeline.refresh();
+      }
+      status = next;
       loadError = undefined;
     } catch (err) {
+      if (mine !== request) return;
       loadError = errorText(err);
-    }
-    try {
-      // One-row page: cheap, and it carries online_status without failing on a broken archive.
-      online = (await api.messages({ per_page: 1 })).online_status ?? null;
-    } catch {
-      online = null; // no local archive loaded yet (503): nothing to link to
     }
     const fast = status?.state === "syncing" || status?.state === "listening";
     timer = setTimeout(() => void refresh(), fast ? (status?.state === "syncing" ? 1000 : 3000) : 10000);
@@ -68,10 +72,15 @@
     return () => clearTimeout(t);
   });
 
-  onDestroy(() => clearTimeout(timer));
+  onDestroy(() => {
+    stopped = true;
+    request++;
+    clearTimeout(timer);
+  });
   void refresh();
 
   async function act(run: () => Promise<Status>, ok?: string) {
+    request++;
     busy = true;
     message = null;
     try {
@@ -79,9 +88,9 @@
       if (ok) message = { ok: true, text: ok };
     } catch (err) {
       message = { ok: false, text: errorText(err) };
-      void refresh();
     } finally {
       busy = false;
+      void refresh();
     }
   }
 
@@ -123,7 +132,7 @@
   {:else if online?.messages}
     <p class="muted" data-testid="online-view-summary">
       <strong data-testid="online-message-count">{online.messages.toLocaleString()}</strong> online messages in
-      {online.conversations.toLocaleString()} conversations are shown next to the local export.
+      {online.conversations.toLocaleString()} conversations in the saved archive.
       <a href="#/search?source=online" data-testid="view-online-messages">View online messages</a>
     </p>
   {/if}

@@ -31,7 +31,7 @@
 
   const options = $derived<Criterion[]>(
     (base?.chats ?? [])
-      .filter((c) => DIRECT.has(c.type))
+      .filter((c) => c.origin !== "online" && DIRECT.has(c.type))
       .map((c) => ({
         kind: "chat",
         value: c.id,

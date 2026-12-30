@@ -3,6 +3,7 @@ import type { IconName } from "./icons";
 export type RouteId =
   | "dashboard"
   | "search"
+  | "inbox"
   | "people"
   | "media"
   | "traces"
@@ -17,21 +18,22 @@ export interface Route {
   path: string;
   title: string;
   icon: IconName;
-  section: "Workspace" | "Evidence" | "Roadmap";
+  section: "Workspace" | "Evidence" | "Manage";
   // Reached only from another page; kept out of the sidebar, which marks `parent` instead.
   parent?: RouteId;
 }
 
 export const routes: Route[] = [
   { id: "dashboard", path: "/", title: "Dashboard", icon: "stats", section: "Workspace" },
+  { id: "inbox", path: "/inbox", title: "Inbox", icon: "chat", section: "Workspace" },
   { id: "search", path: "/search", title: "Search", icon: "search", section: "Workspace" },
   { id: "people", path: "/people", title: "People", icon: "person", section: "Workspace" },
   { id: "media", path: "/media", title: "Media", icon: "media", section: "Workspace" },
   { id: "traces", path: "/traces", title: "File traces", icon: "trace", section: "Evidence" },
   { id: "logs", path: "/logs", title: "Log events", icon: "logs", section: "Evidence" },
   { id: "databases", path: "/databases", title: "Databases", icon: "db", section: "Evidence" },
-  { id: "tools", path: "/tools", title: "Archive tools", icon: "tools", section: "Roadmap" },
-  { id: "settings", path: "/settings", title: "Settings", icon: "settings", section: "Roadmap" },
+  { id: "tools", path: "/tools", title: "Archive tools", icon: "tools", section: "Manage" },
+  { id: "settings", path: "/settings", title: "Settings", icon: "settings", section: "Manage" },
   { id: "conversation", path: "/conversation", title: "Conversation", icon: "chat", section: "Workspace", parent: "search" },
 ];
 

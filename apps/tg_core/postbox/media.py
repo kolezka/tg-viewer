@@ -63,6 +63,11 @@ def detect_mime_type(filepath: Path) -> str:
             pass
         return 'application/gzip'
 
+    return detect_mime_header(header)
+
+
+def detect_mime_header(header: bytes) -> str:
+    """Classify the first 12 bytes without reopening a file or unpacking it."""
     # macOS icon resource (.icns): app/sticker pack icons cached by Telegram.
     # The IconUtilities embed PNGs inside; treat the whole file as image.
     if header[:4] == b'icns':

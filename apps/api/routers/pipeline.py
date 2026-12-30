@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.account_scope import online_snapshot
 from api.capture import CaptureStatus, CaptureSupervisor
 from api.pipeline import (
     ArchiveInfo,
@@ -15,6 +16,7 @@ from api.pipeline import (
     RunnerShutDownError,
 )
 from api.state import AppState
+from api.services.messages import online_status
 from api.settings import CollectionSettings, SettingsError, SettingsStore
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
@@ -53,7 +55,10 @@ def _archive_info(state: AppState) -> ArchiveInfo | None:
 @router.get("/pipeline/status", response_model=PipelineStatus)
 def pipeline_status(request: Request) -> PipelineStatus:
     state = request.app.state.app_state
+    online = online_snapshot(request)
     return PipelineStatus(
+        online=online_status(online) if online.state != "absent" else None,
+        online_revision=online.revision if online.state == "ok" else None,
         archive_loaded=state.archive_loaded,
         archive=_archive_info(state),
         run=_runner(request).current(),

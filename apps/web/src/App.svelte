@@ -4,7 +4,7 @@
   import Dashboard from "./pages/Dashboard.svelte";
   import Databases from "./pages/Databases.svelte";
   import LogEvents from "./pages/LogEvents.svelte";
-  import Placeholder from "./pages/Placeholder.svelte";
+  import Inbox from "./pages/Inbox.svelte";
   import Settings from "./pages/Settings.svelte";
   import Search from "./pages/Search.svelte";
   import Conversation from "./pages/Conversation.svelte";
@@ -18,10 +18,17 @@
   import ArchiveNotLoaded from "./components/ArchiveNotLoaded.svelte";
 
   pipeline.start();
-  // Dashboard and Settings stay usable without an archive: they hold the pipeline controls.
-  let gated = $derived(
-    pipeline.archiveLoaded === false && router.current.id !== "dashboard" && router.current.id !== "settings",
-  );
+  // Inbox and Settings are independent of snapshot replacement. Keep their
+  // selected thread and form state intact while reloading archive views.
+  const independent = $derived(router.current.id === "inbox" || router.current.id === "settings");
+  const messages = $derived(router.current.id === "search" || router.current.id === "conversation");
+  const gated = $derived(!independent && router.current.id !== "dashboard" && pipeline.archiveLoaded === false
+    && !(messages && pipeline.online?.state === "ok"));
+  const page = $derived(router.current.id === "conversation" ? `conversation:${router.query}` : router.current.id);
+
+  // Search refreshes its own results in place so the input keeps focus.
+  const revision = $derived(independent || page === "search" ? 0
+    : messages || page === "dashboard" ? pipeline.revision : pipeline.localRevision);
 
   $effect(() => {
     const root = document.documentElement;
@@ -41,8 +48,10 @@
     <Header />
     <main>
       {#if router.current.id !== "conversation"}<h1>{router.current.title}</h1>{/if}
-      {#key `${gated}:${router.current.id === "conversation" ? router.query : router.current.id}`}
-        {#if gated}
+      {#key `${page}:${revision}`}
+        {#if !independent && pipeline.archiveLoaded === null && !pipeline.error}
+          <p role="status">Loading archive status…</p>
+        {:else if gated}
           <ArchiveNotLoaded />
         {:else if router.current.id === "dashboard"}
           <Dashboard />
@@ -64,8 +73,8 @@
           <FileTraces />
         {:else if router.current.id === "tools"}
           <ArchiveTools />
-        {:else}
-          <Placeholder route={router.current.id} />
+        {:else if router.current.id === "inbox"}
+          <Inbox />
         {/if}
       {/key}
     </main>

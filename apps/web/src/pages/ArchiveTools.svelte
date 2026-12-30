@@ -3,6 +3,7 @@
   import { archive } from "../api/archive";
   import { formatTimestamp } from "../lib/format";
   import { hashHref } from "../lib/hashQuery.svelte";
+  import { pipeline } from "../lib/pipeline.svelte";
   import { Resource } from "../lib/resource.svelte";
 
   const KINDS = [
@@ -22,8 +23,7 @@
 </script>
 
 <p class="lead">
-  Each tool reads a parsed snapshot and reports what it found. None of them changes the archive. Results describe the
-  captured data, not what happened on Telegram's servers.
+  Inspect saved data without changing it. Results describe the captured data, not what happened on Telegram's servers.
 </p>
 
 <div class="toolguide">
@@ -89,13 +89,15 @@
 
   <article class="card" id="sync">
     <h2>Optional online sync</h2>
-    <p>Planned. Not available in this build; nothing here contacts the network.</p>
-    <dl>
-      <dt>Input</dt>
-      <dd>None yet.</dd>
-      <dt>Limit</dt>
-      <dd>The viewer is offline only.</dd>
-    </dl>
+    {#if pipeline.online?.state === "error"}
+      <p class="error" role="alert">Online archive error: {pipeline.online.error}</p>
+    {:else if pipeline.online?.state === "ok"}
+      <p role="status">{pipeline.online.messages.toLocaleString()} messages in {pipeline.online.conversations.toLocaleString()} conversations.</p>
+      <p><a href="#/search?source=online">View online messages</a></p>
+    {:else}
+      <p>No synced archive is available in this view.</p>
+    {/if}
+    <small>Reading saved messages needs no login. Manage optional Telegram account sync in <a href="#/settings">Settings</a>.</small>
   </article>
 </div>
 

@@ -11,9 +11,10 @@
   const RECENT = 5;
   const BAR_PX = 75;
 
-  const stats = new Resource(() => api.stats());
-  const chats = new Resource(() => api.chats());
-  const recent = new Resource(() => api.messages({ order: "desc", per_page: RECENT }));
+  const available = $derived(pipeline.archiveLoaded !== false || pipeline.online?.state === "ok");
+  const stats = new Resource(() => available ? api.stats() : Promise.resolve(null));
+  const chats = new Resource(() => available ? api.chats() : Promise.resolve(null));
+  const recent = new Resource(() => available ? api.messages({ order: "desc", per_page: RECENT }) : Promise.resolve(null));
 
   let totals = $derived(
     stats.data
@@ -58,7 +59,7 @@
 </script>
 
 <div class="stack dash">
-  {#if pipeline.archiveLoaded === false}
+  {#if !available}
     <ArchiveNotLoaded />
   {:else if stats.loading && !stats.data}
     <p class="status" role="status">Loading archive totals…</p>
@@ -138,7 +139,7 @@
 
     <section class="card" aria-labelledby="recent-title">
       <h2 id="recent-title">Recent messages</h2>
-      <p class="muted">Latest in this snapshot · times in UTC</p>
+      <p class="muted">Latest archived messages · times in UTC</p>
       {#if recent.error}
         <p class="error" role="alert">Could not load /api/messages: {recent.error}</p>
       {:else if recent.loading && !recent.data}
@@ -166,6 +167,7 @@
       {/if}
     </section>
 
+    {#if pipeline.archiveLoaded}
     <section class="card">
       <h2>Per database</h2>
       {#each Object.entries(stats.data.databases) as [name, db] (name)}
@@ -176,6 +178,7 @@
       {/each}
       <small class="muted">{stats.data.decrypted_databases} of {stats.data.total_databases} databases decrypted</small>
     </section>
+    {/if}
   {/if}
   <PipelinePanel />
 </div>

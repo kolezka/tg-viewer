@@ -228,3 +228,68 @@ def test_archive_change_hook_refreshes_the_index(online_client, settings):
     db.close()
     online_client.app.state.account_sync.on_archive_changed()
     assert online_client.get("/api/messages", params={"source": "online"}).json()["total"] == before + 1
+
+
+def test_webui_first_browses_existing_sync_without_a_local_snapshot(settings, tmp_path):
+    from .test_pipeline_api import FakeExecutor, _wait_finished
+
+    build_archive(_archive_path(settings))
+    executor = FakeExecutor(parsed_source=UI_FIXTURE_DIR)
+    gate = executor.block('parse')
+    with TestClient(create_app(webui_first=True, settings_path=settings, stage_executor=executor,
+                               backup_root=tmp_path / 'runs')) as client:
+        response = client.get('/api/messages', params={'source': 'online', 'search': 'zebra'})
+        assert response.status_code == 200, response.text
+        assert response.json()['total'] == 2
+        assert client.get('/api/stats').json()['total_messages'] == 5
+        assert len(client.get('/api/chats').json()) == 3
+        status = client.get('/api/pipeline/status').json()
+        assert status['archive_loaded'] is False
+        assert status['online']['messages'] == 5
+        for path in ('/api/users', '/api/media', '/api/export-data', '/api/messages?source=local'):
+            assert client.get(path).json()['detail']['code'] == 'archive_not_loaded'
+        key = f'online:{ACCOUNT}:{SHARED_USER}:2'
+        assert client.post('/api/pipeline/runs', json={}).status_code == 202
+        try:
+            assert executor.entered['parse'].wait(5)
+            row = client.get('/api/messages', params={'anchor': key, 'per_page': 1}).json()['messages'][0]
+            assert row['key'] == key and row['peer_id'] == f'online:{ACCOUNT}:103'
+        finally:
+            gate.set()
+        assert _wait_finished(client)['archive_loaded'] is True
+        row = client.get('/api/messages', params={'anchor': key, 'per_page': 1}).json()['messages'][0]
+        assert row['key'] == key and str(row['peer_id']) == '103'
+        assert client.get('/api/stats').json()['total_messages'] == 95
+
+
+def test_webui_first_distinguishes_broken_sync_from_missing_snapshot(settings):
+    build_archive(_archive_path(settings), version=99)
+    with TestClient(create_app(webui_first=True, settings_path=settings)) as client:
+        for path in ('/api/messages', '/api/chats?source=online', '/api/stats'):
+            result = client.get(path)
+            assert result.status_code == 503
+            assert result.json()['detail']['code'] == 'online_archive_error'
+        assert client.get('/api/pipeline/status').json()['online']['state'] == 'error'
+
+
+def test_scoped_snapshot_does_not_mix_an_unrelated_sync(settings):
+    build_archive(_archive_path(settings))
+    with TestClient(create_app(str(UI_FIXTURE_DIR), account='2000000002', settings_path=settings)) as client:
+        assert client.get('/api/stats').json()['online_messages'] == 0
+        assert client.get('/api/messages?source=online').json()['total'] == 0
+        assert client.get('/api/stats').json()['total_messages'] == 90
+
+
+def test_pipeline_view_detects_repeat_edits_with_unchanged_counts(online_client, settings):
+    before = online_client.get('/api/pipeline/status').json()
+    assert online_client.get('/api/pipeline/status').json() == before
+    db = sqlite3.connect(_archive_path(settings))
+    try:
+        with db:
+            db.execute("UPDATE messages SET text='revised again', observed_at=? WHERE message_id=2", (BASE + 75,))
+    finally:
+        db.close()
+    online_client.app.state.account_sync.on_archive_changed()
+    after = online_client.get('/api/pipeline/status').json()
+    assert after['online'] == before['online']
+    assert after.get('online_revision') != before.get('online_revision')
