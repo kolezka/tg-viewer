@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import BinaryIO
 
 MIME_SIGNATURES: list[tuple[bytes, str]] = [
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -16,10 +17,13 @@ MIME_SIGNATURES: list[tuple[bytes, str]] = [
 def detect_mime(filepath: Path) -> str:
     try:
         with open(filepath, "rb") as f:
-            header = f.read(12)
+            return detect_mime_stream(f)
     except OSError:
         return "application/octet-stream"
 
+
+def detect_mime_stream(f: BinaryIO) -> str:
+    header = f.read(12)
     for sig, mime in MIME_SIGNATURES:
         if header.startswith(sig):
             if sig == b"RIFF" and len(header) >= 12 and header[8:12] == b"WEBP":

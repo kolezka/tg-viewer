@@ -2,20 +2,56 @@
 
 from __future__ import annotations
 
+import os
 import re
+from typing import BinaryIO, Iterator
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from api.mime import detect_mime
+from api.mime import detect_mime, detect_mime_stream
 from api.models import MediaPage
 from api.services import media
 
 from api.account_scope import checked_state
+from tg_core.media_cipher import MediaLockedError, is_encrypted, open_media
 
 router = APIRouter(prefix="/api", tags=["media"])
 
 ACCOUNT_RE = re.compile(r"^account-\d+$")
+RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _chunks(source: BinaryIO, remaining: int) -> Iterator[bytes]:
+    with source:
+        while remaining and (chunk := source.read(min(remaining, 256 * 1024))):
+            remaining -= len(chunk)
+            yield chunk
+
+
+def _decrypted_response(source: BinaryIO, range_header: str, headers: dict[str, str]) -> Response:
+    """Stream plaintext with single-range support, which video seeking needs."""
+    mime = detect_mime_stream(source)
+    size = source.seek(0, os.SEEK_END)
+    start, end, status = 0, size - 1, 200
+    match = RANGE_RE.match(range_header)
+    if match and any(match.groups()):
+        first, last = match.groups()
+        if first:
+            start, end = int(first), min(int(last), size - 1) if last else size - 1
+        else:
+            start = max(0, size - int(last))
+        if start >= size or start > end:
+            source.close()
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        status = 206
+        headers = {**headers, "Content-Range": f"bytes {start}-{end}/{size}"}
+    source.seek(start)
+    length = end - start + 1
+    return StreamingResponse(
+        _chunks(source, length), status_code=status, media_type=mime,
+        headers={**headers, "Accept-Ranges": "bytes", "Content-Length": str(length)},
+    )
 
 
 @router.get("/media", response_model=MediaPage)
@@ -53,6 +89,13 @@ def serve_media(account_id: str, filename: str, request: Request):
     media_dir = state.backup_dir / account_id / "postbox" / "media"
     filepath = media_dir / filename
 
+    # Links point into the live container by absolute path. Prefer the backup's
+    # own copy of the target, which the link stands for.
+    if filepath.is_symlink():
+        copied = media_dir / os.path.basename(os.readlink(filepath))
+        if copied.is_file() and not copied.is_symlink():
+            filepath = copied
+
     # A dangling symlink is a tombstone for media Telegram purged (see the
     # `deleted` media_type). It resolves to an absolute path in the live
     # container, so without this branch it would trip the traversal guard
@@ -76,8 +119,12 @@ def serve_media(account_id: str, filename: str, request: Request):
     if not filepath.is_file():
         raise HTTPException(status_code=404, detail="File not found")
 
-    return FileResponse(
-        str(filepath),
-        media_type=detect_mime(filepath),
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if is_encrypted(filepath):
+        try:
+            source = open_media(filepath, state.media_keys.get(account_id))
+        except MediaLockedError as exc:
+            raise HTTPException(status_code=422, detail=f"{exc}. Run parse again on this backup.") from exc
+        return _decrypted_response(source, request.headers.get("range", ""), headers)
+
+    return FileResponse(str(filepath), media_type=detect_mime(filepath), headers=headers)
