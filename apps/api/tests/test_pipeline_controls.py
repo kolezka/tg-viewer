@@ -211,7 +211,7 @@ def test_real_stages_copy_and_load_only_selected_accounts(tmp_path, monkeypatch)
         shutil.copytree(source / "account-1", source / f"account-{key}")
     app = create_app(webui_first=True, backup_root=tmp_path / "runs")
     with TestClient(app, client=LOCAL) as client:
-        for selected in (["1", LARGE], ["2"]):
+        for selected in (["1", LARGE], ["2"], ["1"]):
             assert client.post(RUNS, json={"accounts": selected}).status_code == 202
             status = _wait_finished(client, timeout=30)
             assert status["run"]["state"] == "succeeded", status
@@ -222,10 +222,104 @@ def test_real_stages_copy_and_load_only_selected_accounts(tmp_path, monkeypatch)
             assert {p.name for p in backup.glob("account-*")} == expected
             for report in ("decrypted_data/decrypt_summary.json", "parsed_data/summary.json"):
                 assert set(json.loads((backup / report).read_bytes())["accounts"]) == set(selected)
+            if LARGE in selected:
+                # The synthetic DB has only an FTS row. Seed one prior parsed message.
+                first = app.state.app_state.export_dir
+                (first / "account-1/messages.json").write_text('[{"peer_id": 1, "message_id": 1, "timestamp": 1}]')
+        history = app.state.app_state.export_dir / "account-1/ghosts_history.json"
+        assert history.exists(), "alternating account selection lost the earlier account-1 baseline"
+        previous = Path(json.loads(history.read_bytes())["previous_snapshot"])
+        assert previous == first
         # Per-account failures can be reported by the tool even with exit code 0.
         (source / "account-1/postbox/db/db_sqlite").write_bytes(b"not a database")
         assert client.post(RUNS, json={"accounts": ["1", "2"]}).status_code == 202
         status = _wait_finished(client, timeout=30)
         assert status["run"]["stages"][1]["state"] == "failed"
         assert app.state.app_state.backup_dir == backup
-        assert set(client.get("/api/stats").json()["databases"]) == {"account-2"}
+        assert set(client.get("/api/stats").json()["databases"]) == {"account-1"}
+
+
+def test_legacy_empty_body_but_never_null(folders, tmp_path, mini_data_dir):
+    app = create_app(webui_first=True, stage_executor=FakeExecutor(mini_data_dir), backup_root=tmp_path)
+    headers = {"Content-Type": "application/json"}
+    with TestClient(app, client=LOCAL) as client:
+        assert client.post(RUNS, headers=headers, content="null").status_code == 422
+        assert client.get(RUNS).json()["runs"] == []
+        assert client.post(RUNS, headers=headers).status_code == 202
+        assert _wait_finished(client)["run"]["state"] == "succeeded"
+
+
+def test_same_machine_explicit_bind_uses_socket_not_host(folders, tmp_path, mini_data_dir):
+    executor = FakeExecutor(mini_data_dir)
+    gate = executor.block(StageName.BACKUP)
+    bind = "192.0.2.5"
+    app = create_app(webui_first=True, stage_executor=executor, backup_root=tmp_path, allowed_hosts=[bind])
+
+    async def bound(scope, receive, send):
+        if scope["type"] == "http":
+            scope["server"] = (bind, 5000)
+        await app(scope, receive, send)
+
+    with TestClient(bound, client=(bind, 31415), base_url=f"http://{bind}:5000") as client:
+        assert client.get(ACCOUNTS).status_code == 200
+        try:
+            started = client.post(RUNS, json={"accounts": ["1"]})
+            assert started.status_code == 202
+            assert client.post(f"{RUNS}/{started.json()['id']}/cancel", json={}).status_code == 202
+        finally:
+            gate.set()
+    remote = TestClient(bound, client=("192.0.2.6", 31415), base_url=f"http://{bind}:5000")
+    assert remote.get(ACCOUNTS).status_code == 403
+    assert remote.post(RUNS, json={}).status_code == 403
+    remote.close()
+
+
+def test_background_load_reports_missing_account_without_identity(mini_data_dir):
+    app = create_app(mini_data_dir, background_load=True, account="99999", stage_executor=FakeExecutor())
+    with TestClient(app, client=LOCAL) as client:
+        run = _wait_finished(client)["run"]
+        assert run["state"] == "failed"
+        assert "account was not found" in run["stages"][0]["failure_reason"]
+        assert "99999" not in run["stages"][0]["failure_reason"]
+
+
+def test_failed_startup_shuts_down_worker(tmp_path, monkeypatch):
+    app = create_app(run_pipeline=True, stage_executor=FakeExecutor(fail=StageName.BACKUP),
+                     backup_root=tmp_path, restore_capture=True)
+    runner = app.state.pipeline_runner
+    def fail():
+        raise RuntimeError("restore failed")
+    monkeypatch.setattr(app.state.settings_store, "load", fail)
+    with pytest.raises(RuntimeError, match="restore failed"), TestClient(app, client=LOCAL):
+        pytest.fail("startup must fail")
+    assert runner.wait(2)
+    with pytest.raises(RuntimeError, match="shutting down"):
+        runner.start()
+
+
+def test_unscoped_run_cannot_publish_a_missing_database(tmp_path, monkeypatch, mini_data_dir):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TG_SECURITY_TOOL", keychain_tool(tmp_path, f"echo {DEVICE_KEY.hex()}\n"))
+    probe = tmp_path / "pgrep"
+    probe.write_text("#!/bin/sh\nexit 1\n")
+    probe.chmod(0o700)
+    source = tmp_path / SOURCE
+    source.parent.mkdir(parents=True)
+    make_v2_backup(tmp_path).rename(source)
+    shutil.copytree(source / "account-1", source / "account-2")
+    rsync = tmp_path / "rsync"
+    rsync.write_text(f'#!/bin/bash\ncase "$*" in *account-2/postbox/db*) exit 0;; esac\n'
+                     f'exec "{shutil.which("rsync")}" "$@"\n')
+    rsync.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{Path(sys.executable).parent}:{os.environ['PATH']}")
+    app = create_app(mini_data_dir, backup_root=tmp_path / "runs")
+    with TestClient(app, client=LOCAL) as client:
+        previous = app.state.app_state
+        assert client.post(RUNS, json={}).status_code == 202
+        status = _wait_finished(client, timeout=30)
+        assert status["run"]["state"] == "failed"
+        assert app.state.app_state is previous
+        rsync.unlink()
+        assert client.post(RUNS, json={}).status_code == 202
+        assert _wait_finished(client, timeout=30)["run"]["state"] == "succeeded"
+        assert set(client.get("/api/stats").json()["databases"]) == {"account-1", "account-2"}

@@ -2,6 +2,7 @@
   import Header from "./components/Header.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Dashboard from "./pages/Dashboard.svelte";
+  import PipelinePanel from "./components/PipelinePanel.svelte";
   import Databases from "./pages/Databases.svelte";
   import LogEvents from "./pages/LogEvents.svelte";
   import Inbox from "./pages/Inbox.svelte";
@@ -26,9 +27,8 @@
     && !(messages && pipeline.online?.state === "ok"));
   const page = $derived(router.current.id === "conversation" ? `conversation:${router.query}` : router.current.id);
 
-  // Search refreshes its own results in place so the input keeps focus.
-  const revision = $derived(independent || page === "search" ? 0
-    : page === "dashboard" ? pipeline.revision : pipeline.localRevision);
+  // Keep the search input and local account picker mounted across sync updates.
+  const revision = $derived(independent || page === "search" || page === "dashboard" ? 0 : pipeline.localRevision);
 
   $effect(() => {
     const root = document.documentElement;
@@ -54,7 +54,12 @@
         {:else if gated}
           <ArchiveNotLoaded />
         {:else if router.current.id === "dashboard"}
-          <Dashboard />
+          <div class="stack">
+            {#key pipeline.revision}
+              <Dashboard />
+            {/key}
+            <PipelinePanel />
+          </div>
         {:else if router.current.id === "databases"}
           <Databases />
         {:else if router.current.id === "logs"}

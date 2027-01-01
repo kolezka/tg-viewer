@@ -98,3 +98,24 @@ def test_preflight_refuses_symlinks_even_to_valid_data(tmp_path, appstore, part)
     target = path.rename(tmp_path / "other")
     path.symlink_to(target, target_is_directory=target.is_dir())
     assert_refused(tmp_path, "--only-account=0", "--only-account=1")
+
+
+@pytest.mark.parametrize("code", [23, 24])
+def test_partial_selected_database_transfer_is_not_sealed(tmp_path, appstore, code):
+    import shutil
+    rsync = tmp_path / "rsync"
+    rsync.write_text(f'#!/bin/bash\ncase "$*" in *postbox/db*) exit {code};; esac\n'
+                     f'exec "{shutil.which("rsync")}" "$@"\n')
+    rsync.chmod(0o700)
+    result = backup(tmp_path, "--only-account=1")
+    assert result.returncode != 0
+    assert str(code) in result.stderr
+    assert not list((tmp_path / "backups").rglob("snapshot-manifest.json"))
+
+
+def test_invalid_optional_labels_do_not_block_selected_database(tmp_path, appstore):
+    (appstore / "accounts-shared-data").write_text("{")
+    result = backup(tmp_path, "--only-account=1")
+    assert result.returncode == 0, result.stderr
+    snapshot, = (tmp_path / "backups").glob("tg_*")
+    assert (snapshot / "account-1" / DB).is_file()

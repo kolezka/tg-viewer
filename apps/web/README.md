@@ -65,7 +65,7 @@ TG_VIEWER_API_BASE=http://127.0.0.1:5000 bun run build
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open `http://127.0.0.1:8000`. `TG_VIEWER_API_BASE` is the API origin, without `/api`. Omit it for same-origin builds. Rebuild when changing origins or switching back to combined hosting. `TG_VIEWER_CORS_ORIGINS` accepts comma-separated exact frontend origins and defaults to none. CORS is not authentication: keep the API on loopback when viewing private exports.
+Open `http://127.0.0.1:8000`. Pipeline controls are read-only across origins. To control a run, use combined hosting or the same-origin Vite proxy. `TG_VIEWER_API_BASE` is the API origin, without `/api`. Omit it for same-origin builds. Rebuild when changing origins or switching back to combined hosting. `TG_VIEWER_CORS_ORIGINS` accepts comma-separated exact frontend origins and defaults to none. CORS is not authentication: keep the API on loopback when viewing private exports.
 
 ## Contract checks
 

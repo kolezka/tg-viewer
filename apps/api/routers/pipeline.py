@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from ipaddress import ip_address
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
 from api.account_scope import local_error, online_snapshot
 from api.capture import CaptureStatus, CaptureSupervisor
@@ -75,8 +77,19 @@ def capture_status(request: Request) -> CaptureStatus:
 
 
 def _local_controls(request: Request) -> None:
-    if request.client is None or request.client.host not in {"127.0.0.1", "::1", "localhost"}:
-        raise HTTPException(status_code=403, detail="Use the viewer on this computer to manage local accounts")
+    # A specific --host bind also accepts this machine on its own address.
+    # Compare socket endpoints, never the caller-supplied Host header.
+    peer = request.client.host if request.client else ""
+    server = request.scope.get("server")
+    if peer == "localhost":
+        return
+    try:
+        address = ip_address(peer)
+    except ValueError:
+        address = None
+    if address and (address.is_loopback or (server and server[0] == peer and not address.is_unspecified)):
+        return
+    raise HTTPException(status_code=403, detail="Use the viewer on this computer to manage local accounts")
 
 
 def _choices(request: Request) -> list[PipelineAccount]:
@@ -98,6 +111,16 @@ def pipeline_history(request: Request) -> PipelineHistory:
     return PipelineHistory(runs=_runner(request).history())
 
 
+async def _start_input(request: Request, selection: PipelineStart = Body(default=None)) -> PipelineStart:
+    # The original operation took no body. A JSON null, unlike no bytes,
+    # is an explicit invalid selection and must not start an all-account run.
+    if selection is None:
+        if await request.body():
+            raise HTTPException(status_code=422, detail="Invalid pipeline request")
+        return PipelineStart()
+    return selection
+
+
 @router.post(
     "/pipeline/runs",
     response_model=PipelineRun,
@@ -109,7 +132,7 @@ def pipeline_history(request: Request) -> PipelineHistory:
         503: {"description": "The server is shutting down"},
     },
 )
-def start_pipeline_run(request: Request, selection: PipelineStart) -> PipelineRun:
+def start_pipeline_run(request: Request, selection: PipelineStart = Depends(_start_input)) -> PipelineRun:
     _local_controls(request)
     accounts = tuple(selection.accounts)
     if accounts:

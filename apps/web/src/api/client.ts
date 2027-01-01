@@ -3,6 +3,9 @@ import type { components } from "./types";
 declare const TG_VIEWER_API_BASE: string;
 const base = typeof TG_VIEWER_API_BASE === "undefined" ? "" : TG_VIEWER_API_BASE.replace(/\/+$/, "");
 
+// The API deliberately permits only reads across origins, even with CORS configured.
+export const crossOrigin = !!base && new URL(base, location.href).origin !== location.origin;
+
 export type Schemas = components["schemas"];
 
 export class ApiError extends Error {

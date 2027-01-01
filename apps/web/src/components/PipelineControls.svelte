@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, type Schemas } from "../api/client";
+  import { api, ApiError, crossOrigin, type Schemas } from "../api/client";
   import { pipeline } from "../lib/pipeline.svelte";
 
   let accounts = $state<Schemas["PipelineAccount"][] | null>(null);
@@ -38,7 +38,9 @@
   }
 </script>
 
-{#if pipeline.running}
+{#if crossOrigin}
+  <p class="muted">Pipeline controls are read-only here. Open the viewer served by the API on this Mac to start or stop a run.</p>
+{:else if pipeline.running}
   <div class="actions">
     <button type="button" disabled={pipeline.busy || pipeline.run?.cancel_requested} onclick={stop}>
       {pipeline.run?.cancel_requested ? "Stopping…" : "Stop run"}

@@ -310,3 +310,23 @@ test('empty or outdated choices cannot start an all-account run', async t => {
   assert.ok(await page.getByTestId('run-pipeline').isDisabled());
   assert.deepEqual(calls, [{accounts:['7']}]);
 });
+
+test('dashboard refreshes synced data without resetting the local account picker', async t => {
+  const status = { online, online_revision: 'first' };
+  const responses = {
+    '/api/pipeline/accounts': [{ id: '1', name: 'Sample' }],
+    '/api/stats': { total_messages: 1, total_chats: 1, total_people: 1, total_media: 0, weekly_flow: {weeks: []} },
+    '/api/chats': [{...chat, message_count: 1}], '/api/messages': { messages: [message], total: 1 },
+  };
+  const page = await open(t, '', status, responses);
+  await page.getByText('Choose accounts', {exact:true}).click();
+  const checkbox = page.getByRole('checkbox', {name:'Sample'});
+  await checkbox.check();
+  await checkbox.focus();
+  status.online_revision = 'second';
+  responses['/api/stats'].total_messages = 2;
+  await page.clock.fastForward(16000);
+  await page.getByTestId('total-Messages').filter({ hasText: '2' }).waitFor();
+  assert.equal(await page.locator('fieldset input:checked').count(), 1);
+  assert.ok(await checkbox.evaluate(el => el === document.activeElement));
+});

@@ -11,6 +11,8 @@ Detailed step-by-step usage and common workflows for `tg-viewer`.
 3. Follow Backup, Decrypt, Parse and Load archive on the panel. Keep the **server** running; you can close the browser. Approve a macOS Keychain prompt on this Mac if needed. The panel never accepts keys or passwords. If your setup requires a passcode or protected key file, use the [interactive CLI](#step-by-step-usage) and open its exported directory.
 4. A successful run replaces the local view without restarting the server. Failure or **Stop run** keeps the previous view. Subprocesses stop as a group. If an archive read is in progress it can finish before the stop takes effect, but its result is discarded. Files already written remain on disk. A stopped run does not resume automatically.
 
+Use the viewer on this Mac to control runs. Remote clients and separately hosted cross-origin builds cannot start or stop them. Run history is in memory. When alternating selections, the parser compares each account to its own earlier completed export.
+
 Runs write fresh snapshots under `$TG_VIEWER_BACKUP_ROOT` (default `apps/tg_pipeline` with the launcher). To reopen one later, pass the inner snapshot or `parsed_data` path. `./tg-viewer full` remains the separate interactive, process-first workflow.
 
 ## Step-by-step usage

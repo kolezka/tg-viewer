@@ -106,7 +106,7 @@ def diff_snapshots(
 
 
 def find_previous_snapshot(
-    current_parsed_dir: Path, repo_root: Path
+    current_parsed_dir: Path, repo_root: Path, *, account_id: str | None = None
 ) -> Path | None:
     """Locate the newest `parsed_data` sibling under `repo_root` that isn't current.
 
@@ -147,8 +147,21 @@ def find_previous_snapshot(
                 candidates.append((_recency(nested), nested))
     if not candidates:
         return None
-    candidates.sort(reverse=True)
-    return candidates[0][1]
+    for _, parsed in sorted(candidates, reverse=True):
+        if account_id is None:
+            return parsed
+        # A newer run may cover other accounts, or have stopped mid-export.
+        previous = parsed / f"account-{account_id}"
+        messages = previous / "messages.json"
+        if previous.is_symlink() or messages.is_symlink() or not messages.is_file():
+            continue
+        try:
+            result = json.loads((parsed / "summary.json").read_bytes())["accounts"][account_id]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # Incomplete export, not a baseline.
+        if isinstance(result, dict) and "error" not in result:
+            return parsed
+    return None
 
 
 def _load_messages(account_dir: Path) -> list[dict[str, Any]]:

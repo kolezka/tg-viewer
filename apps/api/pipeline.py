@@ -14,6 +14,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -27,6 +28,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from api.models import OnlineStatus
+from api.pipeline_accounts import local_accounts
 from api.state import AppState
 
 APPS_DIR = Path(__file__).resolve().parent.parent
@@ -228,6 +230,12 @@ class SubprocessStageExecutor:
             script = self.apps_dir / "tool" / "tg-backup.sh"
             if not script.is_file():
                 raise StageFailed("Backup script is not available in this installation")
+            # Freeze "all" before copying. Neither a vanished database nor
+            # an incomplete summary may silently narrow a background run.
+            if not context.accounts:
+                context.accounts = tuple(a.id for a in local_accounts(None))
+                if not context.accounts:
+                    raise StageFailed("No local account databases found")
             context.backup_root.mkdir(parents=True, exist_ok=True)
             # Separate rapid retries and different server instances, even in the same second.
             dest = context.backup_root.resolve() / f"tg_{_now().astimezone():%Y-%m-%d_%H-%M-%S}_{uuid4().hex[:8]}"
@@ -269,9 +277,15 @@ class SubprocessStageExecutor:
         label = STAGE_LABELS[stage]
         if stop.is_set():
             raise StageFailed(f"{label} cancelled")
+        # SIGTERM cannot unwind the tools' TemporaryDirectory blocks. Own
+        # their scratch parent here so cancellation cleans up database copies.
+        with tempfile.TemporaryDirectory(prefix="tg-stage-") as scratch:
+            self._run_child(cmd, stop, label, scratch)
+
+    def _run_child(self, cmd: list[str], stop: threading.Event, label: str, scratch: str) -> None:
         try:
             proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL, start_new_session=True,
-                                    env={**os.environ, "TG_REDACT": "1"})
+                                    env={**os.environ, "TG_REDACT": "1", "TMPDIR": scratch})
         except OSError as exc:
             raise StageFailed(f"{label} command could not be started ({type(exc).__name__})") from None
         deadline = time.monotonic() + self.timeout if self.timeout is not None else None
@@ -394,7 +408,7 @@ class PipelineRunner:
                         self.executor.run(stage.name, context)
             except StageFailed as exc:
                 reason = exc.reason
-            except (Exception, SystemExit) as exc:  # The CLI loader can exit for an absent account.
+            except (Exception, SystemExit) as exc:
                 reason = f"Unexpected error in {stage.label} stage ({type(exc).__name__})"
 
             # Cancellation, publishing and marking a run finished share one
@@ -412,6 +426,8 @@ class PipelineRunner:
                     run.state = RunState.FAILED
                 else:
                     stage.state = StageState.DONE
+                    if stage.name is StageName.BACKUP and context.accounts:
+                        run.account_count = len(context.accounts)
                     if candidate is None:
                         continue
                     self.on_archive_loaded(candidate)
@@ -428,7 +444,12 @@ class PipelineRunner:
             parsed = context.backup_dir / "parsed_data"
         if parsed is None or not parsed.is_dir():
             raise StageFailed("Parsed data directory is missing")
-        state = self.archive_loader(parsed, self.account)
+        try:
+            state = self.archive_loader(parsed, self.account)
+        except SystemExit:
+            if self.account is not None:
+                raise StageFailed("The requested account was not found in this archive") from None
+            raise StageFailed("The archive could not be opened") from None
         if not _archive_has_content(state):
             raise StageFailed("Parsed data contains no accounts")
         # Opening a supplied export keeps the usual per-account diagnostics;

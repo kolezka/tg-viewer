@@ -41,7 +41,10 @@ _SLEEP_WITH_GRANDCHILD = textwrap.dedent(
     import os, subprocess, sys, time
     from pathlib import Path
     grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    import tempfile
     marker = Path(os.environ["TGV_TEST_PIDS"])
+    scratch = tempfile.mkdtemp(prefix="tg-postbox-")
+    marker.with_suffix(".scratch").write_text(scratch)
     tmp = marker.with_suffix(".tmp")
     tmp.write_text(f"{os.getpid()} {grandchild.pid}")
     os.replace(tmp, marker)
@@ -69,7 +72,13 @@ def fake_apps(tmp_path, monkeypatch) -> Path:
     (tool / "postbox_parser.py").write_text("import sys\nsys.exit(3)\n")
     # Stand-in for the backup script (never the real tg-backup.sh): exits 0.
     backup = tool / "tg-backup.sh"
-    backup.write_text(f"#!{sys.executable}\nimport sys, pathlib\npathlib.Path(sys.argv[1]).mkdir(parents=True)\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    db = tmp_path / "Library/Application Support/Telegram/appstore/account-1/postbox/db/db_sqlite"
+    db.parent.mkdir(parents=True)
+    db.touch()
+    backup.write_text(f"#!{sys.executable}\nimport sys, pathlib\n"
+                      "(pathlib.Path(sys.argv[1]) / 'account-1').mkdir(parents=True)\n")
     backup.chmod(0o755)
     monkeypatch.setenv("TGV_TEST_PIDS", str(tmp_path / "pids"))
     return apps
@@ -268,6 +277,7 @@ def test_user_stop_terminates_process_group_and_allows_next_run(fake_apps, tmp_p
             assert client.post(f"/api/pipeline/runs/{run_id}/cancel", json={}).status_code == 202
             assert app.state.pipeline_runner.wait(10)
             assert not _wait_gone(pids)
+            assert not Path(marker.with_suffix(".scratch").read_text()).exists()
             run = client.get("/api/pipeline/status").json()["run"]
             assert run["state"] == "cancelled"
             assert [s["state"] for s in run["stages"]] == ["done", "cancelled", "skipped", "skipped"]

@@ -3881,8 +3881,7 @@
                 "$ref": "#/components/schemas/PipelineStart"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "202": {

@@ -205,6 +205,7 @@ def test_webui_run_requests_only_api_startup_and_no_implicit_inbox(tree):
     (["--run", "full"], "only with 'webui'"),
     (["webui", "--run", "--password-file", "missing"], "does not use --device-key"),
     (["webui", "--run", "--account", "unknown"], "numeric --account"),
+    (["webui", "--run", "--account", ""], "--account requires"),
 ])
 def test_invalid_run_combinations_rejected_before_launch(tree, args, reason):
     proc, calls = run(tree, *args)

@@ -4,7 +4,6 @@
   import { Resource } from "../lib/resource.svelte";
   import { pipeline } from "../lib/pipeline.svelte";
   import { conversationHref, isOnline, isRecovered, peerIndex, type Chat, type Row } from "../lib/searchSession";
-  import PipelinePanel from "../components/PipelinePanel.svelte";
 
   const TOP_CONVERSATIONS = 6;
   const RECENT = 5;
@@ -181,7 +180,6 @@
     </section>
     {/if}
   {/if}
-  <PipelinePanel />
 </div>
 
 <style>
@@ -189,6 +187,7 @@
     display: block;
     font-size: 11px;
   }
+  .dash:empty { display: none; }
   .dash h2 {
     margin: 0 0 6px;
   }

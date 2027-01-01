@@ -200,21 +200,21 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if run_pipeline:
-            app.state.app_state = AppState(archive_loaded=False)
-            app.state.pipeline_runner.start()
-        elif webui_first and (data_dir is None or not _has_parsed_data(Path(data_dir))):
-            app.state.app_state = AppState(archive_loaded=False)
-        elif background_load and data_dir is not None:
-            app.state.app_state = AppState(archive_loaded=False)
-            app.state.pipeline_runner.start(archive=Path(data_dir))
-        elif data_dir is not None:
-            app.state.app_state = load_telegram_data(data_dir, account=account)
-        else:
-            app.state.app_state = getattr(app.state, "app_state", AppState())
-        _restore_capture(app)
-        _restore_account_sync(app)
         try:
+            if run_pipeline:
+                app.state.app_state = AppState(archive_loaded=False)
+                app.state.pipeline_runner.start()
+            elif webui_first and (data_dir is None or not _has_parsed_data(Path(data_dir))):
+                app.state.app_state = AppState(archive_loaded=False)
+            elif background_load and data_dir is not None:
+                app.state.app_state = AppState(archive_loaded=False)
+                app.state.pipeline_runner.start(archive=Path(data_dir))
+            elif data_dir is not None:
+                app.state.app_state = load_telegram_data(data_dir, account=account)
+            else:
+                app.state.app_state = getattr(app.state, "app_state", AppState())
+            _restore_capture(app)
+            _restore_account_sync(app)
             yield
         finally:
             # Stop children before the process exits so none is orphaned.

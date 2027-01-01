@@ -203,15 +203,22 @@ fi
 # Store as simple list since we can't use associative arrays in sh
 ACCOUNT_INFO=""
 SHARED_DATA="$APPSTORE_DIR/accounts-shared-data"
-if [[ -f "$SHARED_DATA" ]] && command -v python3 &>/dev/null; then
-  ACCOUNT_INFO=$(python3 -c "
+if [[ -f "$SHARED_DATA" && ! -L "$SHARED_DATA" ]] && command -v python3 &>/dev/null; then
+  ACCOUNT_INFO=$(python3 - "$SHARED_DATA" <<'PYEOF'
 import json, sys
-with open('$SHARED_DATA') as f:
-    data = json.load(f)
-for acc in data.get('accounts', []):
-    unsigned = acc['id'] % (2**64)
-    print(f'{unsigned}|{acc.get(\"peerName\", \"unknown\")}')
-")
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+except (OSError, ValueError, RecursionError):
+    print("Optional account labels are unreadable", file=sys.stderr)
+    sys.exit(0)
+accounts = data.get('accounts') if isinstance(data, dict) else None
+if isinstance(accounts, list):
+    for acc in accounts:
+        if isinstance(acc, dict) and type(acc.get('id')) is int and isinstance(acc.get('peerName'), str):
+            print(f"{acc['id'] % (2**64)}|{acc['peerName']}")
+PYEOF
+  )
 fi
 
 # Helper function to get account name
@@ -307,12 +314,18 @@ for d in "${ACCOUNT_DIRS[@]}"; do
     [[ -n "$ld_path" ]] && ld_args=("$ld_path")
     rc=0
     rsync "${RSYNC_OPTS[@]}" ${ld_args[@]+"${ld_args[@]}"} "$d/postbox/db/" "$acct_backup/postbox/db/" || rc=$?
-    # rsync exit 24 = vanishing source files (normal for active app), 23 = partial transfer
+    # Selected snapshots feed a live archive. A partial database transfer
+    # (including its WAL) cannot replace it. Keep legacy best-effort backups.
+    if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 ]]; then
+      [[ $rc -eq 0 ]] || die "Database transfer incomplete (rsync exit code $rc)"
+      [[ -f "$acct_backup/postbox/db/db_sqlite" ]] || die "Database missing after copy"
+    fi
     if [[ ${rc:-0} -ne 0 && ${rc:-0} -ne 23 && ${rc:-0} -ne 24 ]]; then
       die "  rsync failed with exit code ${rc:-0}"
     fi
     ok "  postbox DB copied ($(du -sh "$acct_backup/postbox/db" 2>/dev/null | cut -f1))"
   else
+    [[ ${#ONLY_ACCOUNTS[@]} -eq 0 ]] || die "Selected database disappeared before copy"
     warn "  No postbox/db found — skipping"
   fi
 

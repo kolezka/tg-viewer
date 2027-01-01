@@ -148,9 +148,9 @@ def export_account(
         from tg_core import ghost_detector
         try:
             prev = ghost_detector.find_previous_snapshot(
-                output_dir.resolve(), backup_dir.parent.parent.resolve()
+                output_dir.resolve(), backup_dir.parent.parent.resolve(), account_id=account_id
             )
-            if prev is not None and (prev / f"account-{account_id}" / "messages.json").exists():
+            if prev is not None:
                 with open(prev / f"account-{account_id}" / "messages.json", encoding='utf-8') as fh:
                     prev_msgs = json.load(fh)
                 history_diff = ghost_detector.diff_snapshots(prev_msgs, messages_t7)
