@@ -53,7 +53,9 @@ jobs:
       - run: bun run codegen
       - run: git diff --exit-code HEAD -- src/api/types.ts bun.lock
       - run: node --run typecheck
+      - run: bun test tests/inbox.test.ts
       - run: bun run build && test -s dist/index.html
+      - run: node --test tests/browser.mjs
 
   secrets:
     runs-on: ubuntu-24.04

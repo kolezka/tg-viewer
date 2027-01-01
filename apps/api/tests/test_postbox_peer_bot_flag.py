@@ -1,4 +1,4 @@
-"""Bot/user detection from t2 records — see postbox_parser.parse_peer_from_t2.
+"""Bot/user detection from t2 records, see tg_core.postbox.peers.parse_peer_from_t2.
 
 The signal is the `bi` (bot_info) tag in the User struct: type 0x05 means
 the BotInfo struct is present (bot), 0x0b means nil (user). Channels and
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 
-from tool.postbox_parser import parse_peer_from_t2
+from tg_core.postbox.peers import parse_peer_from_t2
 
 
 def _peer_blob(*, bot: bool | None, username: str = "user") -> bytes:

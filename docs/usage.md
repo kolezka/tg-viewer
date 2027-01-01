@@ -2,6 +2,19 @@
 
 Detailed step-by-step usage and common workflows for `tg-viewer`.
 
+## Background runs
+
+`./tg-viewer webui` (or `make webui`) starts the API and viewer without copying anything. Visit <http://127.0.0.1:5000> on this Mac. A supplied archive loads in the background; `--first` still allows an empty or missing directory. `./tg-viewer webui --run` instead requests a new backup of all accounts on startup. Add `--account ID` to restrict the server and its runs to one numeric local account. Do not combine `--run` with an archive path.
+
+1. On **Dashboard** or **Settings**, click **Choose accounts**. These are local database folders, not identities from Telegram account sync. If the list is empty, check the native Telegram installation, macOS folder access and the server's `--account` filter. Refreshing clears the selection.
+2. Quit Telegram, check one or more accounts, and choose **Run in background**. Only checked account folders are copied and processed. Shared files, including account metadata and logs, are not per-account. Keep the entire snapshot private. A run selection does not filter the independent Inbox or account sync archives.
+3. Follow Backup, Decrypt, Parse and Load archive on the panel. Keep the **server** running; you can close the browser. Approve a macOS Keychain prompt on this Mac if needed. The panel never accepts keys or passwords. If your setup requires a passcode or protected key file, use the [interactive CLI](#step-by-step-usage) and open its exported directory.
+4. A successful run replaces the local view without restarting the server. Failure or **Stop run** keeps the previous view. Subprocesses stop as a group. If an archive read is in progress it can finish before the stop takes effect, but its result is discarded. Files already written remain on disk. A stopped run does not resume automatically.
+
+Use the viewer on this Mac to control runs. Remote clients and separately hosted cross-origin builds cannot start or stop them. Run history is in memory. When alternating selections, the parser compares each account to its own earlier completed export.
+
+Runs write fresh snapshots under `$TG_VIEWER_BACKUP_ROOT` (default `apps/tg_pipeline` with the launcher). To reopen one later, pass the inner snapshot or `parsed_data` path. `./tg-viewer full` remains the separate interactive, process-first workflow.
+
 ## Step-by-step usage
 
 ```bash
@@ -47,6 +60,14 @@ If you've already run the pipeline and just want to open the web UI again, point
 ./tg-viewer webui ./tg_2026-04-26_01-26-40 --port 5050      # custom port
 ./tg-viewer webui ./tg_2026-04-26_01-26-40 --host 0.0.0.0   # bind all interfaces (LAN access)
 ```
+
+The server answers only to known `Host` header names, which blocks DNS rebinding from a web page you visit. Other names get `400 Invalid host header`. The allowed list is:
+
+- always `127.0.0.1`, `localhost` and `[::1]`, with any port;
+- the `--host` value when it names one address or host (`--host 192.168.1.5`);
+- every name in `TG_VIEWER_ALLOWED_HOSTS`, comma-separated, without ports.
+
+A wildcard bind such as `--host 0.0.0.0` does not say which name clients use, so it adds nothing. Set the names yourself, for example `TG_VIEWER_ALLOWED_HOSTS=192.168.1.5,mymac.local ./tg-viewer webui DIR --host 0.0.0.0`. Wildcard entries such as `*` are refused. Independently, `POST` and `PUT` requests whose `Origin` header is present and is not the server's own origin get `403`. The server still has no authentication: anyone who can reach an allowed name can read the archive.
 
 ### Re-parse without re-backing-up
 
@@ -182,6 +203,29 @@ The parser auto-discovers every `account-*/` directory under the backup root. If
 ```
 
 The web UI loads every account directory it finds in `parsed_data/`, so the Chats / Media / Users tabs aggregate across all accounts. Each result row carries the `_account` field so you can tell which account it came from.
+
+### Telegram account sync
+
+Settings, "Telegram account sync", copies your own account over the Telegram API into a local archive store. It never reads the Telegram app's own session or data: it logs in through a new session that only this app uses.
+
+1. Open <https://my.telegram.org/apps>, log in with your phone number and create an app under "API development tools". Copy `api_id` (a number) and `api_hash` (32 hex characters). Treat `api_hash` as a password.
+2. In Settings, enter `api_id`, `api_hash` and your phone number, then "Send login code". Telegram sends a code to your Telegram app or by SMS.
+3. Enter the code. If the account has two-step verification, enter its password next.
+4. Turn the switch on (or press "Sync now"). Each chat is fetched page by page from newest to oldest; progress shows per chat. A stopped run resumes where it left off. Turning the switch off cancels a running sync. With the switch on, `python -m api` starts a sync again at boot.
+
+Files live next to the settings file (`$TG_VIEWER_SETTINGS` or `~/.config/tg-viewer/settings.json`) in `telegram-account/`, a 0700 folder:
+
+| File | Contents |
+|------|----------|
+| `credentials.json` (0600) | api_id, api_hash, phone |
+| `account.session` (0600) | the Telethon session; anyone holding it can act as your account |
+| `archive.sqlite3` (0600) | synced messages in the v2 archive store (`tg_core.archive_store`) |
+
+These values never appear in API responses or logs, and error reasons are redacted. "Log out" stops any sync, asks Telegram to end the session (`log_out`) and deletes `credentials.json` and `account.session`, even when Telegram cannot be reached; the archive stays. You can also end the session from Telegram, Settings, Devices.
+
+Use `./tg-viewer webui --first` to read the saved archive without a new login. Choose **View online messages** in Settings or filter Search by **Online**. Dashboard, Search and Conversation work before a parsed snapshot is available. Local results, People and Media still require a snapshot. The viewer shows both sources when available and refreshes after a successful pipeline run. With multiple local or synced accounts, synced conversations stay separate rather than joining on a shared peer. A listening heartbeat does not reset your place. If synced data changes while you read a conversation, use **Refresh conversation** to see it. `--account` selects a local account folder, not a Telegram API identity, so a scoped view omits the separate sync archive.
+
+The [Inbox](inbox.md) is a different, read-only archive. To open it without loading a snapshot, use `./tg-viewer webui --first --inbox DIR`. An empty start does not select `dm_inbox` automatically.
 
 ### Cleaning up
 

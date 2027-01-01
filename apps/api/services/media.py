@@ -13,16 +13,44 @@ from api.state import AppState
 HIDDEN_UNLESS_REQUESTED = {"avatar", "deleted"}
 
 
+def _in_scope(entry: dict, peer_ids: set[str], since: int | None, until: int | None) -> bool:
+    """Conversation and date filters, both read from the linked message."""
+    if not peer_ids and since is None and until is None:
+        return True
+    linked = entry.get("linked_message") or {}
+    if peer_ids and str(linked.get("peer_id", "")) not in peer_ids:
+        return False
+    if since is not None or until is not None:
+        ts = linked.get("timestamp")
+        if not isinstance(ts, (int, float)):
+            return False
+        if (since is not None and ts < since) or (until is not None and ts > until):
+            return False
+    return True
+
+
 def list_media(
-    state: AppState, *, search: str, type: str, account: str, page: int, per_page: int
+    state: AppState,
+    *,
+    search: str,
+    type: str,
+    account: str,
+    page: int,
+    per_page: int,
+    peer_ids: set[str] | None = None,
+    since: int | None = None,
+    until: int | None = None,
 ) -> MediaPage:
     needle = search.lower()
+    peer_ids = peer_ids or set()
 
     items: list[dict] = []
     for db_name, db_data in state.databases.items():
         if account and db_name != account:
             continue
         for entry in db_data.get("media_catalog", []):
+            if not _in_scope(entry, peer_ids, since, until):
+                continue
             if type:
                 if entry.get("media_type") != type:
                     continue
@@ -48,11 +76,14 @@ def list_media(
 
     # "all" must match what the unfiltered gallery actually shows, so the
     # hidden types are counted under their own key but excluded from the total.
+    # Conversation and date scope apply to the counts; search and type do not.
     counts: dict[str, int] = {"all": 0}
     for db_name, db_data in state.databases.items():
         if account and db_name != account:
             continue
         for entry in db_data.get("media_catalog", []):
+            if not _in_scope(entry, peer_ids, since, until):
+                continue
             mt = entry.get("media_type") or "document"
             if mt not in HIDDEN_UNLESS_REQUESTED:
                 counts["all"] += 1

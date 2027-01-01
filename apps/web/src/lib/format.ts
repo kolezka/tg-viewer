@@ -27,3 +27,12 @@ export function formatDuration(seconds: number | null | undefined): string {
   const s = Math.floor(seconds % 60);
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
+
+// Archive times are shown in UTC so they line up with the UTC date filter.
+export function utcDate(ts: number): string {
+  return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+export function utcTime(ts: number): string {
+  return new Date(ts * 1000).toISOString().slice(11, 16);
+}

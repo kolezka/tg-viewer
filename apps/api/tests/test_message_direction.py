@@ -1,4 +1,4 @@
-"""Message direction (sent vs received) — see postbox_parser.decode_message_flags.
+"""Message direction (sent vs received), see tg_core.postbox.messages.decode_message_flags.
 
 Telegram Postbox serialises a t7 message value as (MessageHistoryTable.swift):
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import struct
 
-from tool.postbox_parser import (
+from tg_core.postbox.messages import (
     MESSAGE_FLAG_INCOMING,
     decode_message_flags,
     message_is_outgoing,

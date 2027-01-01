@@ -13,11 +13,9 @@ import json
 import struct
 from types import SimpleNamespace
 
-from tool.postbox_parser import (
-    extract_media_refs,
-    export_account,
-    parse_messages_from_t7,
-)
+from tg_core.postbox.media import extract_media_refs
+from tg_core.postbox.messages import parse_messages_from_t7
+from tool.postbox.export import export_account
 from api.chats_logic import compute_chats
 
 

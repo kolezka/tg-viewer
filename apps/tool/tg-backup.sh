@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
 # tg-backup.sh — Telegram macOS message DB & cache backup
-# Usage: ./tg-backup.sh [destination_dir]
+# Usage: ./tg-backup.sh [destination_dir] [--batch] [--link-dest DIR] [--only-account=ID ...]
 # Default destination: ./  (current directory)
 #
 # Copies the encrypted postbox databases (messages), cached files, and
-# account metadata for all Telegram accounts found on this Mac.
-# The script copies all accounts found on this machine.
+# account metadata for all Telegram accounts found on this Mac by default.
+# --only-account limits account directories only; shared files are still copied.
 
 set -euo pipefail
 
+# ── Colors ────────────────────────────────────────────────────────────────────
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
+
+log()    { echo -e "${CYAN}[INFO]${NC}  $*"; }
+ok()     { echo -e "${GREEN}[OK]${NC}    $*"; }
+warn()   { echo -e "${YELLOW}[WARN]${NC}  $*"; }
+die()    { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
+
 # ── Config ────────────────────────────────────────────────────────────────────
-# Detect --batch and --link-dest <prev_root> and strip them from positional args.
 # --link-dest takes the INNER snapshot dir of a prior backup (e.g.
 # `tg_2026-05-25_23-23-06/tg_2026-05-25_23-23-06`). rsync will hardlink any
 # file whose content+size+mtime matches the corresponding path under that root
 # instead of copying it again — turns a 2.5 GB snapshot into delta-bytes.
 BATCH_MODE=false
 LINK_DEST_ROOT=""
+ONLY_ACCOUNTS=()
 _args=()
 _skip_next=false
 for i in "$@"; do
   if $_skip_next; then
+    [[ "$i" != --only-account* ]] || die "Missing --link-dest path before --only-account"
     LINK_DEST_ROOT="$i"
     _skip_next=false
     continue
@@ -29,6 +38,15 @@ for i in "$@"; do
     --batch)       BATCH_MODE=true ;;
     --link-dest)   _skip_next=true ;;
     --link-dest=*) LINK_DEST_ROOT="${i#--link-dest=}" ;;
+    --only-account=*)
+      id="${i#--only-account=}"
+      [[ -n "$id" && ${#id} -le 20 && "$id" != *[!0123456789]* ]] || die "--only-account requires 1 to 20 ASCII digits"
+      for prior in ${ONLY_ACCOUNTS[@]+"${ONLY_ACCOUNTS[@]}"}; do
+        [[ "$id" != "$prior" ]] || die "Duplicate --only-account ID"
+      done
+      ONLY_ACCOUNTS+=("$id")
+      ;;
+    --only-account*) die "Expected --only-account=ID" ;;
     *)             _args+=("$i") ;;
   esac
 done
@@ -81,14 +99,6 @@ TG_PATHS=(
   "$HOME/Library/Application Support/Telegram Desktop"
   "$HOME/Library/Application Support/Telegram"
 )
-
-# ── Colors ────────────────────────────────────────────────────────────────────
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
-
-log()    { echo -e "${CYAN}[INFO]${NC}  $*"; }
-ok()     { echo -e "${GREEN}[OK]${NC}    $*"; }
-warn()   { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-die()    { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 # Redact tg_<timestamp> segments in paths when TG_REDACT=1
 _redact_path() {
@@ -164,9 +174,22 @@ if [[ ! -d "$APPSTORE_DIR" ]]; then
 fi
 
 ACCOUNT_DIRS=()
-for d in "$APPSTORE_DIR"/account-*; do
-  [[ -d "$d" ]] && ACCOUNT_DIRS+=("$d")
-done
+if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 ]]; then
+  # Validate the entire selection before creating a snapshot or copying shared files.
+  for id in "${ONLY_ACCOUNTS[@]}"; do
+    d="$APPSTORE_DIR/account-$id"
+    for parent in "$d" "$d/postbox" "$d/postbox/db"; do
+      [[ ! -L "$parent" && -d "$parent" ]] || die "Selected account or database directory is missing or linked"
+    done
+    db_path="$d/postbox/db/db_sqlite"
+    [[ ! -L "$db_path" && -f "$db_path" ]] || die "Selected account requires a regular, non-linked db_sqlite file"
+    ACCOUNT_DIRS+=("$d")
+  done
+else
+  for d in "$APPSTORE_DIR"/account-*; do
+    [[ -d "$d" ]] && ACCOUNT_DIRS+=("$d")
+  done
+fi
 
 if [[ ${#ACCOUNT_DIRS[@]} -eq 0 ]]; then
   if [[ "${TG_REDACT:-0}" == "1" ]]; then
@@ -180,15 +203,22 @@ fi
 # Store as simple list since we can't use associative arrays in sh
 ACCOUNT_INFO=""
 SHARED_DATA="$APPSTORE_DIR/accounts-shared-data"
-if [[ -f "$SHARED_DATA" ]] && command -v python3 &>/dev/null; then
-  ACCOUNT_INFO=$(python3 -c "
+if [[ -f "$SHARED_DATA" && ! -L "$SHARED_DATA" ]] && command -v python3 &>/dev/null; then
+  ACCOUNT_INFO=$(python3 - "$SHARED_DATA" <<'PYEOF'
 import json, sys
-with open('$SHARED_DATA') as f:
-    data = json.load(f)
-for acc in data.get('accounts', []):
-    unsigned = acc['id'] % (2**64)
-    print(f'{unsigned}|{acc.get(\"peerName\", \"unknown\")}')
-")
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+except (OSError, ValueError, RecursionError):
+    print("Optional account labels are unreadable", file=sys.stderr)
+    sys.exit(0)
+accounts = data.get('accounts') if isinstance(data, dict) else None
+if isinstance(accounts, list):
+    for acc in accounts:
+        if isinstance(acc, dict) and type(acc.get('id')) is int and isinstance(acc.get('peerName'), str):
+            print(f"{acc['id'] % (2**64)}|{acc['peerName']}")
+PYEOF
+  )
 fi
 
 # Helper function to get account name
@@ -284,12 +314,18 @@ for d in "${ACCOUNT_DIRS[@]}"; do
     [[ -n "$ld_path" ]] && ld_args=("$ld_path")
     rc=0
     rsync "${RSYNC_OPTS[@]}" ${ld_args[@]+"${ld_args[@]}"} "$d/postbox/db/" "$acct_backup/postbox/db/" || rc=$?
-    # rsync exit 24 = vanishing source files (normal for active app), 23 = partial transfer
+    # Selected snapshots feed a live archive. A partial database transfer
+    # (including its WAL) cannot replace it. Keep legacy best-effort backups.
+    if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 ]]; then
+      [[ $rc -eq 0 ]] || die "Database transfer incomplete (rsync exit code $rc)"
+      [[ -f "$acct_backup/postbox/db/db_sqlite" ]] || die "Database missing after copy"
+    fi
     if [[ ${rc:-0} -ne 0 && ${rc:-0} -ne 23 && ${rc:-0} -ne 24 ]]; then
       die "  rsync failed with exit code ${rc:-0}"
     fi
     ok "  postbox DB copied ($(du -sh "$acct_backup/postbox/db" 2>/dev/null | cut -f1))"
   else
+    [[ ${#ONLY_ACCOUNTS[@]} -eq 0 ]] || die "Selected database disappeared before copy"
     warn "  No postbox/db found — skipping"
   fi
 

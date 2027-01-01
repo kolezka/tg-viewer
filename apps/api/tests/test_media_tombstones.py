@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 
-from tool.postbox_parser import build_media_catalog, build_media_index
+from tg_core.postbox.media import build_media_catalog, build_media_index
 
 
 def _real(media_dir, name, size=1024):

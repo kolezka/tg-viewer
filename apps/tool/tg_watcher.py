@@ -319,6 +319,30 @@ _DEFAULT_WATCH = [
 ]
 
 
+# One watcher per vault. The lock is an flock held by this process: the kernel
+# drops it when the process dies, even on SIGKILL, so a stale file is harmless.
+# apps/api/capture.py probes the same file to report "running elsewhere".
+LOCK_NAME = ".tg_watcher.lock"
+EXIT_LOCKED = 75  # EX_TEMPFAIL
+
+
+def acquire_vault_lock(vault_dir: Path) -> int | None:
+    """Take the exclusive vault lock. Returns the fd to keep open, or None when
+    another process holds it."""
+    import fcntl
+
+    vault_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(vault_dir / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    os.ftruncate(fd, 0)
+    os.write(fd, f"{os.getpid()}\n".encode())
+    return fd
+
+
 def main() -> None:  # pragma: no cover — entrypoint
     parser = argparse.ArgumentParser(description="tg-viewer FSEvents watcher")
     parser.add_argument(
@@ -336,7 +360,14 @@ def main() -> None:  # pragma: no cover — entrypoint
     watch_dirs = [Path(p).expanduser().resolve() for p in watch_strs]
     vault_dir = Path(args.vault).expanduser().resolve()
 
-    run_watcher(watch_dirs, vault_dir)
+    lock_fd = acquire_vault_lock(vault_dir)
+    if lock_fd is None:
+        _log(f"another watcher is already running on this vault; exiting (exit {EXIT_LOCKED})")
+        sys.exit(EXIT_LOCKED)
+    try:
+        run_watcher(watch_dirs, vault_dir)
+    finally:
+        os.close(lock_fd)
 
 
 if __name__ == "__main__":

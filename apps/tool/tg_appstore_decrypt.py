@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, List, Any
 from datetime import datetime, timezone
 
+from tg_core.postbox.database import open_database
+
 from .snapshot_copy import database_copy
 from . import redact
 
@@ -341,40 +343,6 @@ def add_key_arguments(parser) -> None:
     parser.add_argument('--tempkey', help='Path to .tempkeyEncrypted or .tempkeyEncrypted.v2 file')
     parser.add_argument('--device-key',
                         help='Device key for a .tempkeyEncrypted.v2 envelope: prefer file:PATH to a text file with 64 hex characters over inline hex')
-
-
-def open_database(db_path: str, db_key: bytes, db_salt: bytes, verbose: bool = True):
-    """Open a Telegram SQLCipher database with proper PRAGMA settings."""
-    say = print if verbose else _quiet
-    try:
-        import sqlcipher3
-    except ImportError:
-        print("ERROR: sqlcipher3 required. Install with: pip install sqlcipher3")
-        sys.exit(1)
-
-    hex_key = (db_key + db_salt).hex()
-    pragma_key = f"x'{hex_key}'"
-
-    conn = sqlcipher3.connect(db_path)
-
-    # MUST set cipher_default_plaintext_header_size BEFORE the key
-    conn.execute("PRAGMA cipher_default_plaintext_header_size = 32")
-
-    # Set key in raw mode (key + salt = 48 bytes = 96 hex chars)
-    conn.execute(f'PRAGMA key = "{pragma_key}"')
-
-    # Post-key settings from Telegram source
-    conn.execute("PRAGMA cipher_memory_security = OFF")
-
-    # Verify connection works
-    try:
-        cursor = conn.execute("SELECT count(*) FROM sqlite_master")
-        table_count = cursor.fetchone()[0]
-        say(f"  Database opened successfully! {table_count} objects in schema.")
-        return conn
-    except Exception as e:
-        conn.close()
-        raise RuntimeError(f"Failed to decrypt database: {e}")
 
 
 def analyze_schema(conn) -> Dict[str, Any]:

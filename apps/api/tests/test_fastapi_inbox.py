@@ -359,3 +359,12 @@ def test_corrupt_page_reported_not_healthy(tmp_path):
         assert s["ok"] is False and s["error"]
         r = c.get("/api/inbox/conversations")
         assert r.status_code == 500 and "unreadable" in r.json()["detail"]
+
+
+def test_inbox_is_independent_of_webui_first_snapshot(inbox):
+    app = create_app(webui_first=True, inbox_dir=inbox, account='account-1')
+    with TestClient(app, client=LOCAL) as client:
+        assert client.get('/api/stats').status_code == 503
+        assert client.get('/api/inbox/status').json()['accounts'] == ['1']
+        assert [c['account'] for c in client.get('/api/inbox/conversations').json()] == ['1', '1']
+        assert client.get('/api/inbox/messages?account=2&peer_id=999').status_code == 404

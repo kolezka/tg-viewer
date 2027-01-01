@@ -9,7 +9,7 @@ from typing import BinaryIO, Iterator
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from api.mime import detect_mime, detect_mime_stream
+from tg_core.postbox.media import detect_mime_header, detect_mime_type
 from api.models import MediaPage
 from api.services import media
 
@@ -19,6 +19,8 @@ from tg_core.media_cipher import MediaLockedError, is_encrypted, open_media
 router = APIRouter(prefix="/api", tags=["media"])
 
 ACCOUNT_RE = re.compile(r"^account-\d+$")
+# Empty, or comma-separated integers.
+PEER_IDS = r"^(-?\d+(,-?\d+)*)?$"
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
@@ -31,7 +33,7 @@ def _chunks(source: BinaryIO, remaining: int) -> Iterator[bytes]:
 
 def _decrypted_response(source: BinaryIO, range_header: str, headers: dict[str, str]) -> Response:
     """Stream plaintext with single-range support, which video seeking needs."""
-    mime = detect_mime_stream(source)
+    mime = detect_mime_header(source.read(12))
     size = source.seek(0, os.SEEK_END)
     start, end, status = 0, size - 1, 200
     match = RANGE_RE.match(range_header)
@@ -60,9 +62,22 @@ def list_media(
     search: str = Query(""),
     type: str = Query(""),
     account: str = Query(""),
+    peer_id: str = Query(
+        "",
+        pattern=PEER_IDS,
+        description="Comma-separated conversation peer ids; matches the linked message's peer",
+    ),
+    since: int | None = Query(
+        None, description="Inclusive lower bound on the linked message time, Unix seconds. Excludes unlinked files."
+    ),
+    until: int | None = Query(
+        None, description="Inclusive upper bound on the linked message time, Unix seconds. Excludes unlinked files."
+    ),
     page: int = Query(1, ge=1),
     per_page: int = Query(60, ge=1, le=1000),
 ) -> MediaPage:
+    if since is not None and until is not None and since > until:
+        raise HTTPException(status_code=422, detail="since must not be after until")
     return media.list_media(
         checked_state(request, account),
         search=search,
@@ -70,6 +85,9 @@ def list_media(
         account=account,
         page=page,
         per_page=per_page,
+        peer_ids={p for p in peer_id.split(",") if p},
+        since=since,
+        until=until,
     )
 
 
@@ -127,4 +145,4 @@ def serve_media(account_id: str, filename: str, request: Request):
             raise HTTPException(status_code=422, detail=f"{exc}. Run parse again on this backup.") from exc
         return _decrypted_response(source, request.headers.get("range", ""), headers)
 
-    return FileResponse(str(filepath), media_type=detect_mime(filepath), headers=headers)
+    return FileResponse(str(filepath), media_type=detect_mime_type(filepath), headers=headers)

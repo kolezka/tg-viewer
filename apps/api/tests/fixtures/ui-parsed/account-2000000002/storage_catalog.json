@@ -1,0 +1,44 @@
+[
+ {
+  "filename": "secret-file-700001-4",
+  "size_bytes": 81234,
+  "source": "storage",
+  "on_disk": false,
+  "absolute_path": null
+ },
+ {
+  "filename": "secret-file-700002-4",
+  "size_bytes": 4096,
+  "source": "storage",
+  "on_disk": false,
+  "absolute_path": null
+ },
+ {
+  "filename": "secret-file-700003-4",
+  "size_bytes": 15000,
+  "source": "storage",
+  "on_disk": false,
+  "absolute_path": null
+ },
+ {
+  "filename": "secret-file-700004-4",
+  "size_bytes": 22000,
+  "source": "storage",
+  "on_disk": true,
+  "absolute_path": null
+ },
+ {
+  "filename": "secret-file-700005-4",
+  "size_bytes": 512,
+  "source": "storage",
+  "on_disk": true,
+  "absolute_path": null
+ },
+ {
+  "filename": "cache-blob-sample",
+  "size_bytes": 3000,
+  "source": "cache-storage",
+  "on_disk": false,
+  "absolute_path": null
+ }
+]

@@ -10,7 +10,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .archive_store import _APPLICATION_ID
+from .archive_store import _APPLICATION_ID, READABLE_VERSIONS
 
 
 _FORMAT = 'tg-archive-v2-receipt-v1'
@@ -29,8 +29,8 @@ def conversation_receipt(archive: Path, account: str, peer: str) -> bytes:
     with closing(sqlite3.connect(archive.absolute().as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] != 2):
-            raise ValueError('expected a v2 archive')
+                db.execute('PRAGMA user_version').fetchone()[0] not in READABLE_VERSIONS):
+            raise ValueError('expected a v2 or v3 archive')
         history = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', scope).fetchone()
         if history is None:
             raise ValueError('conversation not imported')

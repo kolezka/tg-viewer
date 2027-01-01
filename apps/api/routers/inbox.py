@@ -17,7 +17,7 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import FileResponse
 
-from api.mime import detect_mime
+from tg_core.postbox.media import detect_mime_header as detect_mime
 from api.models import InboxConversation, InboxMedia, InboxMessage, InboxRevision, InboxStatus
 from tg_core.inbox_store import InboxStoreError, open_store_readonly
 
@@ -41,7 +41,7 @@ def _inbox_dir(request: Request) -> Path:
 
 
 def _scope(request: Request) -> str | None:
-    return getattr(request.app.state, "inbox_account", None)
+    return getattr(request.app.state, "local_account", None)
 
 
 @contextmanager
@@ -100,11 +100,8 @@ def _open_object(objects_fd: int | None, sha256: str) -> int | None:
 
 
 def _mime(fd: int) -> str:
-    # detect_mime opens whatever open() accepts; a dup keeps it on the checked inode.
-    mime = detect_mime(os.dup(fd))
-    if mime == "application/octet-stream" and os.pread(fd, 4, 0) == b"OggS":
-        return "audio/ogg"
-    return mime
+    # Inspect the checked inode without moving the response's file offset.
+    return detect_mime(os.pread(fd, 12, 0))
 
 
 class _OpenFileResponse(FileResponse):

@@ -19,11 +19,7 @@ from __future__ import annotations
 
 import struct
 
-from tool.postbox_parser import (
-    build_media_catalog,
-    extract_media_refs,
-    resolve_media_files,
-)
+from tg_core.postbox.media import build_media_catalog, extract_media_refs, resolve_media_files
 
 
 # ── blob helpers ────────────────────────────────────────────────────────────

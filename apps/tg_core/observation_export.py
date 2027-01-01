@@ -8,7 +8,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from .archive_store import _APPLICATION_ID, _VERSION
+from .archive_store import _APPLICATION_ID, READABLE_VERSIONS
 
 
 def export_observations(archive: Path, account: str, peer: str, message_id: int, output: Path) -> None:
@@ -18,7 +18,7 @@ def export_observations(archive: Path, account: str, peer: str, message_id: int,
     with closing(sqlite3.connect(archive.absolute().as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         if (db.execute('PRAGMA application_id').fetchone()[0] != _APPLICATION_ID or
-                db.execute('PRAGMA user_version').fetchone()[0] != _VERSION):
+                db.execute('PRAGMA user_version').fetchone()[0] not in READABLE_VERSIONS):
             raise ValueError('unsupported archive database')
         db.row_factory = sqlite3.Row
         current = db.execute('SELECT text, source, observed_at FROM messages '

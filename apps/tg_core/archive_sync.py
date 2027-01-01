@@ -7,6 +7,7 @@ from .archive_store import apply_page, apply_synthetic_updates, check_archive_ve
 
 
 def sync_history(db, account, peer, fetch, *, source, clock=time.time):
+    """fetch returns (rows, next_cursor) or (rows, next_cursor, meta) for a v3 archive."""
     if not all(isinstance(value, str) and value for value in (account, peer, source)):
         raise ValueError('account, peer and source must be nonempty strings')
     saved = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
@@ -16,10 +17,12 @@ def sync_history(db, account, peer, fetch, *, source, clock=time.time):
     seen = set()
     while True:
         seen.add(cursor)
-        rows, following = fetch(account, peer, cursor)
+        reply = fetch(account, peer, cursor)
+        rows, following = reply[0], reply[1]
+        meta = reply[2] if len(reply) > 2 else None
         if following is not None and (not isinstance(following, str) or not following or following in seen):
             raise ValueError('invalid or repeated history cursor')
-        apply_page(db, account, peer, cursor, following, rows, source=source, observed_at=int(clock()))
+        apply_page(db, account, peer, cursor, following, rows, source=source, observed_at=int(clock()), meta=meta)
         if following is None:
             return
         cursor = following

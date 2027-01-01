@@ -3,6 +3,7 @@
 # Thin wrapper around ./tg-viewer plus dev shortcuts (tests, typecheck, codegen).
 # Override variables on the command line, e.g.:
 #   make decrypt DATA=./tg_2026-05-22_00-28-56
+#   make webui
 #   make webui  DATA=./tg_2026-05-22_00-28-56/parsed_data ACCOUNT=tehacepol
 #   make full   PORT=5050
 
@@ -87,11 +88,13 @@ parse:  ## Parse Postbox binary (DATA=./tg_.../ required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../ required" >&2; exit 2; }
 	@$(TG_LOAD_KEY_OPTS) $(TG) parse '$(DATA)' $(TG_OPTS) "$${key_opts[@]}"
 
-webui:  ## Start web UI (DATA=./tg_.../parsed_data required)
-	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
-	@$(TG) webui '$(DATA)' $(TG_OPTS)
+# DATA is a path, never a launcher flag such as --run.
+webui: export DATA := $(value DATA)
+webui:  ## Start web UI without a pipeline run (optional DATA=./tg_.../parsed_data)
+	@[[ "$$DATA" != -* ]] || DATA="./$$DATA"; \
+	$(TG) webui $${DATA:+"$$DATA"} $(TG_OPTS)
 
-dev:  ## FastAPI + Bun HMR dev stack (DATA=./tg_.../parsed_data required)
+dev:  ## FastAPI + Vite HMR dev stack (DATA=./tg_.../parsed_data required)
 	@[ -n "$(DATA)" ] || { echo "DATA=./tg_.../parsed_data required" >&2; exit 2; }
 	@$(TG) dev '$(DATA)' $(TG_OPTS)
 
@@ -179,7 +182,7 @@ launchd-status:  ## Show state of both launchd agents
 test:  ## Run backend pytest suite
 	pytest
 
-typecheck:  ## Frontend TypeScript check
+typecheck:  ## Frontend type check (svelte-check)
 	cd apps/web && bun run typecheck
 
 codegen:  ## Regenerate TypeScript types from committed openapi.json

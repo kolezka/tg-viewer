@@ -6,7 +6,8 @@ import struct
 import pytest
 
 from tg_core.models import Message
-from tool.postbox_parser import parse_messages_from_t7, parse_peer_from_t2
+from tg_core.postbox.messages import parse_messages_from_t7
+from tg_core.postbox.peers import parse_peer_from_t2
 
 
 def test_complete_records_and_sparse_defaults(tmp_path):
