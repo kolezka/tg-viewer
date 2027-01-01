@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from tg_core.media_cipher import MediaKey, MediaLockedError, open_media
 from tg_core.models import MediaItem
 
 MIME_SIGNATURES = [
@@ -25,7 +26,7 @@ MIME_SIGNATURES = [
 ]
 
 
-def detect_mime_type(filepath: Path) -> str:
+def detect_mime_type(filepath: Path, media_key: MediaKey | None = None) -> str:
     """Detect MIME type from file magic bytes.
 
     Telegram caches a lot of media without explicit filename suffixes —
@@ -34,16 +35,16 @@ def detect_mime_type(filepath: Path) -> str:
     these wrappers so the catalog doesn't misclassify them as documents.
     """
     try:
-        with open(filepath, 'rb') as f:
+        with open_media(filepath, media_key) as f:
             header = f.read(12)
-    except OSError:
+    except (OSError, MediaLockedError):
         return 'application/octet-stream'
 
     # Gzip wrapper: decompress a slice to identify the real format.
     if header[:2] == b'\x1f\x8b':
         try:
             import gzip
-            with gzip.open(filepath, 'rb') as gh:
+            with open_media(filepath, media_key) as raw, gzip.open(raw, 'rb') as gh:
                 inner = gh.read(256)
             stripped = inner.lstrip()
             # Lottie / TGS animated stickers — JSON object with the
@@ -357,6 +358,7 @@ def build_media_index(media_dir: Path) -> set:
 def read_media_catalog(
     media_dir: Path,
     messages: List[Dict[str, Any]],
+    media_key: MediaKey | None = None,
 ) -> list[MediaItem]:
     """Build a full media catalog by scanning the media directory.
 
@@ -413,7 +415,18 @@ def read_media_catalog(
     for full, preview in doc_previews.items():
         folded_into.setdefault(full, []).append(preview)
 
-    covered_previews = set(doc_previews.values()) | superseded_photos
+    # A link to a file we hold is a second view of it, whether or not the link
+    # itself still resolves into the live container.
+    aliases: set = set()
+    for name in on_disk:
+        path = media_dir / name
+        if path.is_symlink():
+            target = os.path.basename(os.readlink(path))
+            if target != name and target in on_disk:
+                aliases.add(name)
+                folded_into.setdefault(target, []).append(name)
+
+    covered_previews = set(doc_previews.values()) | superseded_photos | aliases
 
     # Telegram gives a cached file a second, extension-bearing name by
     # symlinking `<name>.jpg` at it. When the bytes are later purged the link
@@ -453,6 +466,7 @@ def read_media_catalog(
 
     catalog = []
     file_count = 0
+    locked = 0
 
     for filepath in sorted(media_dir.iterdir()):
         if not filepath.is_file():
@@ -467,10 +481,14 @@ def read_media_catalog(
             print(f"    Scanning media: {file_count} files...")
 
         try:
-            stat = filepath.stat()
+            size = filepath.stat().st_size
+            with open_media(filepath, media_key) as f:
+                size = f.seek(0, os.SEEK_END)
+        except MediaLockedError:
+            locked += 1
         except OSError:
             continue
-        mime = detect_mime_type(filepath)
+        mime = detect_mime_type(filepath, media_key)
         media_type = classify_media_type(mime, filepath.name)
 
         # Peer avatars are not chat media. They outnumbered real photos 7:1 in
@@ -482,7 +500,7 @@ def read_media_catalog(
         entry = MediaItem(
             filename=filepath.name,
             mime_type=mime,
-            size=stat.st_size,
+            size=size,
             width=None,
             height=None,
             media_type=media_type,
@@ -534,11 +552,15 @@ def read_media_catalog(
         )
         catalog.append(entry)
 
+    if locked:
+        print(f"    WARNING: {locked} encrypted media files could not be opened with this account's media key")
     print(f"    Media catalog: {len(catalog)} files "
           f"({file_count} scanned, {len(tombstones)} deleted-media tombstones)")
     return catalog
 
 
-def build_media_catalog(media_dir: Path, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_media_catalog(
+    media_dir: Path, messages: List[Dict[str, Any]], media_key: MediaKey | None = None,
+) -> List[Dict[str, Any]]:
     """Compatibility view of the typed stage, retaining explicit null fields."""
-    return [item.model_dump(exclude_unset=True) for item in read_media_catalog(media_dir, messages)]
+    return [item.model_dump(exclude_unset=True) for item in read_media_catalog(media_dir, messages, media_key)]

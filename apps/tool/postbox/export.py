@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from tg_core.media_cipher import read_media_key, save_media_key
 from tg_core.postbox.conversations import ConversationProjection, project_conversations
 from tg_core.postbox.fts import parse_messages_from_fts
 from tg_core.postbox.media import build_media_catalog
@@ -109,7 +110,15 @@ def export_account(
     # Step 3b: Build media catalog (full scan of media/ directory)
     if media_dir and media_dir.is_dir():
         print("  Building media catalog...")
-        catalog = build_media_catalog(media_dir, messages_t7)
+        media_key = None
+        try:
+            media_key = read_media_key(conn)
+        except Exception as e:
+            print("    Cannot read account media key" if redact.REDACT else f"    Media key error: {e}")
+        if media_key:
+            # The viewer decrypts on request, so it needs the key but not the database.
+            save_media_key(account_dir, media_key)
+        catalog = build_media_catalog(media_dir, messages_t7, media_key)
         if catalog:
             with open(account_dir / 'media_catalog.json', 'w', encoding='utf-8') as f:
                 json.dump(catalog, f, indent=2, ensure_ascii=False)

@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Local read-only viewer API for parsed Telegram exports"
 requires-python = ">=3.11"
 dependencies = [
+    "cryptography>=41",
     "fastapi>=0.110",
     "pydantic>=2.12",
     "telethon==1.46.0",

@@ -12,6 +12,7 @@ parsed_data/
     messages.json                  # All t7 messages with timestamps + media refs
     messages_fts.json              # Cached/deleted messages from full-text index
     all_messages.json              # t7 + FTS combined and deduplicated
+    media_key.json                 # Secret: key for encrypted media, mode 0600, only when the account has one
     media_catalog.json             # All media files with MIME, size, dimensions, conversation links
     conversations_index.json       # Conversation list sorted by message count
     conversations/

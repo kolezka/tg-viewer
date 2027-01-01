@@ -7,6 +7,8 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
+from tg_core.media_cipher import MediaKey
+
 if TYPE_CHECKING:
     from api.online_archive import OnlineSnapshot
     from api.services.messages import MessageIndex
@@ -22,6 +24,8 @@ class AppState:
     export_dir: Path | None = None
     backup_dir: Path | None = None
     invalid_accounts: set[str] = field(default_factory=set)
+    # Kept out of telegram_data so no export or database route can return it.
+    media_keys: dict[str, MediaKey] = field(default_factory=dict, repr=False)
 
     # Memoized chat count for /api/stats, which otherwise rebuilds the full
     # chat list (O(N) over every message) just to take its len() on each
