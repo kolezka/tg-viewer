@@ -153,10 +153,16 @@ def find_previous_snapshot(
         # A newer run may cover other accounts, or have stopped mid-export.
         previous = parsed / f"account-{account_id}"
         messages = previous / "messages.json"
-        if previous.is_symlink() or messages.is_symlink() or not messages.is_file():
+        if previous.is_symlink() or messages.is_symlink() or not messages.exists():
             continue
+        if not messages.is_file():
+            # The exporter's error boundary controls whether the path is shown.
+            raise OSError(f"Not a regular message export: {messages}")
+        summary = parsed / "summary.json"
+        if not summary.exists() and not (parsed.parent / "snapshot-manifest.json").exists():
+            return parsed  # Older exports can predate both metadata files.
         try:
-            result = json.loads((parsed / "summary.json").read_bytes())["accounts"][account_id]
+            result = json.loads(summary.read_bytes())["accounts"][account_id]
         except (OSError, ValueError, KeyError, TypeError):
             continue  # Incomplete export, not a baseline.
         if isinstance(result, dict) and "error" not in result:

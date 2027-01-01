@@ -148,3 +148,26 @@ def test_compare_snapshots_reports_account_asymmetry(tmp_path: Path):
     assert res["accounts_only_in_old"] == ["account-1"]
     assert res["accounts_only_in_new"] == ["account-2"]
     assert res["diffs"] == {}
+
+
+def test_previous_account_accepts_legacy_but_skips_interrupted_backup(tmp_path):
+    import os
+
+    def snapshot(name, mtime):
+        parsed = tmp_path / f'tg_{name}' / 'parsed_data'
+        (parsed / 'account-1').mkdir(parents=True)
+        (parsed / 'account-1/messages.json').write_text('[]')
+        os.utime(parsed, (mtime, mtime))
+        return parsed
+
+    legacy = snapshot('legacy', 1000)
+    partial = snapshot('partial', 2000)
+    # Modern backups always have a manifest before parse begins. The parser
+    # writes its summary last, which may never happen if the job is stopped.
+    (partial.parent / 'snapshot-manifest.json').write_text('{}')
+    current = snapshot('current', 3000)
+    assert find_previous_snapshot(current, tmp_path, account_id='1') == legacy
+    (partial / 'summary.json').write_text('{"accounts":{"1":{"error":"incomplete"}}}')
+    assert find_previous_snapshot(current, tmp_path, account_id='1') == legacy
+    (partial / 'summary.json').write_text('{"accounts":{"1":{}}}')
+    assert find_previous_snapshot(current, tmp_path, account_id='1') == partial
