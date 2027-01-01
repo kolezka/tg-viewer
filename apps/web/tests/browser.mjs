@@ -240,3 +240,73 @@ test('Settings queues a refresh rather than discarding a slow archive read', asy
   assert.equal(concurrent, 1);
   assert.equal(requests, 2);
 });
+
+test('dashboard runs only checked accounts and can stop the same run after navigation', async t => {
+  const large = '18446744073709551615';
+  const choices = [{id:'1', name:'First'}, {id:large, name:'Second'}, {id:'3', name:null}];
+  const status = {};
+  const calls = [];
+  const page = await open(t, '', status, {
+    '/api/pipeline/accounts': choices,
+    '/api/pipeline/runs': route => {
+      calls.push(route.request().postDataJSON());
+      status.run = { id: 'run1', state: 'running', account_count: 2, stages: [
+        { name: 'backup', label: 'Backup', state: 'running' },
+      ] };
+      return route.fulfill({ status: 202, json: status.run });
+    },
+    '/api/pipeline/runs/run1/cancel': route => {
+      calls.push(route.request().method());
+      status.run = { ...status.run, state: 'cancelled', stages: [] };
+      return route.fulfill({ status: 202, json: status.run });
+    },
+    '/api/settings/collection': { local_change_capture: false, telegram_account_sync: false },
+    '/api/account-sync/status': { state: 'needs_login', logged_in: false },
+  });
+  await page.locator('#pipeline-panel').waitFor();
+  const choose = page.getByRole('button', { name: 'Choose accounts' });
+  assert.equal(await choose.count(), 1);
+  await choose.click();
+  const submit = page.getByTestId('run-pipeline');
+  assert.ok(await submit.isDisabled());
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  assert.ok(await submit.isDisabled());
+  await page.getByRole('checkbox', {name:'Second'}).press('Space');
+  await page.getByRole('checkbox', {name:'account-3'}).check();
+  await submit.click();
+  await page.getByText('Stop run').waitFor();
+  assert.deepEqual(calls, [{accounts:[large, '3']}]);
+  await page.goto('http://viewer.test/#/settings');
+  await page.getByText('Stop run').click();
+  await choose.waitFor();
+  assert.match(await page.getByTestId('pipeline-button').innerText(), /Stopped/);
+  assert.deepEqual(calls, [{accounts:[large, '3']}, 'POST']);
+});
+
+test('empty or outdated choices cannot start an all-account run', async t => {
+  let requests = 0;
+  const calls = [];
+  const page = await open(t, '', {}, {
+    '/api/pipeline/accounts': route => route.fulfill({json: requests++ ? [{id:'7', name:'Sample'}] : []}),
+    '/api/pipeline/runs': route => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ status: 422, json: {detail:'private'} });
+    },
+  });
+  await page.locator('#pipeline-panel').waitFor();
+  const choose = page.getByText('Choose accounts', {exact:true});
+  assert.equal(await choose.count(), 1);
+  await choose.click();
+  await page.getByText(/No local account databases/).waitFor();
+  assert.equal(await page.getByTestId('run-pipeline').count(), 0);
+  await page.getByText('Refresh accounts').click();
+  await page.getByRole('checkbox', {name:'Sample'}).check();
+  await page.getByTestId('run-pipeline').click();
+  const alert = await page.getByRole('alert').innerText();
+  assert.match(alert, /no longer available/);
+  assert.doesNotMatch(alert, /private/);
+  await page.getByRole('button', {name:'Refresh accounts'}).click();
+  assert.ok(await page.getByTestId('run-pipeline').isDisabled());
+  assert.deepEqual(calls, [{accounts:['7']}]);
+});

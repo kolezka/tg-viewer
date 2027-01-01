@@ -2,7 +2,7 @@
   import { prefs, type Theme } from "../lib/prefs.svelte";
   import { api, type Schemas } from "../api/client";
   import { pipeline } from "../lib/pipeline.svelte";
-  import CaptureStatus from "../components/CaptureStatus.svelte";
+  import PipelinePanel from "../components/PipelinePanel.svelte";
   import AccountSync from "../components/AccountSync.svelte";
 
   type Collection = Schemas["CollectionSettings"];
@@ -25,8 +25,6 @@
   let loadError = $state<string | undefined>(undefined);
   let saving = $state<Key | null>(null);
   let saveMessage = $state<{ ok: boolean; text: string } | null>(null);
-  let runMessage = $state<{ ok: boolean; text: string } | null>(null);
-  let starting = $state(false);
 
   api.collectionSettings().then(
     (c) => (collection = c),
@@ -60,14 +58,6 @@
     }
   }
 
-  async function runPipeline() {
-    starting = true;
-    runMessage = null;
-    const result = await pipeline.startRun();
-    runMessage = { ok: result.ok, text: result.message };
-    starting = false;
-  }
-
   const themes: { value: Theme; label: string }[] = [
     { value: "system", label: "Match system" },
     { value: "light", label: "Light" },
@@ -76,6 +66,7 @@
 </script>
 
 <div class="stack">
+  <PipelinePanel />
   <section class="card">
     <h2>Appearance</h2>
     <p class="muted">Saved in this browser. Changing appearance does not modify archive records.</p>
@@ -127,37 +118,11 @@
         </div>
       {/each}
       <div class="capture-status">
-        <CaptureStatus />
-      </div>
-      <div class="capture-status">
         <AccountSync enabled={collection.telegram_account_sync} />
       </div>
       {#if saveMessage}
         <p class={saveMessage.ok ? "status" : "error"} role={saveMessage.ok ? "status" : "alert"}>{saveMessage.text}</p>
       {/if}
-    {/if}
-    <div class="run">
-      <button
-        type="button"
-        class="primary"
-        data-testid="run-pipeline"
-        disabled={pipeline.running || starting}
-        onclick={runPipeline}
-      >
-        Run full pipeline again
-      </button>
-      <small class="muted">
-        {#if pipeline.running}
-          Disabled while a run is in progress ({pipeline.label}).
-        {:else}
-          Runs Backup, Decrypt, Parse and Load archive. Progress shows on the <a href="#/">Dashboard</a>.
-        {/if}
-      </small>
-    </div>
-    {#if runMessage}
-      <p class={runMessage.ok ? "status" : "error"} role={runMessage.ok ? "status" : "alert"} data-testid="run-message">
-        {runMessage.text}
-      </p>
     {/if}
   </section>
 </div>
@@ -187,18 +152,6 @@
   .capture-status {
     padding: 10px 0;
     border-bottom: 1px solid var(--line);
-  }
-  .run {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    margin-top: 14px;
-  }
-  .primary {
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 650;
   }
   select {
     margin-left: 8px;

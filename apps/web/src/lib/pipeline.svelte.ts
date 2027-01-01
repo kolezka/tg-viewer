@@ -19,6 +19,7 @@ class PipelineStore {
   #refreshing = false;
   #queued = false;
   #lastSuccess = "";
+  #mutation = 0;
   #sourceKey = "";
   localRevision = $state(0);
   #localKey = "";
@@ -45,7 +46,9 @@ class PipelineStore {
   get label(): string {
     const run = this.run;
     if (!run) return "Idle";
+    if (run.state === "cancelled") return "Stopped";
     if (run.state === "running") {
+      if (run.cancel_requested) return "Stopping";
       const stage = run.stages.find((s) => s.state === "running");
       return stage ? `${stage.label} · Running` : "Running";
     }
@@ -77,7 +80,10 @@ class PipelineStore {
     this.#refreshing = true;
     clearTimeout(this.#timer);
     try {
+      const mutation = this.#mutation;
       const status = await api.pipelineStatus();
+      // A status request that predates a start/stop response cannot undo it.
+      if (mutation !== this.#mutation) return;
       if (status.run?.state === "succeeded") this.#lastSuccess = status.run.id;
       const local = JSON.stringify([status.archive_loaded, status.archive, status.local_error, this.#lastSuccess]);
       if (local !== this.#localKey) {
@@ -101,29 +107,39 @@ class PipelineStore {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
       this.#refreshing = false;
+      this.#syncTicker();
+      if (this.#queued) {
+        this.#queued = false;
+        void this.refresh();
+      } else {
+        const fast = this.running || this.capture?.state === "starting";
+        this.#timer = setTimeout(() => void this.refresh(), fast ? RUNNING_POLL_MS : IDLE_POLL_MS);
+      }
     }
-    this.#syncTicker();
-    if (this.#queued) {
-      this.#queued = false;
-      void this.refresh();
-      return;
-    }
-    this.#timer = setTimeout(() => void this.refresh(), this.running || this.capture?.state === "starting" ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }
 
-  // Resolves to a message for the UI; a 409 means another run is active.
-  async startRun(): Promise<{ ok: boolean; message: string }> {
+  busy = $state(false);
+
+  async control(action: { accounts: string[] } | { cancel: string }): Promise<string | null> {
+    if (this.busy) return null;
+    this.busy = true;
     try {
-      this.run = await api.startPipelineRun();
+      this.run = "cancel" in action
+        ? await api.cancelPipelineRun(action.cancel)
+        : await api.startPipelineRun(action.accounts);
+      this.#mutation++;
       this.#syncTicker();
-      void this.refresh();
-      return { ok: true, message: "Pipeline run started. Progress shows on the Dashboard and in the header." };
+      return null;
     } catch (err) {
-      void this.refresh();
-      if (err instanceof ApiError && err.status === 409) {
-        return { ok: false, message: "A pipeline run is already in progress. Wait for it to finish, then try again." };
+      if (err instanceof ApiError) {
+        if (err.status === 409) return "cancel" in action ? "That run has already ended." : "Another run is in progress.";
+        if (err.status === 422) return "The selection is no longer available. Refresh accounts and try again.";
+        if (err.status === 403) return "Use the viewer on this Mac to control a run.";
       }
-      return { ok: false, message: `Could not start the pipeline: ${err instanceof Error ? err.message : String(err)}` };
+      return "Could not confirm the change. Check the pipeline status before retrying.";
+    } finally {
+      this.busy = false;
+      void this.refresh();
     }
   }
 

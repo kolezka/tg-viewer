@@ -1804,6 +1804,30 @@
         "title": "OnlineStatus",
         "type": "object"
       },
+      "PipelineAccount": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PipelineAccount",
+        "type": "object"
+      },
       "PipelineHistory": {
         "properties": {
           "runs": {
@@ -1822,6 +1846,22 @@
       },
       "PipelineRun": {
         "properties": {
+          "account_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Count"
+          },
+          "cancel_requested": {
+            "default": false,
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -1861,6 +1901,22 @@
           "stages"
         ],
         "title": "PipelineRun",
+        "type": "object"
+      },
+      "PipelineStart": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Accounts",
+            "type": "array"
+          }
+        },
+        "title": "PipelineStart",
         "type": "object"
       },
       "PipelineStatus": {
@@ -1955,7 +2011,8 @@
         "enum": [
           "running",
           "succeeded",
-          "failed"
+          "failed",
+          "cancelled"
         ],
         "title": "RunState",
         "type": "string"
@@ -1976,6 +2033,7 @@
           "running",
           "done",
           "failed",
+          "cancelled",
           "skipped"
         ],
         "title": "StageState",
@@ -3769,6 +3827,31 @@
         ]
       }
     },
+    "/api/pipeline/accounts": {
+      "get": {
+        "operationId": "pipeline_accounts_api_pipeline_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PipelineAccount"
+                  },
+                  "title": "Response Pipeline Accounts Api Pipeline Accounts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pipeline Accounts",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
     "/api/pipeline/runs": {
       "get": {
         "operationId": "pipeline_history_api_pipeline_runs_get",
@@ -3791,6 +3874,16 @@
       },
       "post": {
         "operationId": "start_pipeline_run_api_pipeline_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineStart"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -3808,11 +3901,63 @@
           "415": {
             "description": "Body must be JSON"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "503": {
             "description": "The server is shutting down"
           }
         },
         "summary": "Start Pipeline Run",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/pipeline/runs/{run_id}/cancel": {
+      "post": {
+        "operationId": "cancel_pipeline_run_api_pipeline_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Pipeline Run",
         "tags": [
           "pipeline"
         ]

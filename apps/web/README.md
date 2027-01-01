@@ -15,9 +15,9 @@ For development, run `./tg-viewer dev DIR` from the repo root. It starts FastAPI
 
 For combined hosting, `./tg-viewer webui DIR` from the repo root builds the frontend if needed and passes its path to the API via `TG_VIEWER_WEB_DIST`. With that variable unset, the API never mounts a frontend.
 
-`./tg-viewer webui --first [DIR]` does the same with `python -m api --webui-first`: the API may start without a local snapshot. Local-only endpoints answer 503 `archive_not_loaded`. Dashboard, Search and Conversation can read an existing account sync archive. Inbox uses its own `--inbox DIR` or `TG_VIEWER_INBOX` and never starts a capture.
+`./tg-viewer webui` starts without a local snapshot. An optional directory loads in the background; `--first` tolerates an empty or missing directory. `webui --run` explicitly starts a fresh background run. Local-only endpoints answer 503 `archive_not_loaded`. Dashboard, Search and Conversation can read an existing account sync archive. Inbox uses its own `--inbox DIR` or `TG_VIEWER_INBOX` and never starts a capture.
 
-The launcher rebuilds the previous React bundle on upgrade. To rebuild manually, run `bun install --frozen-lockfile && bun run build` in `apps/web`.
+The launcher rebuilds older bundles without account selection on upgrade. To rebuild manually, run `bun install --frozen-lockfile && bun run build` in `apps/web`.
 
 ## Layout
 
@@ -25,7 +25,7 @@ The launcher rebuilds the previous React bundle on upgrade. To rebuild manually,
 - `src/lib/router.svelte.ts`: hash routes (`#/`, `#/inbox`, `#/search`, `#/conversation`, `#/people`, `#/media`, `#/traces`, `#/logs`, `#/databases`, `#/tools`, `#/settings`).
 - `src/lib/prefs.svelte.ts`: theme and compact sidebar, persisted in `localStorage` under `tg-viewer:prefs`. `index.html` applies them before first paint.
 - `src/pages/`: one component per route.
-- `src/lib/pipeline.svelte.ts`: pipeline store. Polls `GET /api/pipeline/status` every 1.5 s while a run is active and every 15 s otherwise; feeds the header Pipeline button, `src/components/PipelinePanel.svelte` on the Dashboard and the Settings run button. `POST /api/pipeline/runs` answering 409 becomes a message, not an error page.
+- `src/lib/pipeline.svelte.ts`: pipeline store. Polls `GET /api/pipeline/status` every 1.5 s while a run is active and every 15 s otherwise; feeds the header Pipeline button, `src/components/PipelinePanel.svelte` on the Dashboard and Settings. `PipelineControls.svelte` lists local account folders on demand and supports explicit selection and stopping the active run. `POST /api/pipeline/runs` answering 409 becomes a message, not an error page.
 - `src/components/ArchiveNotLoaded.svelte`: shown for missing data, not for Settings or Inbox. `online` and `online_revision` on pipeline status let the UI refresh even when the number of messages is unchanged. `src/api/client.ts` and `src/api/archive.ts` report any 503 `archive_not_loaded` to the store through `onArchiveNotLoaded`.
 - Settings reads and writes `GET/PUT /api/settings/collection`. Each switch sends the full object so the two flags stay independent. Turning Local change capture on starts the file watcher on the server and off stops it; Telegram account sync is driven by `src/components/AccountSync.svelte`: login form (api_id, api_hash, phone, then code and optional 2FA password), per-chat progress, Sync now and Log out, all through `/api/account-sync/*`. `src/components/CaptureStatus.svelte` shows the `capture` field of `/api/pipeline/status` (Stopped, Starting, Running, Failed with a redacted reason, Managed by launchd) on the Dashboard panel and in Settings.
 - `src/api/client.ts`: typed fetch wrapper over the generated `src/api/types.ts`.

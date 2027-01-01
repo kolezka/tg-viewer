@@ -153,11 +153,11 @@ COMMANDS:
     verify-timestamp SNAPSHOT RESPONSE CA  Check contents and timestamp offline
     decrypt DIR         Decrypt databases (.tempkeyEncrypted or .tempkeyEncrypted.v2)
     parse DIR           Parse Postbox binary format → messages/peers/conversations
-    webui DIR           Start web UI to visualize parsed data
-    webui --first [DIR] Start web UI before any archive exists (WebUI-first).
-                        Read a saved sync archive or --inbox without a snapshot.
-                        Local-only pages wait for a pipeline run. DIR may be
-                        missing or empty; an existing parsed_data loads as usual.
+    webui [DIR]         Open the web UI without running the pipeline. Load an
+                        existing archive in the background if DIR is given.
+                        A saved sync archive or --inbox needs no snapshot.
+    webui --run         Open the web UI and start the full pipeline in the
+                        background. Do not supply DIR.
     dev DIR             Start dev stack (FastAPI on 5000 + Vite on 5173 with proxy)
     full [DIR]          Run complete workflow: backup → decrypt → parse → webui
     ghosts [OLD NEW]    Diff two parsed_data snapshots; surface deleted messages.
@@ -185,7 +185,13 @@ COMMANDS:
     help                Show this help
 
 WORKFLOW EXAMPLES:
-    # Complete workflow (recommended for first-time users)
+    # Open the UI first. Start a pipeline run from the UI when ready.
+    ./tg-viewer webui
+
+    # Open the UI and start Backup, Decrypt, Parse and Load archive now
+    ./tg-viewer webui --run
+
+    # Interactive workflow: process a backup before opening the UI
     ./tg-viewer full
 
     # Step by step
@@ -197,8 +203,8 @@ WORKFLOW EXAMPLES:
     # Just start web UI with existing data
     ./tg-viewer webui ./path/to/parsed_data
 
-    # Open the UI first, then run Backup, Decrypt, Parse and Load archive from it
-    ./tg-viewer webui --first
+    # Read a saved inbox without loading a snapshot
+    ./tg-viewer webui --inbox ./dm_inbox
 
 OPTIONS:
     --port PORT         Web UI port (default: 5000)
@@ -206,6 +212,7 @@ OPTIONS:
     --account ID|NAME   Restrict decrypt/parse/webui/full to one account.
                         Accepts the account-{id} folder id, the bare numeric id,
                         or a peerName from accounts-shared-data (e.g. tehacepol).
+                        Without DIR, webui requires a numeric id or account-{id}.
                         inbox and install-inbox capture every account and
                         refuse --account.
     --inbox DIR         DM inbox archive for `inbox` and the web UI's Inbox tab.
@@ -221,7 +228,8 @@ OPTIONS:
     --password-file PATH  Read the exact UTF-8 local passcode from PATH.
                         Do not add a trailing newline unless it is part of the passcode.
     --password PASS     Inline local passcode. Prefer --password-file.
-    --first             With webui: start in WebUI-first mode (python -m api --webui-first)
+    --first, --webui-first  With webui: allow a missing or empty DIR (default without DIR).
+    --run               With webui only, without DIR: run the pipeline at startup.
     --help, -h          Show this help
 
     Prefer --device-key file:PATH and --password-file PATH to keep both secrets
@@ -233,7 +241,7 @@ OPTIONS:
     be shown in the process list or written into the launchd bundle.
 
 NOTES:
-    • First time? Run: ./tg-viewer setup && ./tg-viewer full
+    • First time? Run: ./tg-viewer setup && ./tg-viewer webui
     • Quit Telegram before running backup for best results
     • Web UI will be available at http://127.0.0.1:5000
     • All generated data is automatically gitignored
@@ -245,10 +253,12 @@ EOF
 check_dependencies() {
     local missing=()
     
-    # Check required scripts
-    for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
-        [[ -f "$script" ]] || missing+=("$(basename "$script")")
-    done
+    # The API can serve existing archives without the local processing tools.
+    if [[ "${1:-}" != webui ]]; then
+        for script in "$BACKUP_SCRIPT" "$APPSTORE_DECRYPT_SCRIPT" "$POSTBOX_PARSER_SCRIPT"; do
+            [[ -f "$script" ]] || missing+=("$(basename "$script")")
+        done
+    fi
     [[ -d "$WEBUI_SCRIPT_DIR" ]] || missing+=("apps/api/")
     
     # Check Python: the interpreter the launcher will run has to be new enough.
@@ -404,8 +414,9 @@ run_webui() {
     local port="${2:-5000}"
     local host="${3:-127.0.0.1}"
     local first="${4:-false}"
+    local run_pipeline="${5:-false}"
     
-    title "Step 4: Starting Web UI"
+    title "Starting Web UI"
     
     if [[ ! -d "$WEBUI_SCRIPT_DIR" ]]; then
         die "Web UI package not found: $(_redact_path "$WEBUI_SCRIPT_DIR")"
@@ -415,9 +426,9 @@ run_webui() {
         die "Data directory not found: $(_redact_path "$data_dir")"
     fi
 
-    # An existing React build cannot render the WebUI-first or sync views.
+    # Older bundles submit {} (all accounts) instead of an explicit selection.
     local dist="$SCRIPT_DIR/apps/web/dist"
-    if [[ ! -d "$dist" ]] || { [[ -f "$dist/index.html" ]] && grep -Fq 'id="root"' "$dist/index.html"; }; then
+    if [[ ! -d "$dist" ]] || { [[ -f "$dist/index.html" ]] && ! grep -Fq 'data-pipeline="selection"' "$dist/index.html"; }; then
         log "Building Svelte frontend..."
         if ! command -v bun >/dev/null 2>&1; then
             die "bun is required but not found in PATH. Install from https://bun.sh"
@@ -436,6 +447,7 @@ run_webui() {
         log "Data directory: $(_redact_path "$abs_data_dir")"
     fi
     [[ "$first" == true ]] && api_args+=(--webui-first)
+    [[ "$run_pipeline" == true ]] && api_args+=(--run-pipeline)
     api_args+=(--host "$host" --port "$port")
     if [[ -n "${TG_ACCOUNT_RAW:-}" ]]; then
         local resolved
@@ -775,6 +787,7 @@ main() {
     local host="127.0.0.1"
     local redact=false
     local first=false
+    local run_pipeline=false
     local probe=false
     local inbox_dir=""
     local positionals=()
@@ -809,7 +822,8 @@ main() {
             --inbox) [[ -n "${2:-}" ]] || die "--inbox requires a path"; inbox_dir="$2"; shift 2 ;;
             --probe) probe=true; shift ;;
             --redact) redact=true; shift ;;
-            --first) first=true; shift ;;
+            --first|--webui-first) first=true; shift ;;
+            --run) run_pipeline=true; shift ;;
             --help|-h) show_help; exit 0 ;;
             -*) die "Unknown option. Run './tg-viewer help' for usage information." ;;
             *) positionals+=("$1"); shift ;;
@@ -832,6 +846,10 @@ main() {
     local has_credentials=false
     [[ -z "$device_key" && ${#TG_PASSWORD_ARGS[@]} -eq 0 ]] || has_credentials=true
     [[ "$first" != true || "$command" == webui ]] || die "--first works only with 'webui'. Nothing was run."
+    if [[ "$run_pipeline" == true ]]; then
+        [[ "$command" == webui ]] || die "--run works only with 'webui'. Nothing was run."
+        [[ $# -eq 1 ]] || die "--run cannot be combined with a data directory. Nothing was run."
+    fi
     _check_command_options "$command" "$has_credentials" "$account_raw" "$probe" "$inbox_dir"
     case "$command" in
         webui|dev|full) _select_web_inbox "$inbox_dir" "$command" "${2:-}" ;;
@@ -859,13 +877,9 @@ main() {
             run_parse "$2"
             ;;
         webui)
-            check_dependencies
-            if [[ "$first" == true ]]; then
-                run_webui "${2:-}" "$port" "$host" true
-            else
-                [[ -n "${2:-}" ]] || die "Usage: $0 webui <data_dir> | $0 webui --first [data_dir]"
-                run_webui "$2" "$port" "$host"
-            fi
+            check_dependencies webui
+            [[ $# -eq 1 ]] && first=true
+            run_webui "${2:-}" "$port" "$host" "$first" "$run_pipeline"
             ;;
         dev)
             check_dependencies

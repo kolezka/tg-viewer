@@ -8,18 +8,20 @@ Browse the Telegram history stored on your Mac. `tg-viewer` copies the local app
 
 ## Quick start
 
-You need macOS, Python **3.11 or newer**, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh), and a [supported Telegram client](#compatibility) with local data. Run these commands in Terminal on the Mac that holds the account. Quit Telegram before copying its databases so they are not changing during the backup.
+You need macOS, Python **3.11 or newer**, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh), and a [supported Telegram client](#compatibility) with local data. Run these commands in Terminal on the Mac that holds the account. You can open the UI before creating any snapshot. Quit Telegram before starting a new backup so its databases do not change during the copy.
 
 ```bash
 git clone https://github.com/kolezka/tg-viewer.git
 cd tg-viewer
 ./tg-viewer setup
-./tg-viewer full
+./tg-viewer webui
 ```
 
-Setup installs dependencies and builds the viewer. On the tested direct-download build, approve the macOS Keychain request if prompted; you do not need to export a key. When `full` asks whether to start the web UI, press **Return**, then open **<http://127.0.0.1:5000>**. If that port is in use, run `./tg-viewer webui /path/to/parsed_data --port 5001` against the snapshot you just created. You don't need to repeat the backup.
+Open <http://127.0.0.1:5000> on this Mac. On **Dashboard** or **Settings**, click **Choose accounts**, check the local accounts you want to copy and decrypt, then **Run in background**. Nothing is selected by default. You can browse the previous snapshot during the run, reload the page or use **Stop run**. Only a complete result replaces the local view. Shared metadata and logs can still include other accounts.
 
-To open the viewer before creating a snapshot, use `./tg-viewer webui --first`. **Dashboard** shows pipeline progress. **Settings** lets you start a run and manage the independent, opt-in watcher and [Telegram account sync](docs/usage.md#telegram-account-sync). An existing synced archive is readable without a fresh snapshot or a new login. To browse a separate [Inbox](docs/inbox.md), pass `--inbox DIR` on the same command.
+- To open a saved archive, run `./tg-viewer webui /path/to/parsed_data`. It loads in the background. Add `--port 5001` if needed.
+- To start a new backup immediately while serving the UI, use `./tg-viewer webui --run` (all local accounts) or `./tg-viewer webui --run --account ID` (one local account). See [background runs](docs/usage.md#background-runs) for requirements and limits. The existing interactive `./tg-viewer full` still processes first.
+- A saved [Telegram account sync](docs/usage.md#telegram-account-sync) archive or a separate [Inbox](docs/inbox.md) (`--inbox DIR`) is independent of local snapshots. The watcher and sync remain opt-in.
 
 ## What you can do with a snapshot
 
@@ -47,7 +49,7 @@ For a v2 snapshot, copying the container alone is not enough. See the [13.5.0 co
 
 Use `tg-viewer` only with accounts and data you are authorized to access. The viewer listens on loopback by default. Keep snapshots, decrypted databases, search indexes and JSON exports in a private location: they can contain readable messages and media. `--redact` masks diagnostic output, **not** the archive or what appears in the browser.
 
-A one-time capture does not require a background service. For recurring snapshots, `./tg-viewer daemon` runs a foreground capture loop. The separate `watcher` command saves newly observed media to a local vault. Run `./tg-viewer help` for capture options before enabling either one. `--account` narrows decryption, parsing and browsing; it does not limit which accounts are copied during backup.
+A one-time capture does not require a background service. For recurring snapshots, `./tg-viewer daemon` runs a foreground capture loop. The separate `watcher` command saves newly observed media to a local vault. Run `./tg-viewer help` for capture options before enabling either one. `--account` narrows decryption, parsing and browsing. The traditional `full` workflow still copies all accounts. Runs started through the viewer also limit which account directories are copied.
 
 ## Documentation
 

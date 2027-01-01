@@ -92,7 +92,7 @@ def make_client(tmp_path, monkeypatch):
             stage_executor=executor,
             settings_path=settings_path or tmp_path / "config" / "settings.json",
         )
-        client = TestClient(app)
+        client = TestClient(app, client=("127.0.0.1", 12345))
         client.__enter__()
         clients.append(client)
         return client
@@ -356,13 +356,16 @@ def test_default_app_without_data_keeps_empty_success(monkeypatch):
         assert client.get("/api/stats").status_code == 200
 
 
-def test_cli_requires_data_dir_without_flag(monkeypatch):
+def test_cli_without_archive_starts_idle(monkeypatch):
     import api.__main__ as entry
 
+    seen = {}
     monkeypatch.setattr("sys.argv", ["api"])
-    with pytest.raises(SystemExit) as exc:
-        entry.main()
-    assert exc.value.code == 2
+    monkeypatch.setattr(entry.uvicorn, "run", lambda app, **kw: seen.setdefault("app", app))
+    entry.main()
+    with TestClient(seen["app"]) as client:
+        status = client.get("/api/pipeline/status").json()
+        assert not status["archive_loaded"] and status["run"] is None
 
 
 def test_cli_webui_first_starts_without_data_dir(monkeypatch, tmp_path):

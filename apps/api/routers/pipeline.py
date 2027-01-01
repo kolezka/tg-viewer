@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from api.account_scope import local_error, online_snapshot
 from api.capture import CaptureStatus, CaptureSupervisor
@@ -15,6 +15,7 @@ from api.pipeline import (
     RunInProgressError,
     RunnerShutDownError,
 )
+from api.pipeline_accounts import PipelineAccount, PipelineStart, local_accounts
 from api.state import AppState
 from api.services.messages import online_status
 from api.settings import CollectionSettings, SettingsError, SettingsStore
@@ -54,15 +55,16 @@ def _archive_info(state: AppState) -> ArchiveInfo | None:
 
 @router.get("/pipeline/status", response_model=PipelineStatus)
 def pipeline_status(request: Request) -> PipelineStatus:
-    state = request.app.state.app_state
     online = online_snapshot(request)
+    run = _runner(request).current()
+    state = request.app.state.app_state
     return PipelineStatus(
         online=online_status(online) if online.state != "absent" else None,
         online_revision=online.revision if online.state == "ok" else None,
         local_error=local_error(state),
         archive_loaded=state.archive_loaded,
         archive=_archive_info(state),
-        run=_runner(request).current(),
+        run=run,
         capture=_capture(request).status(),
     )
 
@@ -70,6 +72,25 @@ def pipeline_status(request: Request) -> PipelineStatus:
 @router.get("/capture/status", response_model=CaptureStatus)
 def capture_status(request: Request) -> CaptureStatus:
     return _capture(request).status()
+
+
+def _local_controls(request: Request) -> None:
+    if request.client is None or request.client.host not in {"127.0.0.1", "::1", "localhost"}:
+        raise HTTPException(status_code=403, detail="Use the viewer on this computer to manage local accounts")
+
+
+def _choices(request: Request) -> list[PipelineAccount]:
+    try:
+        return local_accounts(request.app.state.local_account)
+    except OSError:
+        raise HTTPException(status_code=503, detail="Cannot read local account folders") from None
+
+
+@router.get("/pipeline/accounts", response_model=list[PipelineAccount])
+def pipeline_accounts(request: Request, response: Response) -> list[PipelineAccount]:
+    _local_controls(request)
+    response.headers["Cache-Control"] = "no-store"
+    return _choices(request)
 
 
 @router.get("/pipeline/runs", response_model=PipelineHistory)
@@ -80,6 +101,7 @@ def pipeline_history(request: Request) -> PipelineHistory:
 @router.post(
     "/pipeline/runs",
     response_model=PipelineRun,
+    dependencies=[Depends(_require_json)],
     status_code=202,
     responses={
         409: {"description": "A pipeline run is already in progress"},
@@ -87,14 +109,29 @@ def pipeline_history(request: Request) -> PipelineHistory:
         503: {"description": "The server is shutting down"},
     },
 )
-def start_pipeline_run(request: Request) -> PipelineRun:
-    _require_json(request)
+def start_pipeline_run(request: Request, selection: PipelineStart) -> PipelineRun:
+    _local_controls(request)
+    accounts = tuple(selection.accounts)
+    if accounts:
+        available = {choice.id for choice in _choices(request)}
+        if len(set(accounts)) != len(accounts) or not available.issuperset(accounts):
+            raise HTTPException(status_code=422, detail="Invalid or unavailable account selection")
     try:
-        return _runner(request).start()
+        return _runner(request).start(accounts)
     except RunInProgressError:
         raise HTTPException(status_code=409, detail="A pipeline run is already in progress") from None
     except RunnerShutDownError:
         raise HTTPException(status_code=503, detail="The server is shutting down") from None
+
+
+@router.post("/pipeline/runs/{run_id}/cancel", response_model=PipelineRun, status_code=202)
+def cancel_pipeline_run(request: Request, run_id: str) -> PipelineRun:
+    _require_json(request)
+    _local_controls(request)
+    run = _runner(request).cancel(run_id)
+    if run is None:
+        raise HTTPException(status_code=409, detail="That run is no longer active")
+    return run
 
 
 @router.get(

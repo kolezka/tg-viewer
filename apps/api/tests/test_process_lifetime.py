@@ -145,7 +145,7 @@ def test_app_shutdown_stops_pipeline_child(fake_apps, tmp_path, reaper, monkeypa
         stage_executor=SubprocessStageExecutor(apps_dir=fake_apps),
         settings_path=tmp_path / "cfg" / "settings.json",
     )
-    client = TestClient(app)
+    client = TestClient(app, client=("127.0.0.1", 12345))
     client.__enter__()
     try:
         assert client.post("/api/pipeline/runs", headers=JSON, json={}).status_code == 202
@@ -254,3 +254,20 @@ def test_default_watcher_command_is_the_real_watcher(tmp_path):
     # Built only, never started: the seam must not change what production runs.
     cmd = SubprocessCaptureLauncher(tmp_path / "vault", python="/py").watcher_command()
     assert cmd == ["/py", "-m", "tool.tg_watcher", "--vault", str((tmp_path / "vault").resolve())]
+
+
+def test_user_stop_terminates_process_group_and_allows_next_run(fake_apps, tmp_path, reaper):
+    app = create_app(webui_first=True, backup_root=tmp_path / "runs", stage_executor=SubprocessStageExecutor(fake_apps))
+    with TestClient(app, client=("127.0.0.1", 12345)) as client:
+        for _ in range(2):
+            marker = tmp_path / "pids"
+            marker.unlink(missing_ok=True)
+            run_id = client.post("/api/pipeline/runs", json={}).json()["id"]
+            pids = _read_pids(marker)
+            reaper.extend(pids)
+            assert client.post(f"/api/pipeline/runs/{run_id}/cancel", json={}).status_code == 202
+            assert app.state.pipeline_runner.wait(10)
+            assert not _wait_gone(pids)
+            run = client.get("/api/pipeline/status").json()["run"]
+            assert run["state"] == "cancelled"
+            assert [s["state"] for s in run["stages"]] == ["done", "cancelled", "skipped", "skipped"]

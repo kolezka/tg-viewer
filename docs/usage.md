@@ -2,6 +2,17 @@
 
 Detailed step-by-step usage and common workflows for `tg-viewer`.
 
+## Background runs
+
+`./tg-viewer webui` (or `make webui`) starts the API and viewer without copying anything. Visit <http://127.0.0.1:5000> on this Mac. A supplied archive loads in the background; `--first` still allows an empty or missing directory. `./tg-viewer webui --run` instead requests a new backup of all accounts on startup. Add `--account ID` to restrict the server and its runs to one numeric local account. Do not combine `--run` with an archive path.
+
+1. On **Dashboard** or **Settings**, click **Choose accounts**. These are local database folders, not identities from Telegram account sync. If the list is empty, check the native Telegram installation, macOS folder access and the server's `--account` filter. Refreshing clears the selection.
+2. Quit Telegram, check one or more accounts, and choose **Run in background**. Only checked account folders are copied and processed. Shared files, including account metadata and logs, are not per-account. Keep the entire snapshot private. A run selection does not filter the independent Inbox or account sync archives.
+3. Follow Backup, Decrypt, Parse and Load archive on the panel. Keep the **server** running; you can close the browser. Approve a macOS Keychain prompt on this Mac if needed. The panel never accepts keys or passwords. If your setup requires a passcode or protected key file, use the [interactive CLI](#step-by-step-usage) and open its exported directory.
+4. A successful run replaces the local view without restarting the server. Failure or **Stop run** keeps the previous view. Subprocesses stop as a group. If an archive read is in progress it can finish before the stop takes effect, but its result is discarded. Files already written remain on disk. A stopped run does not resume automatically.
+
+Runs write fresh snapshots under `$TG_VIEWER_BACKUP_ROOT` (default `apps/tg_pipeline` with the launcher). To reopen one later, pass the inner snapshot or `parsed_data` path. `./tg-viewer full` remains the separate interactive, process-first workflow.
+
 ## Step-by-step usage
 
 ```bash

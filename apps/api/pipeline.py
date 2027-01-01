@@ -8,14 +8,16 @@ paths, ids, message content or keys.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -51,6 +53,7 @@ class StageState(str, Enum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     SKIPPED = "skipped"
 
 
@@ -58,6 +61,7 @@ class RunState(str, Enum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class StageStatus(BaseModel):
@@ -75,6 +79,8 @@ class PipelineRun(BaseModel):
     started_at: datetime
     finished_at: datetime | None = None
     stages: list[StageStatus]
+    account_count: int | None = None
+    cancel_requested: bool = False
 
 
 class ArchiveInfo(BaseModel):
@@ -149,7 +155,8 @@ class RunContext:
     """Mutable per-run paths. Never exposed through the API."""
 
     backup_root: Path
-    account: str | None = None
+    accounts: tuple[str, ...] = ()
+    stop: threading.Event = field(default_factory=threading.Event)
     backup_dir: Path | None = None
     parsed_dir: Path | None = None
 
@@ -158,8 +165,8 @@ class StageExecutor(Protocol):
     def run(self, stage: StageName, context: RunContext) -> None:
         """Run one subprocess stage; raise StageFailed on failure.
 
-        An executor may also define cancel(): stop the running stage and make
-        later run() calls fail. PipelineRunner.shutdown() calls it if present.
+        Long-running stages should honour context.stop. A stopped run never
+        publishes an archive, even if a stage cannot be interrupted.
         """
 
 
@@ -200,8 +207,8 @@ def find_inner_backup_dir(dest: Path) -> Path:
 class SubprocessStageExecutor:
     """Runs the real tg-backup.sh, decrypt and parse commands.
 
-    Each command runs in its own session (process group) so cancel() and a
-    timeout stop the command and everything it spawned.
+    Each command runs in its own process group. Only the worker that spawned
+    it handles stop requests, so a late cancellation cannot kill a later run.
     """
 
     def __init__(
@@ -215,17 +222,6 @@ class SubprocessStageExecutor:
         self.python = python
         self.timeout = timeout
         self.terminate_timeout = terminate_timeout
-        self._lock = threading.Lock()
-        self._proc: subprocess.Popen | None = None
-        self._cancelled = False
-
-    def cancel(self) -> None:
-        """Stop the running command, if any, and refuse to start new ones."""
-        with self._lock:
-            self._cancelled = True
-            proc = self._proc
-        if proc is not None:
-            stop_process_group(proc, self.terminate_timeout)
 
     def run(self, stage: StageName, context: RunContext) -> None:
         if stage is StageName.BACKUP:
@@ -233,8 +229,10 @@ class SubprocessStageExecutor:
             if not script.is_file():
                 raise StageFailed("Backup script is not available in this installation")
             context.backup_root.mkdir(parents=True, exist_ok=True)
-            dest = context.backup_root / f"tg_{_now().astimezone().strftime('%Y-%m-%d_%H-%M-%S')}"
-            self._call(stage, [str(script), str(dest), "--batch"])
+            # Separate rapid retries and different server instances, even in the same second.
+            dest = context.backup_root.resolve() / f"tg_{_now().astimezone():%Y-%m-%d_%H-%M-%S}_{uuid4().hex[:8]}"
+            selection = [f"--only-account={account}" for account in context.accounts]
+            self._call(stage, [str(script), str(dest), "--batch", *selection], context.stop)
             context.backup_dir = find_inner_backup_dir(dest)
             return
         if context.backup_dir is None or not context.backup_dir.is_dir():
@@ -244,36 +242,46 @@ class SubprocessStageExecutor:
             raise StageFailed("Stage is not run as a subprocess")
         if not (self.apps_dir / "tool").is_dir():
             raise StageFailed("Pipeline tools are not available in this installation")
-        cmd = [self.python, "-m", module, str(context.backup_dir.resolve())]
-        if context.account:
-            cmd += ["--account", context.account]
-        self._call(stage, cmd)
+        # Process the isolated snapshot as a set so both tools produce one
+        # complete summary, not one overwritten summary per account.
+        if context.accounts:
+            folders = list(context.backup_dir.glob("account-*"))
+            if ({p.name for p in folders} != {f"account-{a}" for a in context.accounts}
+                    or any(p.is_symlink() or not p.is_dir() for p in folders)):
+                raise StageFailed("Backup does not match the selected accounts")
+        cmd = [self.python, "-m", module, str(context.backup_dir.resolve()), "--redact"]
+        self._call(stage, cmd, context.stop)
         if stage is StageName.PARSE:
             context.parsed_dir = context.backup_dir / "parsed_data"
-
-    def _call(self, stage: StageName, cmd: list[str]) -> None:
-        label = STAGE_LABELS[stage]
-        with self._lock:
-            if self._cancelled:
-                raise StageFailed(f"{label} cancelled") from None
-            try:
-                # Output goes to the server console like the CLI; stdin is closed so
-                # an unexpected prompt fails fast instead of hanging the run.
-                proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL, start_new_session=True)
-            except OSError as exc:
-                raise StageFailed(f"{label} command could not be started ({type(exc).__name__})") from None
-            self._proc = proc
+        # Both CLIs can exit zero after individual account failures.
+        summary = "decrypted_data/decrypt_summary.json" if stage is StageName.DECRYPT else "parsed_data/summary.json"
         try:
-            try:
-                returncode = proc.wait(self.timeout)
-            except subprocess.TimeoutExpired:
+            results = json.loads((context.backup_dir / summary).read_bytes())["accounts"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise StageFailed(f"{STAGE_LABELS[stage]} did not produce a readable summary") from None
+        if (not isinstance(results, dict) or not results
+                or (context.accounts and set(results) != set(context.accounts))
+                or any(not isinstance(r, dict) or "error" in r or
+                       (stage is StageName.DECRYPT and r.get("status") != "success") for r in results.values())):
+            raise StageFailed(f"{STAGE_LABELS[stage]} did not complete for every account")
+
+    def _call(self, stage: StageName, cmd: list[str], stop: threading.Event) -> None:
+        label = STAGE_LABELS[stage]
+        if stop.is_set():
+            raise StageFailed(f"{label} cancelled")
+        try:
+            proc = subprocess.Popen(cmd, cwd=self.apps_dir, stdin=subprocess.DEVNULL, start_new_session=True,
+                                    env={**os.environ, "TG_REDACT": "1"})
+        except OSError as exc:
+            raise StageFailed(f"{label} command could not be started ({type(exc).__name__})") from None
+        deadline = time.monotonic() + self.timeout if self.timeout is not None else None
+        while proc.poll() is None:
+            remaining = deadline - time.monotonic() if deadline is not None else 0.25
+            if remaining <= 0 or stop.wait(min(remaining, 0.25)):
                 stop_process_group(proc, self.terminate_timeout)
-                raise StageFailed(f"{label} command timed out") from None
-        finally:
-            with self._lock:
-                self._proc = None
-        if returncode != 0:
-            raise StageFailed(f"{label} command exited with status {returncode}")
+                raise StageFailed(f"{label} cancelled" if stop.is_set() else f"{label} command timed out")
+        if proc.returncode != 0:
+            raise StageFailed(f"{label} command exited with status {proc.returncode}")
 
 
 def _archive_has_content(state: AppState) -> bool:
@@ -301,14 +309,20 @@ class PipelineRunner:
         self.backup_root = Path(backup_root)
         self.archive_loader = archive_loader
         self.on_archive_loaded = on_archive_loaded
-        self.account = account
+        self.account = account.removeprefix("account-") if account else None
         self._lock = threading.Lock()
         self._runs: deque[PipelineRun] = deque(maxlen=history_limit)
         self._active: PipelineRun | None = None
         self._thread: threading.Thread | None = None
         self._shutting_down = False
+        self._stop = threading.Event()
 
-    def start(self) -> PipelineRun:
+    def start(self, accounts: tuple[str, ...] = (), *, archive: Path | None = None) -> PipelineRun:
+        if self.account is not None:
+            if accounts and accounts != (self.account,):
+                raise ValueError("Selection outside the server account scope")
+            accounts = (self.account,)
+        stages = STAGE_ORDER if archive is None else (StageName.LOAD_ARCHIVE,)
         with self._lock:
             if self._shutting_down:
                 raise RunnerShutDownError("The server is shutting down")
@@ -318,12 +332,15 @@ class PipelineRunner:
                 id=uuid4().hex,
                 state=RunState.RUNNING,
                 started_at=_now(),
-                stages=[StageStatus(name=s, label=STAGE_LABELS[s]) for s in STAGE_ORDER],
+                stages=[StageStatus(name=s, label=STAGE_LABELS[s]) for s in stages],
+                account_count=len(accounts) or None,
             )
             self._active = run
             self._runs.append(run)
             snapshot = run.model_copy(deep=True)
-            self._thread = threading.Thread(target=self._execute, args=(run,), name="pipeline-run", daemon=True)
+            context = RunContext(self.backup_root, accounts, parsed_dir=archive)
+            self._stop = context.stop
+            self._thread = threading.Thread(target=self._execute, args=(run, context), name="pipeline-run", daemon=True)
             self._thread.start()
         return snapshot
 
@@ -347,56 +364,65 @@ class PipelineRunner:
         thread.join(timeout)
         return not thread.is_alive()
 
+    def cancel(self, run_id: str) -> PipelineRun | None:
+        with self._lock:
+            if self._active is None or self._active.id != run_id:
+                return None
+            self._active.cancel_requested = True
+            self._stop.set()
+            return self._active.model_copy(deep=True)
+
     def shutdown(self, timeout: float = 15.0) -> bool:
-        """Cancel the active run (terminate, wait, kill its process group) and
-        refuse new runs. The run ends failed with a cancellation reason.
-        True when the run thread has exited."""
         with self._lock:
             self._shutting_down = True
-        cancel = getattr(self.executor, "cancel", None)
-        if cancel is not None:
-            cancel()
+            self._stop.set()
         return self.wait(timeout)
 
-    def _set(self, run: PipelineRun, index: int, **changes) -> None:
-        with self._lock:
-            stage = run.stages[index]
-            for key, value in changes.items():
-                setattr(stage, key, value)
-
-    def _execute(self, run: PipelineRun) -> None:
-        context = RunContext(backup_root=self.backup_root, account=self.account)
-        failed = False
-        try:
-            for index, stage in enumerate(STAGE_ORDER):
-                if failed:
-                    self._set(run, index, state=StageState.SKIPPED)
-                    continue
-                self._set(run, index, state=StageState.RUNNING, started_at=_now())
-                try:
-                    if stage is StageName.LOAD_ARCHIVE:
-                        self._load_archive(context)
-                    else:
-                        self.executor.run(stage, context)
-                except StageFailed as exc:
-                    reason = exc.reason
-                    failed = True
-                except Exception as exc:  # noqa: BLE001 - recorded as a redacted stage failure
-                    reason = f"Unexpected error in {STAGE_LABELS[stage]} stage ({type(exc).__name__})"
-                    failed = True
-                if failed and self._shutting_down:
-                    reason = f"{STAGE_LABELS[stage]} cancelled because the server is shutting down"
-                if failed:
-                    self._set(run, index, state=StageState.FAILED, finished_at=_now(), failure_reason=redact_reason(reason))
-                else:
-                    self._set(run, index, state=StageState.DONE, finished_at=_now())
-        finally:
+    def _execute(self, run: PipelineRun, context: RunContext) -> None:
+        opening = context.parsed_dir is not None
+        for index, stage in enumerate(run.stages):
             with self._lock:
-                run.state = RunState.FAILED if failed else RunState.SUCCEEDED
-                run.finished_at = _now()
-                self._active = None
+                stage.state = StageState.RUNNING
+                stage.started_at = _now()
+            reason = None
+            candidate = None
+            try:
+                if not context.stop.is_set():
+                    if stage.name is StageName.LOAD_ARCHIVE:
+                        candidate = self._load_archive(context, opening)
+                    else:
+                        self.executor.run(stage.name, context)
+            except StageFailed as exc:
+                reason = exc.reason
+            except (Exception, SystemExit) as exc:  # The CLI loader can exit for an absent account.
+                reason = f"Unexpected error in {stage.label} stage ({type(exc).__name__})"
 
-    def _load_archive(self, context: RunContext) -> None:
+            # Cancellation, publishing and marking a run finished share one
+            # lock. Once cancellation is accepted the old archive must win.
+            with self._lock:
+                if context.stop.is_set() and self._shutting_down:
+                    reason = f"{stage.label} cancelled because the server is shutting down"
+                stage.finished_at = _now()
+                if run.cancel_requested:
+                    stage.state = StageState.CANCELLED
+                    run.state = RunState.CANCELLED
+                elif reason is not None:
+                    stage.state = StageState.FAILED
+                    stage.failure_reason = redact_reason(reason)
+                    run.state = RunState.FAILED
+                else:
+                    stage.state = StageState.DONE
+                    if candidate is None:
+                        continue
+                    self.on_archive_loaded(candidate)
+                    run.state = RunState.SUCCEEDED
+                for later in run.stages[index + 1:]:
+                    later.state = StageState.SKIPPED
+                run.finished_at = stage.finished_at
+                self._active = None
+                return
+
+    def _load_archive(self, context: RunContext, opening: bool) -> AppState:
         parsed = context.parsed_dir
         if parsed is None and context.backup_dir is not None:
             parsed = context.backup_dir / "parsed_data"
@@ -405,7 +431,15 @@ class PipelineRunner:
         state = self.archive_loader(parsed, self.account)
         if not _archive_has_content(state):
             raise StageFailed("Parsed data contains no accounts")
-        self.on_archive_loaded(state)
+        # Opening a supplied export keeps the usual per-account diagnostics;
+        # a new run may only replace the current view with a complete result.
+        if not opening:
+            if (state.invalid_accounts or state.invalid_legacy_master or state.invalid_legacy_databases
+                    or state.invalid_media_location):
+                raise StageFailed("Parsed archive is incomplete or unreadable")
+            if context.accounts and set(state.databases) != {f"account-{a}" for a in context.accounts}:
+                raise StageFailed("Parsed archive does not match the selected accounts")
+        return state
 
 
 from api.capture import CaptureStatus  # noqa: E402 - capture imports helpers from this module

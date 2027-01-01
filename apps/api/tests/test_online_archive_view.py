@@ -237,7 +237,7 @@ def test_webui_first_browses_existing_sync_without_a_local_snapshot(settings, tm
     executor = FakeExecutor(parsed_source=UI_FIXTURE_DIR)
     gate = executor.block('parse')
     with TestClient(create_app(webui_first=True, settings_path=settings, stage_executor=executor,
-                               backup_root=tmp_path / 'runs')) as client:
+                               backup_root=tmp_path / 'runs'), client=("127.0.0.1", 12345)) as client:
         response = client.get('/api/messages', params={'source': 'online', 'search': 'zebra'})
         assert response.status_code == 200, response.text
         assert response.json()['total'] == 2

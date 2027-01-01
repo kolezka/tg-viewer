@@ -1,5 +1,6 @@
 <script lang="ts">
   import { clockTime, pipeline, stageDuration } from "../lib/pipeline.svelte";
+  import PipelineControls from "./PipelineControls.svelte";
   import CaptureStatus from "./CaptureStatus.svelte";
 
   // Shown before any run exists, so the four stages are visible as Waiting.
@@ -10,19 +11,17 @@
     running: "Running",
     done: "Done",
     failed: "Failed",
+    cancelled: "Stopped",
     skipped: "Skipped",
   };
 
   let run = $derived(pipeline.run);
-  let summary = $derived(
-    !run
-      ? "No pipeline run since the server started."
-      : run.state === "running"
-        ? `Run started ${clockTime(run.started_at)}.`
-        : run.state === "failed"
-          ? `Last run failed. Started ${clockTime(run.started_at)}, finished ${clockTime(run.finished_at)}.`
-          : `Last run finished ${clockTime(run.finished_at)}.`,
-  );
+  let summary = $derived(!run
+    ? "Start a local snapshot when you’re ready."
+    : run.state === "running" ? `Started ${clockTime(run.started_at)}. You can keep browsing.`
+    : run.state === "cancelled" ? `Stopped ${clockTime(run.finished_at)}. No new archive loaded.`
+    : run.state === "failed" ? `Failed ${clockTime(run.finished_at)}. No new archive loaded.`
+    : `Archive loaded ${clockTime(run.finished_at)}.`);
 </script>
 
 <section class="card" id="pipeline-panel" aria-labelledby="pipeline-heading">
@@ -30,7 +29,11 @@
     <h2 id="pipeline-heading">Pipeline status</h2>
     <span class="badge" class:danger={run?.state === "failed"}>{pipeline.label}</span>
   </div>
-  <p class="muted" role="status">{summary}</p>
+  <p class="muted" role="status">
+    {summary}
+    {#if run?.account_count}{run.account_count} {run.account_count === 1 ? "account" : "accounts"}.{/if}
+  </p>
+  <PipelineControls />
   {#if pipeline.error}
     <p class="error" role="alert">Could not read /api/pipeline/status: {pipeline.error}</p>
   {/if}
@@ -61,16 +64,16 @@
       {/each}
     {/if}
   </ol>
-  <small class="muted">
-    Failure reasons are redacted by the server: no paths, ids, keys or message text.
-    Start a run from <a href="#/settings">Settings</a>.
-  </small>
   <div class="capture-block">
     <CaptureStatus />
   </div>
 </section>
 
 <style>
+  #pipeline-panel {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .head {
     display: flex;
     align-items: center;

@@ -52,8 +52,11 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const api = {
   stats: () => request<Schemas["Stats"]>("/api/stats"),
   pipelineStatus: () => request<Schemas["PipelineStatus"]>("/api/pipeline/status"),
-  // Starts Backup, Decrypt, Parse and Load archive. 409 while a run is active.
-  startPipelineRun: () => request<Schemas["PipelineRun"]>("/api/pipeline/runs", json("POST", {})),
+  pipelineAccounts: () => request<Schemas["PipelineAccount"][]>("/api/pipeline/accounts"),
+  startPipelineRun: (accounts: string[]) =>
+    request<Schemas["PipelineRun"]>("/api/pipeline/runs", json("POST", { accounts })),
+  cancelPipelineRun: (id: string) =>
+    request<Schemas["PipelineRun"]>(`/api/pipeline/runs/${encodeURIComponent(id)}/cancel`, json("POST", {})),
   collectionSettings: () => request<Schemas["CollectionSettings"]>("/api/settings/collection"),
   saveCollectionSettings: (settings: Schemas["CollectionSettings"]) =>
     request<Schemas["CollectionSettings"]>("/api/settings/collection", json("PUT", settings)),

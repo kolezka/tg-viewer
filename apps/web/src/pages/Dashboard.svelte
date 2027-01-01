@@ -4,7 +4,6 @@
   import { Resource } from "../lib/resource.svelte";
   import { pipeline } from "../lib/pipeline.svelte";
   import { conversationHref, isOnline, isRecovered, peerIndex, type Chat, type Row } from "../lib/searchSession";
-  import ArchiveNotLoaded from "../components/ArchiveNotLoaded.svelte";
   import PipelinePanel from "../components/PipelinePanel.svelte";
 
   const TOP_CONVERSATIONS = 6;
@@ -60,7 +59,9 @@
 
 <div class="stack dash">
   {#if !available}
-    <ArchiveNotLoaded />
+    {#if pipeline.online?.state === "error"}
+      <p class="error" role="alert">Online archive error: {pipeline.online.error}</p>
+    {/if}
   {:else if stats.loading && !stats.data}
     <p class="status" role="status">Loading archive totals…</p>
   {:else if stats.error}

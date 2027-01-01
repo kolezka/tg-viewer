@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -69,7 +70,7 @@ def run(tree: Path, *args: str, env_extra: dict[str, str] | None = None):
            if k not in {"TG_REDACT", "TG_VIEWER_INBOX", "TG_DEVICE_KEY", "TG_ACCOUNT_RAW"}}
     env.update(TG_TEST_LOG=str(log), TG_VENV_DIR=str(tree.parent / "selected venv"))
     env.update(env_extra or {})
-    proc = subprocess.run(["bash", str(tree / "tg-viewer"), *args], capture_output=True, text=True,
+    proc = subprocess.run(["bash", str(tree / "tg-viewer"), *args], check=False, capture_output=True, text=True,
                           cwd=tree.parent, env=env, stdin=subprocess.DEVNULL, timeout=60)
     calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     return proc, calls
@@ -176,9 +177,65 @@ def test_webui_still_passes_host_port_account(tree, tmp_path):
     proc, calls = run(tree, "webui", str(data), "--port", "5123", "--host", "127.0.0.2", "--account", "7")
     assert proc.returncode == 0, proc.stderr
     argv = calls[0]["argv"]
+    assert argv[0] == str(data)
+    assert "--webui-first" not in argv and "--run-pipeline" not in argv
     assert argv[argv.index("--port") + 1] == "5123"
     assert argv[argv.index("--host") + 1] == "127.0.0.2"
     assert argv[argv.index("--account") + 1] == "7"
+
+
+def test_webui_without_local_tools_starts_without_a_snapshot(tree):
+    shutil.rmtree(tree / "apps/tool")
+    proc, calls = run(tree, "webui")
+    assert proc.returncode == 0, proc.stderr
+    assert [c["module"] for c in calls] == ["api"]
+
+
+def test_webui_run_requests_only_api_startup_and_no_implicit_inbox(tree):
+    (tree / "dm_inbox").mkdir()
+    proc, calls = run(tree, "webui", "--run", "--account", "account-42", "--port", "5123")
+    assert proc.returncode == 0, proc.stderr
+    assert calls == [{"module": "api", "python": "selected", "inbox": None,
+                      "argv": ["--webui-first", "--run-pipeline", "--host", "127.0.0.1",
+                               "--port", "5123", "--account", "42"]}]
+
+
+@pytest.mark.parametrize("args,reason", [
+    (["webui", "--run", "."], "data directory"),
+    (["--run", "full"], "only with 'webui'"),
+    (["webui", "--run", "--password-file", "missing"], "does not use --device-key"),
+    (["webui", "--run", "--account", "unknown"], "numeric --account"),
+])
+def test_invalid_run_combinations_rejected_before_launch(tree, args, reason):
+    proc, calls = run(tree, *args)
+    assert proc.returncode != 0 and reason in proc.stderr, proc.stderr
+    assert calls == []
+
+
+def test_explicit_missing_dir_requires_first_flag(tree, tmp_path):
+    proc, calls = run(tree, "webui", "missing", "--redact")
+    assert proc.returncode != 0 and "Data directory not found" in proc.stderr
+    assert "missing" not in proc.stderr and calls == []
+    proc, calls = run(tree, "webui", "--webui-first", "missing")
+    assert proc.returncode == 0, proc.stderr
+    assert calls[0]["argv"][:2] == [str(tmp_path / "missing"), "--webui-first"]
+
+
+@pytest.mark.parametrize("data", [None, "saved export", "--run"])
+def test_make_webui_optional_data_never_requests_a_run(tree, tmp_path, data):
+    log = tmp_path / "calls.jsonl"
+    args = ["make", "-f", str(REPO / "Makefile"), "webui", "ACCOUNT=42"]
+    if data:
+        (tree / data).mkdir()
+        args.append(f"DATA={data}")
+    proc = subprocess.run(args, cwd=tree, check=False, capture_output=True, text=True, timeout=30,
+                          env={"PATH": os.environ["PATH"], "TG_TEST_LOG": str(log),
+                               "TG_VENV_DIR": str(tmp_path / "selected venv")})
+    assert proc.returncode == 0, proc.stderr
+    call = json.loads(log.read_text())
+    assert call["module"] == "api"
+    assert call["argv"] == [str(tree / data) if data else "--webui-first",
+                            "--host", "127.0.0.1", "--port", "5000", "--account", "42"]
 
 
 # ── default DM archive exposure in the web UI ─────────────────────────────────
@@ -219,13 +276,14 @@ def test_inherited_tg_viewer_inbox_is_honoured(tree, tmp_path):
     assert calls[0]["inbox"] == "/x/inbox"
 
 
-def test_webui_first_keeps_account_interpreter_and_explicit_inbox(tree, tmp_path):
+@pytest.mark.parametrize("flags", [[], ["--first"], ["--webui-first"]])
+def test_webui_first_keeps_account_interpreter_and_explicit_inbox(tree, tmp_path, flags):
     (tree / 'dm_inbox').mkdir()
-    proc, calls = run(tree, 'webui', '--first', '--account', 'account-7', '--inbox', 'chosen inbox')
+    proc, calls = run(tree, 'webui', *flags, '--account', 'account-7', '--inbox', 'chosen inbox')
     assert proc.returncode == 0, proc.stderr
     assert calls == [{'module': 'api', 'python': 'selected', 'inbox': str(tmp_path / 'chosen inbox'),
                       'argv': ['--webui-first', '--host', '127.0.0.1', '--port', '5000', '--account', '7']}]
-    proc, calls = run(tree, 'webui', '--first')
+    proc, calls = run(tree, 'webui', *flags)
     assert proc.returncode == 0 and calls[0]['inbox'] is None
 
 
@@ -241,15 +299,64 @@ def test_inherited_relative_inbox_is_resolved_before_chdir(tree, tmp_path):
     assert calls[0]['inbox'] == str(tmp_path / 'saved inbox')
 
 
-def test_upgrade_replaces_the_react_bundle_once(tree, tmp_path):
+@pytest.mark.parametrize("mount", ["root", "app"])
+def test_upgrade_replaces_unscoped_bundle_once(tree, tmp_path, mount):
     index = tree / 'apps/web/dist/index.html'
-    index.write_text('<div id="root"></div>')
+    index.write_text(f'<div id="{mount}"></div>')
     bun = tmp_path / 'bun'
-    bun.write_text('#!/bin/sh\nif [ "$1" = run ]; then echo \'<div id="app"></div>\' > dist/index.html; fi\n')
+    bun.write_text('#!/bin/sh\nif [ "$1" = run ]; then echo \'<div id="app" data-pipeline="selection"></div>\' > dist/index.html; fi\n')
     bun.chmod(0o755)
     proc, _ = run(tree, 'webui', '--first', env_extra={'PATH': f'{tmp_path}:{os.environ["PATH"]}'})
     assert proc.returncode == 0, proc.stderr
-    assert 'id="app"' in index.read_text()
+    assert 'data-pipeline="selection"' in index.read_text()
     bun.write_text('#!/bin/sh\nexit 1\n')
     proc, _ = run(tree, 'webui', '--first', env_extra={'PATH': f'{tmp_path}:{os.environ["PATH"]}'})
     assert proc.returncode == 0, proc.stderr
+
+
+@pytest.fixture
+def api_cli(monkeypatch):
+    import api.__main__ as entry
+
+    create, serve = Mock(), Mock()
+    monkeypatch.setattr(entry, "create_app", create)
+    monkeypatch.setattr(entry.uvicorn, "run", serve)
+
+    def invoke(*args):
+        monkeypatch.setattr(sys, "argv", ["api", *args])
+        entry.main()
+        serve.assert_called_once_with(create.return_value, host="127.0.0.1", port=5000, log_level="info")
+        return create.call_args
+
+    return invoke
+
+
+@pytest.mark.parametrize("flags,run_pipeline", [
+    ([], False), (["--first"], False), (["--webui-first"], False), (["--run-pipeline"], True),
+])
+def test_api_empty_start_runs_only_on_explicit_request(api_cli, flags, run_pipeline):
+    call = api_cli(*flags)
+    assert call.args == (None,)
+    assert call.kwargs["webui_first"] is True
+    assert call.kwargs.get("background_load") is True
+    assert call.kwargs["run_pipeline"] is run_pipeline
+    assert call.kwargs["inbox_dir"] is None
+
+
+def test_api_explicit_dir_loads_in_background_with_scope_and_redaction(api_cli, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("TG_REDACT", "1")
+    call = api_cli(str(tmp_path), "--inbox", "chosen", "--account", "789123")
+    assert call.args == (str(tmp_path),)
+    assert call.kwargs.get("background_load") is True and call.kwargs["webui_first"] is False
+    assert call.kwargs["run_pipeline"] is False
+    assert call.kwargs["account"] == "789123" and call.kwargs["inbox_dir"] == "chosen"
+    out = capsys.readouterr().out
+    assert "789123" not in out and str(tmp_path) not in out
+
+
+@pytest.mark.parametrize("flags,code", [(["--run-pipeline", "."], 2), (["--run-p"], 2), (["missing"], 1)])
+def test_api_rejects_conflicting_or_incomplete_arguments(api_cli, monkeypatch, tmp_path, flags, code):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        api_cli(*flags)
+    assert exc.value.code == code

@@ -390,6 +390,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pipeline/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pipeline Accounts */
+        get: operations["pipeline_accounts_api_pipeline_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pipeline/runs": {
         parameters: {
             query?: never;
@@ -402,6 +419,23 @@ export interface paths {
         put?: never;
         /** Start Pipeline Run */
         post: operations["start_pipeline_run_api_pipeline_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pipeline/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Pipeline Run */
+        post: operations["cancel_pipeline_run_api_pipeline_runs__run_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1283,6 +1317,13 @@ export interface components {
              */
             state: "absent" | "ok" | "error";
         };
+        /** PipelineAccount */
+        PipelineAccount: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
         /** PipelineHistory */
         PipelineHistory: {
             /** Runs */
@@ -1290,6 +1331,13 @@ export interface components {
         };
         /** PipelineRun */
         PipelineRun: {
+            /** Account Count */
+            account_count?: number | null;
+            /**
+             * Cancel Requested
+             * @default false
+             */
+            cancel_requested: boolean;
             /** Finished At */
             finished_at?: string | null;
             /** Id */
@@ -1302,6 +1350,11 @@ export interface components {
              */
             started_at: string;
             state: components["schemas"]["RunState"];
+        };
+        /** PipelineStart */
+        PipelineStart: {
+            /** Accounts */
+            accounts?: string[];
         };
         /** PipelineStatus */
         PipelineStatus: {
@@ -1327,7 +1380,7 @@ export interface components {
          * RunState
          * @enum {string}
          */
-        RunState: "running" | "succeeded" | "failed";
+        RunState: "running" | "succeeded" | "failed" | "cancelled";
         /**
          * StageName
          * @enum {string}
@@ -1337,7 +1390,7 @@ export interface components {
          * StageState
          * @enum {string}
          */
-        StageState: "waiting" | "running" | "done" | "failed" | "skipped";
+        StageState: "waiting" | "running" | "done" | "failed" | "cancelled" | "skipped";
         /** StageStatus */
         StageStatus: {
             /** Failure Reason */
@@ -2330,6 +2383,26 @@ export interface operations {
             };
         };
     };
+    pipeline_accounts_api_pipeline_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineAccount"][];
+                };
+            };
+        };
+    };
     pipeline_history_api_pipeline_runs_get: {
         parameters: {
             query?: never;
@@ -2357,7 +2430,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineStart"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -2382,12 +2459,52 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
             /** @description The server is shutting down */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cancel_pipeline_run_api_pipeline_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

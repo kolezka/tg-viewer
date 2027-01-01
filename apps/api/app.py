@@ -130,6 +130,8 @@ def create_app(
     inbox_dir: str | Path | None = None,
     *,
     webui_first: bool = False,
+    background_load: bool = False,
+    run_pipeline: bool = False,
     backup_root: str | Path | None = None,
     stage_executor: StageExecutor | None = None,
     settings_path: str | Path | None = None,
@@ -153,6 +155,10 @@ def create_app(
     empty; local-only endpoints answer 503 until a pipeline run loads one.
     An existing sync archive and the separately configured Inbox remain readable.
 
+    `background_load` opens the supplied data through the same single-flight
+    worker as a UI run, without blocking HTTP startup. `run_pipeline` explicitly
+    requests a fresh backup instead. Neither is implicit for embedded callers.
+
     `restore_capture` (the CLI sets it) starts local change capture at boot
     when the persisted `local_change_capture` flag is true. Off by default so
     importing the app, exporting OpenAPI or a test client never starts it.
@@ -166,6 +172,11 @@ def create_app(
     loopback names and $TG_VIEWER_ALLOWED_HOSTS; see resolve_allowed_hosts.
     Every other Host gets 400, which blocks DNS rebinding.
     """
+
+    if run_pipeline and data_dir is not None:
+        raise ValueError("Pass an existing archive or start a pipeline, not both")
+    if account is not None and not account.removeprefix("account-"):
+        raise ValueError("An account scope cannot be empty")
 
     def _restore_capture(app: FastAPI) -> None:
         if not restore_capture:
@@ -189,8 +200,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        if webui_first and (data_dir is None or not _has_parsed_data(Path(data_dir))):
+        if run_pipeline:
             app.state.app_state = AppState(archive_loaded=False)
+            app.state.pipeline_runner.start()
+        elif webui_first and (data_dir is None or not _has_parsed_data(Path(data_dir))):
+            app.state.app_state = AppState(archive_loaded=False)
+        elif background_load and data_dir is not None:
+            app.state.app_state = AppState(archive_loaded=False)
+            app.state.pipeline_runner.start(archive=Path(data_dir))
         elif data_dir is not None:
             app.state.app_state = load_telegram_data(data_dir, account=account)
         else:
@@ -250,6 +267,8 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def _validation_errors(request: Request, exc: RequestValidationError):
+        if request.url.path == "/api/pipeline/runs":
+            return JSONResponse({"detail": "Invalid pipeline request or account selection"}, status_code=422)
         # Login bodies carry api_hash, codes and passwords: never echo submitted input.
         if request.url.path.startswith("/api/account-sync/"):
             errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
