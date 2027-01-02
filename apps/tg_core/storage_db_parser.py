@@ -31,6 +31,7 @@ gone. That's the forensic signal this module exists to produce.
 """
 from __future__ import annotations
 
+import errno
 import sqlite3
 import struct
 from contextlib import closing
@@ -83,15 +84,19 @@ def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
     `source` is the tag stamped on each returned entry — typically
     "storage" or "cache-storage". Robust to missing tables / corrupt rows.
     """
-    if not db_path.is_file():
-        return []
-
-    # Reading a WAL database rewrites its -shm file even with mode=ro.
     try:
+        if not db_path.is_file():
+            return []
+        # Reading a WAL database rewrites its -shm file even with mode=ro.
         with database_copy(db_path) as working_db, closing(sqlite3.connect(working_db)) as conn:
             rows = conn.execute("SELECT value FROM t15").fetchall()
-    except sqlite3.Error as exc:
-        print(f"    storage_db_parser: cannot read t15 in {db_path}: {exc}")
+    except (OSError, sqlite3.Error) as exc:
+        # Exception text can include both the backup and temporary file paths.
+        label = source if source in ("storage", "cache-storage") else "unknown"
+        reason = "SQLite error"
+        if isinstance(exc, OSError):
+            reason = errno.errorcode.get(exc.errno, "I/O error")
+        print(f"    storage_db_parser: skipping {label} catalog ({reason})")
         return []
 
     entries: list[dict[str, Any]] = []
