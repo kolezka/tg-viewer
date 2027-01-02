@@ -10,12 +10,13 @@ import logging
 import sqlite3
 import time
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from api.account_sync import ACCOUNT_DIR_NAME, AccountSyncManager, LIVE_SOURCE
-from api.account_sync_fake import FakeDialog, FakeTelegramWorld
+from api.account_sync import ACCOUNT_DIR_NAME, AccountSyncManager, LIVE_SOURCE, SYNC_SOURCE
+from api.account_sync_fake import FakeDialog, FakeTelegramClient, FakeTelegramWorld
 from api.app import create_app
 from tg_core import archive_store as store
 
@@ -133,6 +134,41 @@ def test_edit_keeps_the_prior_version(mk):
     assert q(m, "SELECT edit_date FROM message_meta WHERE peer=? AND message_id=3", str(FRIEND)) == [(1_800_000_003,)]
 
 
+@pytest.mark.parametrize("kind, edit_date", [("new", None), ("edit", 1_800_000_000), ("edit", 1_800_000_003)])
+def test_queued_message_cannot_undo_newer_history(mk, monkeypatch, kind, edit_date):
+    w = world(dialogs=[FakeDialog(FRIEND, "Friend", [3])], texts={(FRIEND, 3): "snapshot"},
+              media={(FRIEND, 3): {"kind": "document", "name": "current.pdf"}})
+    m = mk(w)
+    old = w.message(FRIEND, 3)
+    old.message, old.edit_date, old.file.name = "queued", edit_date, "obsolete.pdf"
+    original = FakeTelegramClient.get_messages
+
+    async def get_messages(client, entity, limit, **kw):
+        # A delayed event during the request is drained after the response.
+        monkeypatch.setattr(FakeTelegramClient, "get_messages", original)
+        handler = dict(client.handlers)[kind]
+        await handler(SimpleNamespace(chat_id=FRIEND, message=old))
+        return await original(client, entity, limit, **kw)
+
+    monkeypatch.setattr(FakeTelegramClient, "get_messages", get_messages)
+    listen(m, w)
+    w.send(FRIEND, 4, "barrier")
+    wait_for(lambda: text_of(m, FRIEND, 4) == "barrier")
+    assert q(m, "SELECT text, source, edit_date, media_name FROM messages JOIN message_meta "
+                "USING(account,peer,message_id) WHERE message_id=3") == [
+        ("snapshot", SYNC_SOURCE, 1_800_000_003, "current.pdf")]
+    assert q(m, "SELECT text FROM prior_observations") == [("queued",)]
+
+    # A subsequent same-second edit is legitimate. A delayed older edit is not.
+    w.edit(FRIEND, 3, "after snapshot")
+    old.edit_date = 1_800_000_001
+    w.clients[-1].emit("edit", SimpleNamespace(chat_id=FRIEND, message=old))
+    w.send(FRIEND, 5, "second barrier")
+    wait_for(lambda: text_of(m, FRIEND, 5) == "second barrier")
+    assert text_of(m, FRIEND, 3) == "after snapshot"
+    assert q(m, "SELECT text FROM prior_observations ORDER BY sequence") == [("queued",), ("snapshot",)]
+
+
 def test_deletion_is_marked_not_removed(mk):
     w = world()
     m = mk(w)
@@ -213,6 +249,61 @@ def test_telethon_auto_reconnect_triggers_catch_up(mk):
     w.send(FRIEND, 8, "missed")
     w.auto_reconnect()
     wait_for(lambda: text_of(m, FRIEND, 8) == "missed")
+
+
+def test_reconnect_resumes_below_partial_page_despite_live_message(mk, monkeypatch):
+    w = world(dialogs=[FakeDialog(FRIEND, "Friend", [1, 2, 3]), FakeDialog(GROUP, "Empty", [])])
+    m = mk(w, connection_check_interval=60)
+    listen(m, w)
+    client = w.clients[-1]
+    original = client.get_messages
+
+    async def get_messages(entity, limit, *, offset_id=0, min_id=0):
+        if entity.id == FRIEND and offset_id == 7:
+            w.flood_once[FRIEND] = 10_000
+            monkeypatch.setattr(client, "get_messages", original)
+        return await original(entity, limit, offset_id=offset_id, min_id=min_id)
+
+    monkeypatch.setattr(client, "get_messages", get_messages)
+    w.drop_connection()
+    for i in range(4, 10):
+        w.send(FRIEND, i)
+    w.send(GROUP, 8)
+    w.auto_reconnect()
+    wait_for(lambda: m.status().observation_gaps == 1 and not m.status().reconnecting)
+    gap = q(m, "SELECT reason, peer, after_message_id FROM observation_gaps")
+    w.send(FRIEND, 11, "live")
+    wait_for(lambda: text_of(m, FRIEND, 11) == "live")
+    w.drop_connection()
+    w.auto_reconnect()
+    w.send(FRIEND, 12, "barrier")
+    wait_for(lambda: text_of(m, FRIEND, 12) == "barrier")
+    assert q(m, "SELECT message_id FROM messages WHERE peer=? ORDER BY message_id", str(FRIEND)) == [
+        (i,) for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12]]
+    assert gap == [("catch_up_failed", str(FRIEND), 3)]
+    assert text_of(m, GROUP, 8) == w.text(GROUP, 8)
+
+
+def test_reconnect_resumes_new_chat_and_does_not_count_replayed_rows(mk):
+    w = world(dialogs=[FakeDialog(FRIEND, "Friend", [1, 2, 3])])
+    m = mk(w, connection_check_interval=60)
+    listen(m, w)
+    w.send(FRIEND, 5)
+    w.dialogs.append(FakeDialog(OTHER, "While listening", []))
+    w.send(OTHER, 1)
+    wait_updates(m, 2)
+    w.drop_connection()
+    w.auto_reconnect()
+    w.delete(FRIEND, [1])  # FIFO barrier, not a row history might fetch
+    wait_for(lambda: q(m, "SELECT message_id FROM message_deletions") == [(1,)])
+    wait_updates(m, 3)
+    assert m.status().live_updates == 3
+    w.drop_connection()
+    w.send(OTHER, 2, "offline")
+    w.auto_reconnect()
+    w.delete(FRIEND, [2])
+    wait_for(lambda: q(m, "SELECT COUNT(*) FROM message_deletions") == [(2,)])
+    assert text_of(m, OTHER, 2) == "offline"
 
 
 def test_failed_catch_up_is_recorded_as_a_gap(mk):

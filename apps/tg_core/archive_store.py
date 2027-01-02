@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 from pathlib import Path
+from typing import NamedTuple
 
 
 _APPLICATION_ID = 0x54474152
@@ -57,6 +58,11 @@ _V3_TABLES = '''
     CREATE TABLE live_sync_state(account TEXT PRIMARY KEY, listening_until INTEGER NOT NULL);
 '''
 
+# Additive v3 state. A live message is not evidence that we read everything below it.
+_CATCH_UP_TABLE = '''CREATE TABLE IF NOT EXISTS catch_up_progress(
+    account TEXT NOT NULL, peer TEXT NOT NULL, after_id INTEGER NOT NULL,
+    offset_id INTEGER NOT NULL, top_id INTEGER NOT NULL, PRIMARY KEY(account,peer))'''
+
 
 def create_archive(path: Path) -> sqlite3.Connection:
     """Create a private archive; never initialize an existing database in place."""
@@ -69,6 +75,7 @@ def create_archive(path: Path) -> sqlite3.Connection:
             PRAGMA user_version={_VERSION};
             {_V2_SCHEMA}
             {_V3_TABLES}
+            {_CATCH_UP_TABLE};
             COMMIT;
         ''')
         return db
@@ -84,7 +91,7 @@ def check_archive_version(db):
 
 
 def migrate_archive(db) -> int:
-    """Upgrade a v2 archive to v3 in one transaction. Returns the version found."""
+    """Upgrade v2 or add missing v3 progress state. Returns the version found."""
     if db.in_transaction:
         raise ValueError('migration requires a dedicated transaction')
     db.execute('BEGIN IMMEDIATE')
@@ -96,6 +103,7 @@ def migrate_archive(db) -> int:
                 if statement.strip():
                     db.execute(statement)
             db.execute(f'PRAGMA user_version={_VERSION}')
+        db.execute(_CATCH_UP_TABLE)
         db.commit()
         return found
     except BaseException:
@@ -109,17 +117,20 @@ def _require_live_schema(db):
         raise ValueError('live updates need a version 3 archive')
 
 
-def _write_observations(db, account, peer, rows, source, observed_at):
+def _write_observations(db, account, peer, rows, source, observed_at, meta=None):
+    stale = _write_meta(db, account, peer, meta) if meta else set()
+
     def validated_rows():
         for msg_id, text in rows:
             if type(msg_id) is not int or not isinstance(text, str):
                 raise ValueError('invalid message row')
-            yield account, peer, msg_id, text, source, observed_at
+            if msg_id not in stale:
+                yield account, peer, msg_id, text, source, observed_at
 
-    db.executemany('''INSERT INTO messages VALUES (?,?,?,?,?,?)
+    return db.executemany('''INSERT INTO messages VALUES (?,?,?,?,?,?)
         ON CONFLICT(account,peer,message_id) DO UPDATE SET text=excluded.text,
             source=excluded.source, observed_at=excluded.observed_at
-        WHERE messages.text != excluded.text''', validated_rows())
+        WHERE messages.text != excluded.text''', validated_rows()).rowcount
 
 
 def apply_page(db, account, peer, expected, next_cursor, rows, *, source, observed_at, meta=None):
@@ -141,10 +152,9 @@ def apply_page(db, account, peer, expected, next_cursor, rows, *, source, observ
         current = db.execute('SELECT cursor FROM history WHERE account=? AND peer=?', (account, peer)).fetchone()
         if (current is None and expected is not None) or (current is not None and (current[0] is None or current[0] != expected)):
             raise ValueError('stale page cursor')
-        _write_observations(db, account, peer, rows, source, observed_at)
         if meta:
             _require_live_schema(db)
-            _write_meta(db, account, peer, meta)
+        _write_observations(db, account, peer, rows, source, observed_at, meta)
         db.execute('INSERT INTO history VALUES (?,?,?) ON CONFLICT(account,peer) DO UPDATE SET cursor=excluded.cursor',
                    (account, peer, next_cursor))
         db.commit()
@@ -194,7 +204,13 @@ _META_INT = {'date', 'outgoing', 'edit_date', 'media_size'}
 
 
 def _write_meta(db, account, peer, meta):
-    rows = []
+    # A delayed edit or an unedited original must not undo an observed edit.
+    # Reject the corresponding text as well, before the prior-text trigger fires.
+    stale = set()
+    sql = f'''INSERT INTO message_meta VALUES (?,?,?,{','.join('?' * len(META_FIELDS))})
+        ON CONFLICT(account,peer,message_id) DO UPDATE SET
+        {', '.join(f'{f}=coalesce(excluded.{f},{f})' for f in META_FIELDS)}
+        WHERE message_meta.edit_date IS NULL OR excluded.edit_date >= message_meta.edit_date'''
     for msg_id, fields in meta.items():
         if type(msg_id) is not int or not isinstance(fields, dict) or set(fields) - set(META_FIELDS):
             raise ValueError('invalid message metadata')
@@ -206,11 +222,9 @@ def _write_meta(db, account, peer, meta):
                     (name not in _META_INT and not isinstance(value, str))):
                 raise ValueError('invalid message metadata')
             values.append(value)
-        rows.append((account, peer, msg_id, *values))
-    # A later observation replaces the metadata; an unknown (None) field keeps the earlier value.
-    db.executemany(f'''INSERT INTO message_meta VALUES (?,?,?,{','.join('?' * len(META_FIELDS))})
-        ON CONFLICT(account,peer,message_id) DO UPDATE SET
-        {', '.join(f'{f}=coalesce(excluded.{f},{f})' for f in META_FIELDS)}''', rows)
+        if db.execute(sql, (account, peer, msg_id, *values)).rowcount == 0:
+            stale.add(msg_id)
+    return stale
 
 
 def _check_scope(account, source, observed_at):
@@ -233,18 +247,52 @@ def _live_transaction(db, write):
         raise
 
 
-def apply_live_messages(db, account, peer, rows, *, source, observed_at, meta=None):
+class CatchUpCursor(NamedTuple):
+    """Completed lower bound, plus the exclusive offset and high end of an unfinished scan."""
+    after_id: int
+    offset_id: int = 0
+    top_id: int = 0
+
+
+def catch_up_cursor(db, account, peer, *, history_source):
+    row = db.execute('SELECT after_id, offset_id, top_id FROM catch_up_progress WHERE account=? AND peer=?',
+                     (account, peer)).fetchone()
+    if row:
+        return CatchUpCursor(*row)
+    # Also repairs archives from before checkpoints: live or partial catch-up rows
+    # may sit above a hole. Only the original backfill provides a safe starting id.
+    last, = db.execute('SELECT max(message_id) FROM messages WHERE account=? AND peer=? AND source=?',
+                       (account, peer, history_source)).fetchone()
+    return CatchUpCursor(last or 0)
+
+
+def apply_live_messages(db, account, peer, rows, *, source, observed_at, meta=None, progress: CatchUpCursor | None = None):
     """New or edited messages from the live stream. A changed text keeps the prior
-    version in prior_observations (trigger); the backfill cursor is not touched."""
+    version in prior_observations (trigger). Return the number of inserted or changed texts."""
     _check_scope(account, source, observed_at)
     if not isinstance(peer, str) or not peer:
         raise ValueError('invalid live update metadata')
 
     def write():
-        _write_observations(db, account, peer, rows, source, observed_at)
-        if meta:
-            _write_meta(db, account, peer, meta)
-    _live_transaction(db, write)
+        changed = _write_observations(db, account, peer, rows, source, observed_at, meta)
+        if progress is not None:
+            db.execute('''INSERT INTO catch_up_progress VALUES (?,?,?,?,?)
+                ON CONFLICT(account,peer) DO UPDATE SET after_id=excluded.after_id,
+                offset_id=excluded.offset_id, top_id=excluded.top_id''', (account, peer, *progress))
+        return changed
+    return _live_transaction(db, write)
+
+
+def remember_prior(db, account, peer, msg_id, text, *, source, observed_at):
+    """Keep a queued version superseded by a history read without swapping the current text."""
+    _check_scope(account, source, observed_at)
+    _live_transaction(db, lambda: db.execute('''INSERT INTO prior_observations
+        (account,peer,message_id,text,source,observed_at)
+        SELECT account,peer,message_id,?,?,? FROM messages AS m
+        WHERE account=? AND peer=? AND message_id=? AND text!=?
+        AND NOT EXISTS (SELECT 1 FROM prior_observations AS p WHERE p.account=m.account
+            AND p.peer=m.peer AND p.message_id=m.message_id AND p.text=?)''',
+        (text, source, observed_at, account, peer, msg_id, text, text)))
 
 
 def mark_deleted(db, account, peer, message_ids, *, source, observed_at, resolution='chat_id'):
@@ -336,8 +384,3 @@ def set_listening_mark(db, account, until):
 
 def clear_listening_mark(db, account):
     _live_transaction(db, lambda: db.execute('DELETE FROM live_sync_state WHERE account=?', (account,)))
-
-
-def max_message_id(db, account, peer):
-    row = db.execute('SELECT max(message_id) FROM messages WHERE account=? AND peer=?', (account, peer)).fetchone()
-    return row[0]

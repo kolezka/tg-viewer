@@ -6,11 +6,13 @@ account or reads an existing Telegram session.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import stat
 import threading
 import time
+from contextlib import closing
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,7 +25,7 @@ from api.account_sync import (
     client_factory_from_env,
     map_messages,
 )
-from api.account_sync_fake import FakeDialog, FakeTelegramWorld
+from api.account_sync_fake import FakeDialog, FakeTelegramClient, FakeTelegramWorld
 from api.app import create_app
 
 JSON = {"Content-Type": "application/json"}
@@ -291,6 +293,136 @@ def test_completed_dialog_only_fetches_messages_newer_than_the_archive(mk):
     # No history page again: only a catch-up above the newest archived id per chat.
     assert fetches and all(c[3] > 0 for c in fetches)
     assert ("101", 8, "arrived while no run was active") in [(p, i, t) for _, p, i, t, _ in archive_rows(m)]
+
+
+@pytest.mark.parametrize("interrupt", [None, "flood", "stop", "write"])
+def test_offline_pages_survive_restart(mk, monkeypatch, interrupt):
+    w = world(dialogs=[FakeDialog(101, "Friend", [1, 2, 3])])
+    m = mk(w, page_size=3)
+    login(m, w)
+    m.start_sync()
+    assert m.wait_idle().state == "idle"
+    for i in range(4, 10):
+        w.send(101, i)
+    if interrupt == "write":
+        with closing(sqlite3.connect(m.archive_path)) as db:
+            db.execute("""CREATE TRIGGER fail_page BEFORE INSERT ON messages WHEN NEW.message_id=5
+                          BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END""")
+
+    second_page = threading.Event()
+    original = FakeTelegramClient.get_messages
+
+    async def get_messages(client, entity, limit, *, offset_id=0, min_id=0):
+        if (offset_id, min_id) == (7, 3) and not second_page.is_set():
+            second_page.set()
+            if interrupt == "flood":
+                w.flood_once[101] = 10_000
+            elif interrupt == "stop":
+                await asyncio.Event().wait()  # cancelled by stop_sync, never a timing race
+        return await original(client, entity, limit, offset_id=offset_id, min_id=min_id)
+
+    monkeypatch.setattr(FakeTelegramClient, "get_messages", get_messages)
+    m.start_sync()
+    assert second_page.wait(5)
+    if interrupt == "stop":
+        m.stop_sync()
+    status = m.wait_idle()
+    if interrupt == "flood":
+        assert status.state == "error" and "flood wait" in status.last_error
+    elif interrupt == "write":
+        assert status.state == "error" and "IntegrityError" in status.last_error
+        with closing(sqlite3.connect(m.archive_path)) as db:
+            assert db.execute("SELECT message_id FROM message_meta WHERE message_id BETWEEN 4 AND 6").fetchall() == []
+            db.execute("DROP TRIGGER fail_page")
+    else:
+        assert status.state == "idle"
+    expected = list(range(1, 10))
+    if interrupt:
+        assert [r[2] for r in archive_rows(m)] == [1, 2, 3, 7, 8, 9]
+        m.shutdown()
+        m = mk(w, page_size=3)  # same on-disk archive, no in-memory state
+        if interrupt == "stop":
+            w.send(101, 15)  # also scan above the interrupted page on this run
+            expected.append(15)
+        w.calls.clear()
+        m.start_sync()
+        assert m.wait_idle().state == "idle"
+    assert [r[2] for r in archive_rows(m)] == expected
+    if interrupt:
+        assert next(c for c in w.calls if c[0] == "get_messages") == ("get_messages", 101, 7, 3)
+    w.calls.clear()
+    m.start_sync()
+    assert m.wait_idle().state == "idle"
+    assert [c for c in w.calls if c[0] == "get_messages"] == [("get_messages", 101, 0, expected[-1])]
+    with closing(sqlite3.connect(m.archive_path)) as db:
+        assert db.execute("SELECT cursor FROM history").fetchall() == [(None,)]
+        assert db.execute("SELECT message_id FROM message_meta ORDER BY message_id").fetchall() == [(i,) for i in expected]
+        assert db.execute("SELECT * FROM prior_observations").fetchall() == []
+
+
+@pytest.mark.parametrize("reply", ["short", "repeated"])
+def test_offline_pages_require_progress_not_a_full_page(mk, monkeypatch, reply):
+    w = world(dialogs=[FakeDialog(101, "Friend", [1, 2, 3])])
+    m = mk(w, page_size=3)
+    login(m, w)
+    m.start_sync()
+    assert m.wait_idle().state == "idle"
+    for i in [5, 6, 8, 11, 12]:
+        w.send(101, i)
+    original = FakeTelegramClient.get_messages
+
+    async def get_messages(client, entity, limit, *, offset_id=0, min_id=0):
+        if reply == "short":
+            limit = 1
+        elif offset_id:
+            # Repeat once: never leave a buggy worker spinning in this test.
+            monkeypatch.setattr(FakeTelegramClient, "get_messages", original)
+            offset_id = 0
+        return await original(client, entity, limit, offset_id=offset_id, min_id=min_id)
+
+    monkeypatch.setattr(FakeTelegramClient, "get_messages", get_messages)
+    m.start_sync()
+    if reply == "repeated":
+        assert m.wait_idle().state == "error"
+        m.start_sync()
+    assert m.wait_idle().state == "idle"
+    assert [r[2] for r in archive_rows(m)] == [1, 2, 3, 5, 6, 8, 11, 12]
+
+
+def test_offline_pages_in_completed_empty_dialog(mk):
+    w = world(dialogs=[FakeDialog(101, "Empty", [])])
+    m = mk(w, page_size=3)
+    login(m, w)
+    m.start_sync()
+    assert m.wait_idle().dialogs[0].state == "done" and not archive_rows(m)
+    m.shutdown()
+    for i in range(1, 10):
+        w.send(101, i)
+    restarted = mk(w, page_size=3)
+    restarted.start_sync()
+    assert restarted.wait_idle().state == "idle"
+    assert [r[2] for r in archive_rows(restarted)] == list(range(1, 10))
+
+
+def test_offline_pages_repair_pre_checkpoint_archive(mk):
+    w = world(dialogs=[FakeDialog(101, "Friend", list(range(1, 10)))])
+    m = mk(w, page_size=3)
+    login(m, w)
+    # A v3 archive left by the old sync: only the highest catch-up page was committed.
+    from tg_core import archive_store as store
+
+    with closing(sqlite3.connect(m.archive_path)) as db:
+        db.executescript(f"PRAGMA application_id={store._APPLICATION_ID}; PRAGMA user_version=3;"
+                         f"{store._V2_SCHEMA} {store._V3_TABLES}")
+        db.execute("INSERT INTO history VALUES ('4242', '101', NULL)")
+        db.executemany("INSERT INTO messages VALUES ('4242', '101', ?, ?, ?, 1)", [
+            (i, w.text(101, i), 'telegram-account-sync' if i <= 3 else 'telegram-account-sync:catch-up')
+            for i in (1, 2, 3, 7, 8, 9)])
+        db.commit()
+    m.start_sync()
+    assert m.wait_idle().state == "idle"
+    assert [r[2] for r in archive_rows(m)] == list(range(1, 10))
+    assert next(c for c in w.calls if c[0] == "get_messages") == ("get_messages", 101, 0, 3)
 
 
 def test_revoked_session_goes_back_to_login(mk):
