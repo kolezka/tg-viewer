@@ -84,7 +84,7 @@ These are locally observed changes in text, **not server edit history**. Repeate
 }
 ```
 
-`media_type` is one of: `photo`, `video`, `audio`, `gif`, `sticker`, `document`, `avatar`, `deleted`. `linked_message` is null when the file can't be cross-referenced to a parsed message.
+`media_type` is one of: `photo`, `video`, `audio`, `gif`, `sticker`, `document`, `avatar`, `deleted`. `linked_message` is null when the file can't be cross-referenced to a parsed message. When present, `linked_message.filename` records the attachment name used by the message, which can differ from the displayed file after folding sizes or aliases. Older catalogs may omit it.
 
 `deleted` marks a tombstone for media Telegram has purged. Telegram gives a cached file a second, extension-bearing name by symlinking `<name>.jpg` at it; when the bytes are dropped the link is left dangling. Such an entry has `size: null` (there is nothing to serve — `/api/media/...` answers `410 Gone`) and a `deleted_target` naming the cache file it pointed at. Its `mime_type` comes from the extension in the dangling name, which is the **only** surviving record of the media's real type: the bare-suffix cache files carry no extension at all. Links whose target is still present in the backup are duplicate views and are not catalogued twice. Like `avatar`, tombstones are excluded from the unfiltered gallery and requested with `?type=deleted`.
 

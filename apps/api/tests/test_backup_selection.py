@@ -119,3 +119,35 @@ def test_invalid_optional_labels_do_not_block_selected_database(tmp_path, appsto
     assert result.returncode == 0, result.stderr
     snapshot, = (tmp_path / "backups").glob("tg_*")
     assert (snapshot / "account-1" / DB).is_file()
+
+
+@pytest.mark.parametrize('code', [23, 24])
+def test_legacy_backup_still_tolerates_partial_media(tmp_path, appstore, code):
+    import shutil
+
+    (appstore / 'account-1/postbox/media').mkdir()
+    rsync = tmp_path / 'rsync'
+    rsync.write_text(f'#!/bin/bash\ncase "$*" in *postbox/media/*) touch media-attempted; exit {code};; esac\n'
+                     f'exec "{shutil.which("rsync")}" "$@"\n')
+    rsync.chmod(0o700)
+    result = backup(tmp_path)
+    assert (tmp_path / 'media-attempted').exists()
+    assert result.returncode == 0, result.stderr
+    assert len(list((tmp_path / 'backups').rglob('snapshot-manifest.json'))) == 1
+
+
+def test_selected_media_disappearing_during_database_copy_is_not_sealed(tmp_path, appstore):
+    import shutil
+
+    media = appstore / 'account-1/postbox/media'
+    media.mkdir()
+    rsync = tmp_path / 'rsync'
+    rsync.write_text('#!/bin/bash\nset -e\n'
+                     f'case "$*" in *account-1/postbox/db/*) mv "{media}" moved;; esac\n'
+                     f'exec "{shutil.which("rsync")}" "$@"\n')
+    rsync.chmod(0o700)
+    result = backup(tmp_path, '--only-account=0', '--only-account=1')
+    assert (tmp_path / 'moved').is_dir()
+    assert result.returncode != 0
+    assert 'media' in result.stderr.lower()
+    assert not list((tmp_path / 'backups').rglob('snapshot-manifest.json'))

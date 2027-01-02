@@ -323,3 +323,45 @@ def test_unscoped_run_cannot_publish_a_missing_database(tmp_path, monkeypatch, m
         assert client.post(RUNS, json={}).status_code == 202
         assert _wait_finished(client, timeout=30)["run"]["state"] == "succeeded"
         assert set(client.get("/api/stats").json()["databases"]) == {"account-1", "account-2"}
+
+
+@pytest.mark.parametrize(('body', 'code'), [({'accounts': ['1']}, 23), ({}, 24)])
+def test_partial_media_cannot_replace_the_loaded_snapshot(tmp_path, monkeypatch, body, code):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('TG_SECURITY_TOOL', keychain_tool(tmp_path, f'echo {DEVICE_KEY.hex()}\n'))
+    probe = tmp_path / 'pgrep'
+    probe.write_text('#!/bin/sh\nexit 1\n')
+    probe.chmod(0o700)
+    source = tmp_path / SOURCE
+    source.parent.mkdir(parents=True)
+    make_v2_backup(tmp_path).rename(source)
+    media = source / 'account-1/postbox/media'
+    media.mkdir()
+    (media / 'first.jpg').write_bytes(b'\xff\xd8\xffsynthetic sample')
+    original = shutil.which('rsync')
+    monkeypatch.setenv('PATH', f"{tmp_path}:{Path(sys.executable).parent}:{os.environ['PATH']}")
+    root = tmp_path / 'runs'
+    app = create_app(webui_first=True, backup_root=root)
+    with TestClient(app, client=LOCAL) as client:
+        def run():
+            assert client.post(RUNS, json=body).status_code == 202
+            return _wait_finished(client, timeout=30)['run']
+
+        assert run()['state'] == 'succeeded'
+        previous = app.state.app_state
+        url = '/api/media/account-1/first.jpg'
+        assert client.get(url).content == (media / 'first.jpg').read_bytes()
+        (media / 'second.jpg').write_bytes(b'\xff\xd8\xffsecond sample')
+        shim = tmp_path / 'rsync'
+        shim.write_text('#!/bin/bash\nset -e\ncase "$*" in *account-1/postbox/media/*)\n'
+                        f'  "{original}" --exclude=first.jpg "$@"\n  exit {code};;\nesac\n'
+                        f'exec "{original}" "$@"\n')
+        shim.chmod(0o700)
+        failed = run()
+        assert list(root.rglob('second.jpg')), 'the media transfer must actually start'
+        assert (failed['state'], app.state.app_state is previous, client.get(url).status_code) == ('failed', True, 200)
+        assert [s['state'] for s in failed['stages']] == ['failed', 'skipped', 'skipped', 'skipped']
+        assert list(root.rglob('snapshot-manifest.json')) == [previous.backup_dir / 'snapshot-manifest.json']
+        shim.unlink()
+        assert run()['state'] == 'succeeded'
+        assert {m['filename'] for m in client.get('/api/media').json()['media']} == {'first.jpg', 'second.jpg'}

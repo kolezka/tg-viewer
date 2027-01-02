@@ -456,6 +456,7 @@ def read_media_catalog(
             fname = m.get('filename')
             if fname and fname not in filename_to_msg:
                 filename_to_msg[fname] = {
+                    'filename': fname,
                     'peer_id': msg.get('peer_id'),
                     'peer_name': msg.get('peer_name'),
                     'timestamp': msg.get('timestamp'),
@@ -521,6 +522,7 @@ def read_media_catalog(
             entry.width = msg_info.get('width')
             entry.height = msg_info.get('height')
             entry.linked_message = {
+                'filename': msg_info['filename'],
                 'peer_id': msg_info['peer_id'],
                 'peer_name': msg_info.get('peer_name'),
                 'timestamp': msg_info.get('timestamp'),

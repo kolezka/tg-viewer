@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "../api/client";
   import { formatBytes, formatDuration, formatTimestamp } from "../lib/format";
-  import { conversationHref, loadBase, mediaOf, peerIndex } from "../lib/searchSession";
+  import { accountOf, conversationHref, loadBase, mediaOf } from "../lib/searchSession";
   import { mediaKind, type MediaItem } from "./mediaKind";
 
   let {
@@ -16,34 +16,50 @@
   let deleted = $derived(item.media_type === "deleted");
   let src = $derived(api.mediaUrl(item.account, item.filename));
   const linked = $derived(
-    (item.linked_message ?? null) as { peer_id?: number | string; peer_name?: string; timestamp?: number } | null,
+    (item.linked_message ?? null) as { peer_id?: number | string; peer_name?: string; timestamp?: number; filename?: string } | null,
   );
 
-  // The catalogue links a file by peer and time only; find that message's key
-  // so the conversation opens centered on it.
+  // Older exports kept the largest photo but linked a different size of it.
+  function photoId(name: string) {
+    return /^(telegram-cloud-photo-size-\d+--?\d+)-[a-z]+$/.exec(name)?.[1];
+  }
+
+  // The same peer, timestamp and filename can occur in several accounts.
   let linkHref = $state("");
   $effect(() => {
     const l = linked;
-    const names = [item.filename, item.deleted_target].filter(Boolean);
+    const account = item.account;
     linkHref = "";
-    if (l?.peer_id == null) return;
+    if (!account || l?.peer_id == null) return;
+    const peer = String(l.peer_id);
+    const names = l.filename ? [l.filename] : [item.filename, item.deleted_target, item.thumbnail];
+    const photo = !l.filename && photoId(item.filename);
     let live = true;
     void (async () => {
-      const chat = peerIndex((await loadBase()).chats)(l.peer_id);
-      if (!chat) return;
+      const chat = (await loadBase()).chats.find((c) =>
+        c.databases.includes(account) && c.all_peer_ids.includes(peer),
+      );
+      if (!live || !chat) return;
       let key: string | undefined;
       if (typeof l.timestamp === "number") {
-        const page = await api.messages({
-          peer_id: chat.all_peer_ids.join(","),
-          since: l.timestamp,
-          until: l.timestamp,
-          per_page: 50,
-        });
-        const rows = page.messages;
-        key = (rows.find((r) => mediaOf(r).some((m) => names.includes(m.filename ?? ""))) ?? rows[0])?.key;
+        for (let page = 1; live; page++) {
+          const result = await api.messages({
+            database: account, source: "local", peer_id: peer, order: "asc",
+            since: l.timestamp, until: l.timestamp, page, per_page: 50,
+          });
+          key = result.messages.find((row) =>
+            accountOf(row) === account && mediaOf(row).some((m) =>
+              (m.account ?? account) === account && m.filename &&
+              (names.includes(m.filename) || (photo && photoId(m.filename) === photo))),
+          )?.key;
+          if (key || !result.messages.length || page >= result.total_pages) break;
+        }
       }
+      // A stale catalogue may still identify the chat, but not a specific row.
       if (live) linkHref = conversationHref(chat.id, key);
-    })().catch(() => {});
+    })().catch(() => {
+      if (live) console.warn("Could not look up the linked media message");
+    });
     return () => (live = false);
   });
 

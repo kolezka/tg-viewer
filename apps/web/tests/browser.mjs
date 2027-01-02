@@ -330,3 +330,63 @@ test('dashboard refreshes synced data without resetting the local account picker
   assert.equal(await page.locator('fieldset input:checked').count(), 1);
   assert.ok(await checkbox.evaluate(el => el === document.activeElement));
 });
+
+for (const scenario of ['collision', 'missing', 'next page', 'deleted target', 'folded photo', 'folded alias', 'same-second reuse']) {
+  test(`media links select a local attachment from the displayed account: ${scenario}`, async t => {
+    const linked_message = { peer_id: '42', peer_name: 'Shared peer', timestamp: 100 };
+    const item = { account: 'account-22', filename: 'same.txt', media_type: 'document', linked_message };
+    if (scenario === 'deleted target') {
+      item.media_type = 'deleted';
+      item.deleted_target = 'cached-original';
+    }
+    if (scenario === 'folded photo') {
+      item.filename = 'telegram-cloud-photo-size-4-123-y';
+      item.thumbnail = 'telegram-cloud-photo-size-4-123-s';
+    }
+    if (scenario === 'folded alias') linked_message.filename = 'same.txt.bin';
+    const local = { ...message, peer_id: '42', origin: 'local', _account: 'account-22' };
+    const filename = scenario === 'folded photo' ? 'telegram-cloud-photo-size-4-123-m'
+      : linked_message.filename ?? item.deleted_target ?? item.filename;
+    const target = { ...local, key: 'right', text: 'Correct attachment', media: [{ filename }] };
+    const other = { ...target, key: 'wrong', text: 'Other account', _account: 'account-11' };
+    const rows = [{ ...message, peer_id: '42' }, { ...local, key: 'unrelated', media: [] }];
+    if (scenario === 'collision') rows.push(other);
+    if (scenario === 'folded photo') rows.push({ ...local, key: 'other-dc', media: [{ filename: 'telegram-cloud-photo-size-5-123-m' }] });
+    if (scenario === 'next page') {
+      rows.push(...Array.from({ length: 50 }, (_, i) => ({ ...local, key: `extra:${i}`, media: [] })));
+    }
+    if (scenario !== 'missing') rows.push(target);
+    if (scenario === 'same-second reuse') rows.push({ ...target, key: 'later' });
+    let lookup;
+    const page = await open(t, 'media', { archive_loaded: true, online }, {
+      '/api/chats': [
+        ...(scenario === 'deleted target' ? [{ ...chat, id: '88', origin: 'local', all_peer_ids: ['88', '42'], databases: ['account-11'] }] : []),
+        { ...chat, id: '42', origin: 'both', all_peer_ids: ['42'], databases: ['account-11', 'account-22', 'online:77'] },
+      ],
+      '/api/users': { users: [] },
+      '/api/media': { media: [item], page: 1, per_page: 24, total: 1, total_pages: 1, counts: { all: 1 } },
+      '/api/messages': route => {
+        const p = new URL(route.request().url()).searchParams;
+        lookup = p;
+        const matches = rows.filter(r => (!p.has('database') || r._account === p.get('database')) &&
+          (!p.has('source') || r.origin === p.get('source')));
+        if (scenario === 'same-second reuse' && p.get('order') !== 'asc') matches.reverse();
+        const size = Number(p.get('per_page'));
+        const offset = Number(p.get('offset') ?? ((Number(p.get('page') ?? 1) - 1) * size));
+        return route.fulfill({ json: { messages: matches.slice(offset, offset + size), offset, total: matches.length,
+          total_pages: Math.ceil(matches.length / size) } });
+      },
+    });
+    await page.getByRole('button', { name: `Open ${item.filename}` }).click();
+    const link = page.getByRole('dialog').getByRole('link', { name: 'Shared peer' });
+    const href = await link.getAttribute('href');
+    assert.equal(href, scenario === 'missing' ? '#/conversation?id=42' : '#/conversation?id=42&msg=right');
+    assert.equal(lookup.get('database'), item.account);
+    assert.equal(lookup.get('source'), 'local');
+    assert.equal(lookup.get('peer_id'), linked_message.peer_id);
+    if (scenario === 'collision') {
+      await link.click();
+      assert.equal(await page.locator('.chatlog .marked p').innerText(), 'Correct attachment');
+    }
+  });
+}
