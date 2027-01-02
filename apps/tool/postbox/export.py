@@ -128,11 +128,14 @@ def export_account(
     if backup_dir is not None:
         from ..storage_db_parser import build_storage_catalog
         src_account_dir = backup_dir / f"account-{account_id}"
+        storage_errors: dict[str, str] = {}
         try:
-            storage_catalog = build_storage_catalog(src_account_dir, media_dir or Path())
+            storage_catalog = build_storage_catalog(src_account_dir, media_dir or Path(), errors=storage_errors)
         except Exception as e:
             print("    Cannot build account storage catalog" if redact.REDACT else f"    Storage catalog error: {e}")
             storage_catalog = []
+        if storage_errors:
+            result['storage_catalog_errors'] = storage_errors
         if storage_catalog:
             with open(account_dir / 'storage_catalog.json', 'w', encoding='utf-8') as f:
                 json.dump(storage_catalog, f, indent=2, ensure_ascii=False)

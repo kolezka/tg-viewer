@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import errno
 import sqlite3
+import stat
 import struct
 from contextlib import closing
 from pathlib import Path
@@ -78,14 +79,22 @@ def decode_t15_value(blob: bytes) -> tuple[str, int] | None:
     return name, size
 
 
-def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
+def read_storage_catalog(
+    db_path: Path, source: str, *, errors: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Read `t15` rows from a plaintext sidecar SQLite at `db_path`.
 
     `source` is the tag stamped on each returned entry — typically
-    "storage" or "cache-storage". Robust to missing tables / corrupt rows.
+    "storage" or "cache-storage". Missing files are normal; record failures
+    by public source label and error code only.
     """
     try:
-        if not db_path.is_file():
+        # Path.is_file() also hides permission and I/O errors on Python 3.14.
+        try:
+            mode = db_path.stat().st_mode
+        except FileNotFoundError:
+            return []
+        if not stat.S_ISREG(mode):
             return []
         # Reading a WAL database rewrites its -shm file even with mode=ro.
         with database_copy(db_path) as working_db, closing(sqlite3.connect(working_db)) as conn:
@@ -93,9 +102,12 @@ def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
     except (OSError, sqlite3.Error) as exc:
         # Exception text can include both the backup and temporary file paths.
         label = source if source in ("storage", "cache-storage") else "unknown"
-        reason = "SQLite error"
         if isinstance(exc, OSError):
             reason = errno.errorcode.get(exc.errno, "I/O error")
+        else:
+            reason = getattr(exc, "sqlite_errorname", "SQLite error")
+        if errors is not None:
+            errors[label] = reason
         print(f"    storage_db_parser: skipping {label} catalog ({reason})")
         return []
 
@@ -119,7 +131,7 @@ def read_storage_catalog(db_path: Path, source: str) -> list[dict[str, Any]]:
 
 
 def build_storage_catalog(
-    account_dir: Path, media_dir: Path
+    account_dir: Path, media_dir: Path, *, errors: dict[str, str] | None = None
 ) -> list[dict[str, Any]]:
     """Read both sidecar catalogs, dedupe on filename, mark on_disk flag.
 
@@ -135,8 +147,8 @@ def build_storage_catalog(
     storage_db = account_dir / "postbox" / "media" / "storage" / "db" / "db_sqlite"
     cache_db = account_dir / "postbox" / "media" / "cache-storage" / "db" / "db_sqlite"
 
-    storage_entries = read_storage_catalog(storage_db, "storage")
-    cache_entries = read_storage_catalog(cache_db, "cache-storage")
+    storage_entries = read_storage_catalog(storage_db, "storage", errors=errors)
+    cache_entries = read_storage_catalog(cache_db, "cache-storage", errors=errors)
 
     on_disk_names: set[str] = set()
     if media_dir.is_dir():

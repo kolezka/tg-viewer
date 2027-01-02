@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import sqlite3
 import struct
@@ -20,6 +21,7 @@ import pytest
 from tg_core import snapshot_copy
 from tool import redact
 from tool.postbox.export import export_account
+from tool.tg_daemon import _safe_diagnostic
 from tool.storage_db_parser import (
     build_storage_catalog,
     decode_t15_value,
@@ -130,7 +132,7 @@ def test_read_storage_catalog_missing_t15_table_returns_empty(tmp_path: Path, ca
     conn.commit()
     conn.close()
     assert read_storage_catalog(db, source) == []
-    assert capsys.readouterr().out.strip() == f"storage_db_parser: skipping {label} catalog (SQLite error)"
+    assert capsys.readouterr().out.strip() == f"storage_db_parser: skipping {label} catalog (SQLITE_ERROR)"
 
 
 def test_build_storage_catalog_marks_tombstones(tmp_path: Path):
@@ -270,8 +272,28 @@ def test_build_storage_catalog_isolates_copy_failure(
     catalog = build_storage_catalog(catalog_account, media)
 
     assert catalog == [e for e in control if e["source"] == remaining]
-    assert capsys.readouterr().out.strip() == f"storage_db_parser: skipping {failed} catalog (ENOSPC)"
+    warning = capsys.readouterr().out.strip()
+    assert warning == f"storage_db_parser: skipping {failed} catalog (ENOSPC)"
+    assert _safe_diagnostic(warning) == f"Skipping {failed} catalog"
+    assert _safe_diagnostic(warning + " /private/account-78421") == f"Skipping {failed} catalog"
     assert _state(media) == before
+
+
+@pytest.mark.parametrize("suffix", ["", "-wal"])
+def test_inaccessible_catalog_file_is_not_treated_as_missing(catalog_account, monkeypatch, capsys, suffix):
+    media = catalog_account / "postbox" / "media"
+    target = media / "cache-storage" / "db" / f"db_sqlite{suffix}"
+    stat = os.stat
+
+    def deny_stat(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError(errno.EACCES, "private-error", str(path))
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", deny_stat)
+    catalog = build_storage_catalog(catalog_account, media)
+    assert [entry["filename"] for entry in catalog] == ["local-file"]
+    assert capsys.readouterr().out.strip() == "storage_db_parser: skipping cache-storage catalog (EACCES)"
 
 
 @pytest.mark.parametrize("redacted", [False, True])
@@ -279,17 +301,21 @@ def test_export_keeps_healthy_catalog_without_private_diagnostics(
     catalog_account, tmp_path, monkeypatch, capsys, redacted
 ):
     monkeypatch.setattr(redact, "REDACT", redacted)
-    _fail_copy(monkeypatch, catalog_account / "postbox/media/cache-storage/db/db_sqlite")
     output = tmp_path / "parsed_data"
     with closing(sqlite3.connect(":memory:")) as conn:
         conn.executescript(
             "CREATE TABLE t2(key, value); CREATE TABLE t7(key, value);"
             "CREATE TABLE ft41_content(id, c0, c1, c2, c3);"
         )
+        control = export_account(conn, "78421", output, catalog_account.parent)
+        assert control["storage_entries"] == 2
+        assert "storage_catalog_errors" not in control
+        _fail_copy(monkeypatch, catalog_account / "postbox/media/cache-storage/db/db_sqlite")
         result = export_account(conn, "78421", output, catalog_account.parent)
 
     assert result["storage_entries"] == 1
     assert result["storage_tombstones"] == 0
+    assert result["storage_catalog_errors"] == {"cache-storage": "ENOSPC"}
     catalog = json.loads((output / catalog_account.name / "storage_catalog.json").read_text())
     assert [(e["filename"], e["source"], e["on_disk"]) for e in catalog] == [
         ("local-file", "storage", True),

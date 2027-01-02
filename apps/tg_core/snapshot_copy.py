@@ -12,6 +12,10 @@ def database_copy(source: Path):
         copyfile(source, target)
         for suffix in ('-wal', '-shm', '-journal'):
             sidecar = source.with_name(source.name + suffix)
-            if sidecar.exists():
-                copyfile(sidecar, target.with_name(sidecar.name))
+            # exists() can hide I/O errors and leave committed WAL rows behind.
+            try:
+                sidecar.stat()
+            except FileNotFoundError:
+                continue
+            copyfile(sidecar, target.with_name(sidecar.name))
         yield target
