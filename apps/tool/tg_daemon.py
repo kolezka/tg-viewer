@@ -53,6 +53,8 @@ _SAFE_CHILD_DIAGNOSTICS = {
     "No account-* directories found": "No account directories found",
     "No accounts completed both decrypt and parse": "No accounts completed both decrypt and parse",
     "Some accounts did not complete both decrypt and parse": "Some accounts did not complete both decrypt and parse",
+    "storage_db_parser: skipping storage catalog": "Skipping storage catalog",
+    "storage_db_parser: skipping cache-storage catalog": "Skipping cache-storage catalog",
 }
 
 
