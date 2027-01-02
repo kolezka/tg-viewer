@@ -350,3 +350,28 @@ def test_damaged_local_export_does_not_block_explicit_online_requests(settings, 
             assert client.get(path, params={'source': 'online'}).status_code == 200
         assert client.get('/api/messages?source=online').json()['total'] == 5
         assert client.get('/api/pipeline/status').json()['local_error']
+
+
+def test_matching_text_time_and_direction_keep_independent_source_rows(tmp_path, settings):
+    import json
+    from contextlib import closing
+
+    local = tmp_path / 'parsed' / 'account-101'
+    local.mkdir(parents=True)
+    (local / 'messages.json').write_text(json.dumps([
+        {'peer_id': 42, 'timestamp': BASE, 'outgoing': True, 'text': 'same text'},
+    ]))
+    path = _archive_path(settings)
+    path.parent.mkdir(parents=True)
+    with closing(create_archive(path)) as db:
+        apply_page(db, '202', '42', None, None, [(7, 'same text')], source=SRC, observed_at=BASE,
+                   meta={7: {'date': BASE, 'outgoing': 1}})
+    with TestClient(create_app(local.parent, settings_path=settings)) as client:
+        rows = _all(client, search='same text')
+        assert len(rows) == 2
+        assert {r['origin'] for r in rows} == {'local', 'online'}
+        assert len({r['key'] for r in rows}) == 2
+        for row in rows:
+            assert _all(client, source=row['origin'], anchor=row['key']) == [row]
+        stats = client.get('/api/stats').json()
+        assert stats['total_messages'] == 2 and stats['online_messages'] == 1

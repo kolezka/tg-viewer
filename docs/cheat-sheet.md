@@ -59,9 +59,9 @@ Ref: `apps/tool/tg-backup.sh:79-83` (`TG_PATHS`).
 { "accounts": [ { "id": <int64>, "peerName": "<str>" }, ... ] }
 ```
 
-Folder name is derived as `account-{id % 2^64}` — i.e. raw user_id cast to unsigned 64-bit, **not** a hash. This is the only reliable account_id ↔ peerName map you get before decryption.
+The backup script matches `account-{id % 2^64}` to `peerName` before decryption. This is a local folder label, not a verified mapping to a Telegram account sync user ID.
 
-Ref: `apps/tool/tg-backup.sh:165-178`.
+Ref: `apps/tool/tg-backup.sh` (account labels) and `apps/api/account_scope.py` (scoped views).
 
 ---
 
@@ -386,7 +386,10 @@ Ref: `_looks_like_metadata` and `extract_text_from_message` in `apps/tg_core/pos
 
 ## 10. Backup hygiene (rsync)
 
-Telegram writes continuously, so partial-source errors are normal:
+Telegram writes continuously, so ordinary backups and the daemon tolerate partial transfers.
+The viewer passes `--only-account` even for an all-accounts run. In that mode a nonzero
+rsync status for a selected Postbox database or media directory stops the backup before
+it writes a manifest or replaces the loaded view. For ordinary backups:
 
 | Exit code | Meaning | Action |
 |----------:|---------|--------|

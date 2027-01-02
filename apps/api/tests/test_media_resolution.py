@@ -131,3 +131,4 @@ def test_folded_photo_inherits_linkage_of_any_variant(tmp_path):
     assert len(catalog) == 1
     assert catalog[0]["filename"] == f"{base}-y"
     assert catalog[0]["linked_message"]["peer_name"] == "Alice"
+    assert catalog[0]["linked_message"]["filename"] == f"{base}-m"

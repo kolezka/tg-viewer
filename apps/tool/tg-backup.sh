@@ -174,6 +174,7 @@ if [[ ! -d "$APPSTORE_DIR" ]]; then
 fi
 
 ACCOUNT_DIRS=()
+REQUIRED_MEDIA=()
 if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 ]]; then
   # Validate the entire selection before creating a snapshot or copying shared files.
   for id in "${ONLY_ACCOUNTS[@]}"; do
@@ -184,6 +185,8 @@ if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 ]]; then
     db_path="$d/postbox/db/db_sqlite"
     [[ ! -L "$db_path" && -f "$db_path" ]] || die "Selected account requires a regular, non-linked db_sqlite file"
     ACCOUNT_DIRS+=("$d")
+    # A cache may be absent, but one present at selection must be copied.
+    if [[ -d "$d/postbox/media" ]]; then REQUIRED_MEDIA+=("$d"); fi
   done
 else
   for d in "$APPSTORE_DIR"/account-*; do
@@ -337,10 +340,18 @@ for d in "${ACCOUNT_DIRS[@]}"; do
     [[ -n "$ld_path" ]] && ld_args=("$ld_path")
     rc=0
     rsync "${RSYNC_OPTS[@]}" ${ld_args[@]+"${ld_args[@]}"} "$d/postbox/media/" "$acct_backup/postbox/media/" || rc=$?
+    # Like the database, media feeds the live view only for selected backups.
+    if [[ ${#ONLY_ACCOUNTS[@]} -gt 0 && $rc -ne 0 ]]; then
+      die "Media transfer incomplete (rsync exit code $rc)"
+    fi
     if [[ ${rc:-0} -ne 0 && ${rc:-0} -ne 23 && ${rc:-0} -ne 24 ]]; then
       die "  rsync failed with exit code ${rc:-0}"
     fi
     ok "  postbox media copied ($(du -sh "$acct_backup/postbox/media" 2>/dev/null | cut -f1))"
+  else
+    for expected in ${REQUIRED_MEDIA[@]+"${REQUIRED_MEDIA[@]}"}; do
+      [[ "$d" != "$expected" ]] || die "Selected media directory disappeared before copy"
+    done
   fi
 
   # 3c. Cached data (peer-specific cached blobs, e.g. profile info)
