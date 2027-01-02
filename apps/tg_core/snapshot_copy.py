@@ -14,7 +14,7 @@ def database_copy(source: Path):
             sidecar = source.with_name(source.name + suffix)
             # exists() can hide I/O errors and leave committed WAL rows behind.
             try:
-                sidecar.stat()
+                sidecar.lstat()  # A dangling link is a failed copy, not an absent WAL.
             except FileNotFoundError:
                 continue
             copyfile(sidecar, target.with_name(sidecar.name))

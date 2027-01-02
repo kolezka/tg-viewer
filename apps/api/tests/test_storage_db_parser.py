@@ -283,35 +283,55 @@ def test_build_storage_catalog_isolates_copy_failure(
 def test_inaccessible_catalog_file_is_not_treated_as_missing(catalog_account, monkeypatch, capsys, suffix):
     media = catalog_account / "postbox" / "media"
     target = media / "cache-storage" / "db" / f"db_sqlite{suffix}"
-    stat = os.stat
 
-    def deny_stat(path, *args, **kwargs):
-        if path == target:
-            raise PermissionError(errno.EACCES, "private-error", str(path))
-        return stat(path, *args, **kwargs)
+    def deny_target(original):
+        def checked(path, *args, **kwargs):
+            if path == target:
+                raise PermissionError(errno.EACCES, "private-error", str(path))
+            return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "stat", deny_stat)
+        return checked
+
+    monkeypatch.setattr(os, "stat", deny_target(os.stat))
+    monkeypatch.setattr(os, "lstat", deny_target(os.lstat))
     catalog = build_storage_catalog(catalog_account, media)
     assert [entry["filename"] for entry in catalog] == ["local-file"]
     assert capsys.readouterr().out.strip() == "storage_db_parser: skipping cache-storage catalog (EACCES)"
 
 
-@pytest.mark.parametrize("redacted", [False, True])
-def test_export_keeps_healthy_catalog_without_private_diagnostics(
-    catalog_account, tmp_path, monkeypatch, capsys, redacted
-):
-    monkeypatch.setattr(redact, "REDACT", redacted)
-    output = tmp_path / "parsed_data"
+@pytest.mark.parametrize("broken, code", [("db_sqlite", "EINVAL"), ("db_sqlite-wal", "ENOENT")])
+def test_invalid_catalog_file_is_reported(tmp_path, capsys, broken, code):
+    db = tmp_path / "db_sqlite"
+    if broken == "db_sqlite":
+        db.mkdir()
+    else:
+        _make_t15_db(db, [(b"k" * 16, _pack_t15_value("old-row", 100))])
+        (tmp_path / broken).symlink_to(tmp_path / "missing-wal")
+    assert read_storage_catalog(db, "storage") == []
+    assert f"skipping storage catalog ({code})" in capsys.readouterr().out
+
+
+@pytest.fixture
+def account_db():
     with closing(sqlite3.connect(":memory:")) as conn:
         conn.executescript(
             "CREATE TABLE t2(key, value); CREATE TABLE t7(key, value);"
             "CREATE TABLE ft41_content(id, c0, c1, c2, c3);"
         )
-        control = export_account(conn, "78421", output, catalog_account.parent)
-        assert control["storage_entries"] == 2
-        assert "storage_catalog_errors" not in control
-        _fail_copy(monkeypatch, catalog_account / "postbox/media/cache-storage/db/db_sqlite")
-        result = export_account(conn, "78421", output, catalog_account.parent)
+        yield conn
+
+
+@pytest.mark.parametrize("redacted", [False, True])
+def test_export_keeps_healthy_catalog_without_private_diagnostics(
+    account_db, catalog_account, tmp_path, monkeypatch, capsys, redacted
+):
+    monkeypatch.setattr(redact, "REDACT", redacted)
+    output = tmp_path / "parsed_data"
+    control = export_account(account_db, "78421", output, catalog_account.parent)
+    assert control["storage_entries"] == 2
+    assert "storage_catalog_errors" not in control
+    _fail_copy(monkeypatch, catalog_account / "postbox/media/cache-storage/db/db_sqlite")
+    result = export_account(account_db, "78421", output, catalog_account.parent)
 
     assert result["storage_entries"] == 1
     assert result["storage_tombstones"] == 0
@@ -325,3 +345,37 @@ def test_export_keeps_healthy_catalog_without_private_diagnostics(
     assert "cache-storage" in log and "ENOSPC" in log
     for marker in ("private", "78421", "db_sqlite", "tg-postbox-", str(tmp_path)):
         assert marker not in log
+
+
+def test_empty_retry_does_not_expose_stale_entries(account_db, catalog_account, tmp_path, monkeypatch):
+    output = tmp_path / "parsed_data"
+    path = output / catalog_account.name / "storage_catalog.json"
+    export_account(account_db, "78421", output, catalog_account.parent)
+    assert len(json.loads(path.read_text())) == 2
+
+    media = catalog_account / "postbox/media"
+    (media / "storage").rename(media / "absent")
+    _fail_copy(monkeypatch, media / "cache-storage/db/db_sqlite")
+    result = export_account(account_db, "78421", output, catalog_account.parent)
+    assert result["storage_entries"] == 0
+    assert json.loads(path.read_text()) == []
+
+
+def test_failed_catalog_write_preserves_previous_export(account_db, catalog_account, tmp_path, monkeypatch):
+    output = tmp_path / "parsed_data"
+    path = output / catalog_account.name / "storage_catalog.json"
+    export_account(account_db, "78421", output, catalog_account.parent)
+    before = path.read_bytes()
+    _fail_copy(monkeypatch, catalog_account / "postbox/media/cache-storage/db/db_sqlite")
+    dump = json.dump
+
+    def interrupt(rows, file, **kwargs):
+        if rows and isinstance(rows, list) and rows[0].get("source") == "storage":
+            file.write("[")
+            raise OSError(errno.ENOSPC, "synthetic write failure")
+        return dump(rows, file, **kwargs)
+
+    monkeypatch.setattr(json, "dump", interrupt)
+    with pytest.raises(OSError, match="synthetic write failure"):
+        export_account(account_db, "78421", output, catalog_account.parent)
+    assert path.read_bytes() == before

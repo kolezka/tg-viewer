@@ -91,11 +91,13 @@ def read_storage_catalog(
     try:
         # Path.is_file() also hides permission and I/O errors on Python 3.14.
         try:
-            mode = db_path.stat().st_mode
+            mode = db_path.lstat().st_mode
         except FileNotFoundError:
             return []
+        if stat.S_ISLNK(mode):
+            mode = db_path.stat().st_mode
         if not stat.S_ISREG(mode):
-            return []
+            raise OSError(errno.EINVAL, "Expected a regular storage database")
         # Reading a WAL database rewrites its -shm file even with mode=ro.
         with database_copy(db_path) as working_db, closing(sqlite3.connect(working_db)) as conn:
             rows = conn.execute("SELECT value FROM t15").fetchall()
