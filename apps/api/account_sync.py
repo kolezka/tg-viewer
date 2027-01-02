@@ -41,6 +41,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -407,21 +408,61 @@ def dialog_kind(dialog) -> str | None:
     return None
 
 
+@dataclass
+class _PendingVersion:
+    count: int = 0
+    read_at: int = 0
+    edit_date: int = 0
+
+
 class _EventQueue:
     """Telethon handlers (loop thread) to the run worker. Overflow is a gap, never a silent drop."""
 
     def __init__(self, maxsize: int):
-        self.items: queue.Queue = queue.Queue(maxsize=maxsize)
+        self._items: queue.Queue = queue.Queue(maxsize=maxsize)
+        self._pending: dict[tuple, _PendingVersion] = {}
         self.overflowed_at: float | None = None
         self._lock = threading.Lock()
 
     def put(self, item) -> None:
-        try:
-            self.items.put_nowait(item)
-        except queue.Full:
-            with self._lock:
+        kind, chat_id, payload = item
+        key = None
+        if kind in ("new", "edit"):
+            key = (str(chat_id), getattr(payload, "id", None))
+        with self._lock:
+            try:
+                self._items.put_nowait((item, key, time.monotonic_ns()))
+            except queue.Full:
                 if self.overflowed_at is None:
                     self.overflowed_at = time.time()
+                return
+            if key is not None:
+                self._pending.setdefault(key, _PendingVersion()).count += 1
+
+    def note_page(self, peer, meta, read_at: int) -> None:
+        # Only retain a read boundary for messages still in this bounded queue.
+        with self._lock:
+            if self._pending:
+                for msg_id, fields in meta.items():
+                    pending = self._pending.get((peer, msg_id))
+                    if pending:
+                        pending.read_at = read_at
+                        pending.edit_date = fields["edit_date"] or 0
+
+    def get(self, timeout: float):
+        item, key, queued = self._items.get(timeout=timeout)
+        if key is not None:
+            with self._lock:
+                pending = self._pending[key]
+                pending.count -= 1
+                if not pending.count:
+                    del self._pending[key]
+                # Equal edit dates have only second precision. The snapshot wins
+                # against already queued events; later same-second edits stay FIFO.
+                edited = _timestamp(getattr(item[2], "edit_date", None)) or 0
+                if queued < pending.read_at and edited <= pending.edit_date:
+                    return ("prior", item[1], item[2])
+        return item
 
     def take_overflow(self) -> float | None:
         with self._lock:
@@ -916,8 +957,9 @@ class AccountSyncManager:
                 return
             me = self._call(lambda: client.get_me(), stop=stop)
             account = str(me.id)
-            # Chats observed before this run: their newer messages are fetched by id.
-            known = {p for (p,) in db.execute("SELECT DISTINCT peer FROM messages WHERE account=?", (account,))}
+            # A completed empty history also needs catch-up. A resumed backfill
+            # may have gained new messages above its first page while offline.
+            known = {p for (p,) in db.execute("SELECT peer FROM history WHERE account=?", (account,))}
             dialogs = self._call(lambda: client.get_dialogs(limit=None), stop=stop)
             store.upsert_peers(db, account, [
                 (str(d.id), str(getattr(d, "name", "") or ""), dialog_kind(d)) for d in dialogs
@@ -928,7 +970,7 @@ class AccountSyncManager:
             for index, dialog in enumerate(dialogs):
                 if stop.is_set():
                     raise SyncCancelled()
-                self._sync_dialog(db, client, account, index, dialog, stop, catch_up=str(dialog.id) in known)
+                self._sync_dialog(db, client, account, index, dialog, events, stop, catch_up=str(dialog.id) in known)
             self._notify(force=True)
             if self._should_listen(stop):
                 listening = True
@@ -989,14 +1031,23 @@ class AccountSyncManager:
 
         return self._call(build_and_connect, stop=stop)
 
-    def _get_messages(self, client, entity, stop: threading.Event, **kw) -> list:
+    def _get_messages(self, client, entity, stop: threading.Event, **kw) -> tuple[list, int]:
+        async def read_page():
+            batch = await client.get_messages(entity, limit=self.page_size, **kw)
+            # Timestamp on the event loop, before another handler can run.
+            return batch, time.monotonic_ns()
+
         errors = _errors()
         while True:
             if stop.is_set():
                 raise SyncCancelled()
             try:
-                batch = self._call(lambda: client.get_messages(entity, limit=self.page_size, **kw), stop=stop)
-                return [m for m in (batch or []) if m is not None and type(getattr(m, "id", None)) is int]
+                batch, read_at = self._call(read_page, stop=stop)
+                messages = [m for m in (batch or []) if m is not None and type(getattr(m, "id", None)) is int]
+                offset = kw.get("offset_id", 0)
+                if offset and any(m.id >= offset for m in messages):
+                    raise ValueError("history page did not advance past the exclusive offset")
+                return messages, read_at
             except errors.FloodWaitError as exc:
                 if exc.seconds > self.flood_wait_limit:
                     raise
@@ -1004,7 +1055,7 @@ class AccountSyncManager:
                 if stop.wait(exc.seconds):
                     raise SyncCancelled() from None
 
-    def _sync_dialog(self, db, client, account: str, index: int, dialog, stop: threading.Event,
+    def _sync_dialog(self, db, client, account: str, index: int, dialog, events: _EventQueue, stop: threading.Event,
                      *, catch_up: bool = False) -> None:
         peer = str(dialog.id)
         entity = getattr(dialog, "entity", None) or dialog.id
@@ -1015,18 +1066,20 @@ class AccountSyncManager:
         def fetch(_account, _peer, cursor):
             nonlocal count
             offset = int(cursor) if cursor else 0
-            batch = self._get_messages(client, entity, stop, offset_id=offset)
+            batch, read_at = self._get_messages(client, entity, stop, offset_id=offset)
             rows = map_messages(batch)
             count += len(rows)
             self._set_dialog(index, messages=count)
-            ids = [m.id for m in batch]
-            following = str(min(ids)) if len(batch) >= self.page_size and ids and min(ids) > 1 else None
-            return rows, following, map_meta(batch)
+            oldest = min((m.id for m in batch), default=0)
+            following = str(oldest) if oldest > 1 else None
+            meta = map_meta(batch)
+            events.note_page(peer, meta, read_at)
+            return rows, following, meta
 
         try:
             sync_history(db, account, peer, fetch, source=SYNC_SOURCE)
             if catch_up:
-                count += self._fetch_newer(db, client, account, peer, entity, stop)
+                count += self._fetch_newer(db, client, account, peer, entity, events, stop)
                 self._set_dialog(index, messages=count)
         except (SyncCancelled, errors.FloodWaitError, errors.UnauthorizedError):
             raise
@@ -1037,22 +1090,33 @@ class AccountSyncManager:
         self._set_dialog(index, state="done")
         self._notify()
 
-    def _fetch_newer(self, db, client, account: str, peer: str, entity, stop: threading.Event) -> int:
-        """Catch-up: store every message newer than the newest one archived for this chat."""
-        after = store.max_message_id(db, account, peer)
-        if after is None:
-            return 0
-        total, offset = 0, 0
+    def _fetch_newer(self, db, client, account: str, peer: str, entity,
+                     events: _EventQueue, stop: threading.Event) -> int:
+        """Finish any interrupted descending scan, then cover arrivals since it started."""
+        cursor = store.catch_up_cursor(db, account, peer, history_source=SYNC_SOURCE)
+        resumed = bool(cursor.offset_id)
+        total = 0
         while True:
-            batch = [m for m in self._get_messages(client, entity, stop, offset_id=offset, min_id=after) if m.id > after]
-            if not batch:
+            page, read_at = self._get_messages(client, entity, stop, offset_id=cursor.offset_id, min_id=cursor.after_id)
+            batch = [m for m in page if m.id > cursor.after_id]
+            if not batch and not cursor.offset_id:
                 return total
-            store.apply_live_messages(db, account, peer, map_messages(batch), source=CATCH_UP_SOURCE,
-                                      observed_at=int(self.clock()), meta=map_meta(batch))
-            total += len(batch)
-            if len(batch) < self.page_size:
-                return total
-            offset = min(m.id for m in batch)
+            top = cursor.top_id or max(m.id for m in batch)
+            # A short page may still have older results. Only an empty page
+            # or reaching the exclusive lower bound proves this scan is done.
+            oldest = min((m.id for m in batch), default=0)
+            if oldest > cursor.after_id + 1:
+                cursor = store.CatchUpCursor(cursor.after_id, oldest, top)
+            else:
+                cursor = store.CatchUpCursor(top)
+            meta = map_meta(batch)
+            total += store.apply_live_messages(db, account, peer, map_messages(batch), source=CATCH_UP_SOURCE,
+                                               observed_at=int(self.clock()), meta=meta, progress=cursor)
+            events.note_page(peer, meta, read_at)
+            if not cursor.offset_id:
+                if not resumed:
+                    return total
+                resumed = False
 
     # ── live updates ────────────────────────────────────────────────────────
 
@@ -1070,34 +1134,35 @@ class AccountSyncManager:
             self._last_update_at = None
             self._live_updates = 0
         log.info("account sync: listening for updates")
-        entities = {str(d.id): getattr(d, "entity", None) or d.id for d in dialogs}
+        completed = {p for (p,) in db.execute("SELECT peer FROM history WHERE account=? AND cursor IS NULL", (account,))}
+        entities = {str(d.id): getattr(d, "entity", None) or d.id for d in dialogs if str(d.id) in completed}
         if not self._catch_up(client, stop):
             store.record_gap(db, account, "catch_up_failed", observed_at=now, gap_start=mark, gap_end=now)
         confirmed = now
         last_check = last_mark = time.monotonic()
         while not stop.is_set():
             try:
-                item = events.items.get(timeout=0.1)
+                item = events.get(timeout=0.1)
             except queue.Empty:
                 item = None
             if item is not None:
                 if item[0] == "reconnected":
                     log.info("account sync: reconnected, catching up")
-                    self._recover(db, client, account, entities, stop, gap_start=confirmed, reconnect=False)
+                    self._recover(db, client, account, entities, events, stop, gap_start=confirmed, reconnect=False)
                 else:
-                    self._apply_event(db, account, item)
+                    self._apply_event(db, account, item, entities)
             overflowed = events.take_overflow()
             if overflowed is not None:
                 now = int(self.clock())
                 store.record_gap(db, account, "queue_overflow", observed_at=now, gap_start=int(overflowed), gap_end=now)
-                self._recover(db, client, account, entities, stop, gap_start=int(overflowed), reconnect=False)
+                self._recover(db, client, account, entities, events, stop, gap_start=int(overflowed), reconnect=False)
             if time.monotonic() - last_check >= self.connection_check_interval:
                 last_check = time.monotonic()
                 if self._connected(client, stop):
                     confirmed = int(self.clock())
                 else:
                     log.info("account sync: connection lost, reconnecting")
-                    self._recover(db, client, account, entities, stop, gap_start=confirmed, reconnect=True)
+                    self._recover(db, client, account, entities, events, stop, gap_start=confirmed, reconnect=True)
                     confirmed = int(self.clock())
             if time.monotonic() - last_mark >= self.listening_mark_interval:
                 last_mark = time.monotonic()
@@ -1120,7 +1185,7 @@ class AccountSyncManager:
             self._fail(exc)
             return False
 
-    def _recover(self, db, client, account: str, entities: dict, stop: threading.Event, *,
+    def _recover(self, db, client, account: str, entities: dict, events: _EventQueue, stop: threading.Event, *,
                  gap_start: int, reconnect: bool) -> None:
         with self._lock:
             self._reconnecting = True
@@ -1131,14 +1196,15 @@ class AccountSyncManager:
             errors = _errors()
             for peer, entity in entities.items():
                 try:
-                    if self._fetch_newer(db, client, account, peer, entity, stop):
+                    if self._fetch_newer(db, client, account, peer, entity, events, stop):
                         self._touch_update()
                 except (SyncCancelled, errors.UnauthorizedError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - this chat stays a recorded gap
                     self._fail(exc)
+                    cursor = store.catch_up_cursor(db, account, peer, history_source=SYNC_SOURCE)
                     store.record_gap(db, account, "catch_up_failed", observed_at=int(self.clock()), peer=peer,
-                                     after_message_id=store.max_message_id(db, account, peer),
+                                     after_message_id=cursor.after_id,
                                      gap_start=gap_start, gap_end=int(self.clock()))
             if not caught_up:
                 now = int(self.clock())
@@ -1169,16 +1235,22 @@ class AccountSyncManager:
             self._live_updates += 1
         self._notify()
 
-    def _apply_event(self, db, account: str, item) -> None:
+    def _apply_event(self, db, account: str, item, entities: dict) -> None:
         kind, chat_id, payload = item
         now = int(self.clock())
-        if kind in ("new", "edit"):
+        if kind in ("new", "edit", "prior"):
             rows = map_messages([payload])
             if chat_id is None or not rows:
                 log.info("account sync: %s event without chat or message id skipped", kind)
                 return
-            store.apply_live_messages(db, account, str(chat_id), rows, source=LIVE_SOURCE, observed_at=now,
-                                      meta=map_meta([payload]))
+            peer = str(chat_id)
+            entities.setdefault(peer, chat_id)  # may have appeared since get_dialogs
+            if kind == "prior":
+                store.remember_prior(db, account, peer, *rows[0], source=LIVE_SOURCE, observed_at=now)
+                return
+            if not store.apply_live_messages(db, account, peer, rows, source=LIVE_SOURCE, observed_at=now,
+                                             meta=map_meta([payload])):
+                return
         elif kind == "delete":
             if not payload:
                 return
